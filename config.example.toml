@@ -123,5 +123,6 @@ ffmpeg_path = "ffmpeg"              # [live]
 [logging]
 level = "info"                      # [live] error | warn | info | debug | trace (RUST_LOG takes precedence)
 # Audio statistics while playing: frames, encoding time, underruns, late ticks.
-# Logged at debug, and at warn when the audio clock stalled or the buffer ran dry.
+# Logged at debug, and at warn when the buffer ran dry or the audio clock had to start
+# over, the gaps listeners may hear.
 metrics_interval = "60s"            # [restart] how often they are summed up

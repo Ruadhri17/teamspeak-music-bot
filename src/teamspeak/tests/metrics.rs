@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::teamspeak::metrics::{AudioMetrics, LATE, STALL};
+use crate::teamspeak::metrics::{AudioMetrics, LATE};
 
 fn ms(millis: u64) -> Duration {
     Duration::from_millis(millis)
@@ -63,20 +63,17 @@ fn a_healthy_interval_is_no_trouble() {
 }
 
 #[test]
-fn late_ticks_shorter_than_a_frame_are_no_trouble() {
+fn late_ticks_made_up_for_are_no_trouble() {
     let mut metrics = playing();
     metrics.tick(LATE + ms(1));
-    metrics.tick(STALL);
+    metrics.tick(ms(180));
     let report = metrics.report().unwrap();
-    assert!(report.line.contains("2 late ticks"), "{}", report.line);
+    assert!(
+        report.line.contains("2 late ticks (max 180.00 ms)"),
+        "{}",
+        report.line
+    );
     assert!(!report.trouble);
-}
-
-#[test]
-fn a_tick_later_than_a_frame_is_trouble() {
-    let mut metrics = playing();
-    metrics.tick(STALL + ms(1));
-    assert!(metrics.report().unwrap().trouble);
 }
 
 #[test]
