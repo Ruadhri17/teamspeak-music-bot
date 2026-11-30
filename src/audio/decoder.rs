@@ -155,19 +155,31 @@ pub(crate) fn read_tail(reader: &mut impl Read) -> String {
     read_tail_with(reader, str::to_owned)
 }
 
+/// The longest line `read_tail_with` takes, a longer one is left out. Without a limit a
+/// process writing without a line break (a progress bar on `\r`) would fill the memory.
+const MAX_LINE: usize = 4096;
+
+/// What stands for a line longer than `MAX_LINE`. Not a part of it: a cut could split a
+/// secret that `line` would have hidden.
+const LINE_LEFT_OUT: &str = "[a line too long for the log was left out]\n";
+
 /// `read_tail`, with each whole line passed through `line` before it is kept, e.g. to
 /// redact it before a cut could split what it hides.
-pub(crate) fn read_tail_with(reader: &mut impl Read, line: impl Fn(&str) -> String) -> String {
+pub(crate) fn read_tail_with(
+    reader: &mut impl Read,
+    mut line: impl FnMut(&str) -> String,
+) -> String {
     let mut reader = BufReader::new(reader);
     let mut tail = String::new();
     let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+    while let Some(complete) = read_line(&mut reader, &mut buf) {
+        if complete {
+            tail += &line(&String::from_utf8_lossy(&buf));
+        } else {
+            // The rest of the long line is read and dropped.
+            while read_line(&mut reader, &mut buf) == Some(false) {}
+            tail += LINE_LEFT_OUT;
         }
-        tail += &line(&String::from_utf8_lossy(&buf));
         if tail.len() > STDERR_TAIL {
             let mut cut = tail.len() - STDERR_TAIL;
             while !tail.is_char_boundary(cut) {
@@ -177,6 +189,17 @@ pub(crate) fn read_tail_with(reader: &mut impl Read, line: impl Fn(&str) -> Stri
         }
     }
     tail.trim().to_string()
+}
+
+/// Reads up to `MAX_LINE` bytes of the next line into `buf`. `Some(true)` for a whole
+/// line (also the last one without a line break), `Some(false)` for a part of a longer
+/// one, `None` at the end.
+fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> Option<bool> {
+    buf.clear();
+    match reader.take(MAX_LINE as u64).read_until(b'\n', buf) {
+        Ok(0) | Err(_) => None,
+        Ok(n) => Some(buf.ends_with(b"\n") || n < MAX_LINE),
+    }
 }
 
 impl Drop for Decoder {
