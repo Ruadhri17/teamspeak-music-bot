@@ -5,7 +5,7 @@
 //! Works on the config as a TOML tree: `reload` compares two trees key by key, `get` and
 //! `list` show the values as TOML for `!bot config`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use toml::{Table, Value};
 
@@ -135,8 +135,9 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
     let mut new_tree = tree(&new);
     let (old_values, new_values) = (flatten(&old_tree), flatten(&new_tree));
 
-    let mut live = Vec::new();
-    let mut restart = Vec::new();
+    // Sets, a key with several changed parts is named once, and in order.
+    let mut live = BTreeSet::new();
+    let mut restart = BTreeSet::new();
     let names = old_values.keys().chain(new_values.keys());
     for name in names {
         if old_values.get(name) == new_values.get(name) {
@@ -147,16 +148,13 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
             Some((key, cut)) => (key.apply, cut.to_owned()),
             None => (Apply::Restart, name.clone()),
         };
-        let list = match apply {
-            Apply::Live => &mut live,
-            Apply::Restart => &mut restart,
+        match apply {
+            Apply::Live => live.insert(key),
+            Apply::Restart => restart.insert(key),
         };
-        if !list.contains(&key) {
-            list.push(key);
-        }
     }
-    live.sort();
-    restart.sort();
+    let (live, restart): (Vec<String>, Vec<String>) =
+        (live.into_iter().collect(), restart.into_iter().collect());
 
     if restart.is_empty() {
         return Ok(Reload {

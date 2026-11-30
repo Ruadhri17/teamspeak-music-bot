@@ -2,7 +2,10 @@
 //! file again. A reload takes the keys that apply live and keeps the ones that need a
 //! restart, see `config::keys`.
 
-use std::sync::Arc;
+use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
+
+use tokio::task::JoinError;
+use tracing::{info, warn};
 
 use super::Bot;
 use crate::{
@@ -12,6 +15,8 @@ use crate::{
         keys::{self, Lookup},
     },
     events::{Trigger, event_in},
+    process::TermOnDrop,
+    teamspeak::{ReplyTo, TeamspeakRequest},
 };
 
 impl Bot {
@@ -20,24 +25,75 @@ impl Bot {
         Arc::clone(&self.config.borrow())
     }
 
-    /// Reads the file again. The answer says what changed, a broken file changes nothing
-    /// and gives `Err` with the reason.
-    pub(super) fn reload(&mut self) -> Result<String, String> {
-        let not_reloaded = |reason: String| {
-            format!("the config was not reloaded, the bot keeps the running one: {reason}")
+    /// Reads the file again in the background, `reload_done` takes it. Reading it and
+    /// running the programs it names takes a moment, the bot goes on meanwhile.
+    /// `label` names who asked, for the log, `reply_to` where to answer, `None` for SIGHUP.
+    pub(super) fn start_reload(&mut self, label: String, reply_to: Option<ReplyTo>) {
+        let location = self.location.clone();
+        let old = self.config();
+        self.reloads.spawn(async move {
+            let read = tokio::task::spawn_blocking(move || -> anyhow::Result<Config> {
+                let new = location.load()?;
+                crate::check_cookies(&new)?;
+                Ok(new)
+            });
+            let result = match read.await {
+                Ok(Ok(new)) => check_programs(&old, &new).await.map(|()| new),
+                Ok(Err(err)) => Err(format!("{err:#}")),
+                Err(err) => Err(format!("reading the config failed: {err}")),
+            };
+            Reload {
+                label,
+                reply_to,
+                result,
+            }
+        });
+    }
+
+    /// Takes a config read by `start_reload`, or keeps the running one. The answer says
+    /// what changed, in the log and to whoever asked.
+    pub(super) fn reload_done(&mut self, joined: Result<Reload, JoinError>) {
+        let Reload {
+            label,
+            reply_to,
+            result,
+        } = match joined {
+            Ok(reload) => reload,
+            Err(err) => {
+                warn!("a reload of the config panicked: {err}");
+                return;
+            }
         };
-        let new = self
-            .location
-            .load()
-            .map_err(|err| not_reloaded(format!("{:#}", anyhow::Error::from(err))))?;
-        check(&self.config(), &new).map_err(|err| not_reloaded(format!("{err:#}")))?;
-        let reloaded =
-            keys::reload(&self.config(), new).map_err(|err| not_reloaded(err.to_string()))?;
+        let answer = result
+            .and_then(|new| self.take_config(new))
+            .map_err(|reason| {
+                format!("the config was not reloaded, the bot keeps the running one: {reason}")
+            });
+        let text = match answer {
+            Ok(text) => {
+                info!("{label}: {text}");
+                text
+            }
+            Err(text) => {
+                warn!("{label}: {text}");
+                text
+            }
+        };
+        if let Some(to) = reply_to {
+            self.outbox.push(TeamspeakRequest::SendMessage {
+                to,
+                text: chat::escape(&text).into_owned(),
+            });
+        }
+    }
+
+    /// The live keys of `new` become the running config, see `keys::reload`.
+    fn take_config(&mut self, new: Config) -> Result<String, String> {
+        let reloaded = keys::reload(&self.config(), new).map_err(|err| err.to_string())?;
         if reloaded.live.is_empty() && reloaded.restart.is_empty() {
             return Ok("config reloaded, nothing changed".to_string());
         }
         self.apply_config(reloaded.config);
-
         let mut text = "config reloaded".to_string();
         if !reloaded.live.is_empty() {
             text += &format!(", applied: {}", reloaded.live.join(", "));
@@ -104,15 +160,68 @@ impl Bot {
     }
 }
 
-/// What the start checks beyond the file itself, so a reload does not take what would
-/// stop the next start: the cookie file, and the programs when their paths changed.
-/// Running the programs takes a moment, so only then.
-fn check(old: &Config, new: &Config) -> anyhow::Result<()> {
-    crate::check_cookies(new)?;
-    let programs_changed = old.paths.ffmpeg_path != new.paths.ffmpeg_path
-        || old.sources.youtube.yt_dlp_path != new.sources.youtube.yt_dlp_path;
-    if programs_changed {
-        crate::check_dependencies(new)?;
+/// A config read again in the background, see `start_reload`.
+pub(super) struct Reload {
+    label: String,
+    reply_to: Option<ReplyTo>,
+    result: Result<Config, String>,
+}
+
+/// How long a program named by a reloaded config gets to answer `--version`.
+const PROGRAM_CHECK_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(20)
+};
+
+/// What the start checks beyond the file and the cookies, so a reload does not take what
+/// would stop the next start: the programs, when their paths changed.
+async fn check_programs(old: &Config, new: &Config) -> Result<(), String> {
+    let programs = [
+        (
+            "paths.ffmpeg_path",
+            &old.paths.ffmpeg_path,
+            &new.paths.ffmpeg_path,
+            "-version",
+        ),
+        (
+            "sources.youtube.yt_dlp_path",
+            &old.sources.youtube.yt_dlp_path,
+            &new.sources.youtube.yt_dlp_path,
+            "--version",
+        ),
+    ];
+    for (key, was, now, flag) in programs {
+        if was != now {
+            starts(now, flag)
+                .await
+                .map_err(|reason| format!("{key}: {reason}"))?;
+        }
     }
     Ok(())
+}
+
+/// `path` with `flag` exits successfully within `PROGRAM_CHECK_TIMEOUT`. A program that
+/// hangs is stopped.
+async fn starts(path: &Path, flag: &str) -> Result<(), String> {
+    let mut command = tokio::process::Command::new(path);
+    command
+        .arg(flag)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = command
+        .spawn()
+        .map_err(|err| format!("{} does not start: {err}", path.display()))?;
+    let mut child = TermOnDrop::new(child);
+    match tokio::time::timeout(PROGRAM_CHECK_TIMEOUT, child.output()).await {
+        Ok(Ok(output)) if output.status.success() => Ok(()),
+        Ok(Ok(output)) => Err(format!("{} exited with {}", path.display(), output.status)),
+        Ok(Err(err)) => Err(format!("{} failed: {err}", path.display())),
+        Err(_) => Err(format!(
+            "{} did not answer in {:?}",
+            path.display(),
+            PROGRAM_CHECK_TIMEOUT
+        )),
+    }
 }

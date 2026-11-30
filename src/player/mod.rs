@@ -28,11 +28,7 @@ use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 
 use tokio::sync::{mpsc, watch};
 
-use crate::{
-    config::{Config, SourcesConfig, Volume},
-    sources::TrackRef,
-    teamspeak::AudioControl,
-};
+use crate::{config::Config, sources::TrackRef, teamspeak::AudioControl};
 use queue::Queue;
 use state::{Kind, Playback, State};
 
@@ -100,17 +96,16 @@ pub struct Player {
     done_rx: mpsc::Receiver<Ended>,
     /// What happened since the bot last took them, in order.
     notices: Vec<Notice>,
-    /// For opening a track right before it plays, from the running config.
-    sources: Arc<SourcesConfig>,
-    /// `set_volume` above this is refused.
-    max_volume: Volume,
+    /// The running config, for the sources that open a track right before it plays and
+    /// for `audio.max_volume`, above which `set_volume` is refused.
+    config: Arc<Config>,
 }
 
 impl Player {
     pub fn new(
         control: watch::Sender<AudioControl>,
         launcher: Box<dyn Launcher>,
-        config: &Config,
+        config: Arc<Config>,
     ) -> Self {
         let (done_tx, done_rx) = mpsc::channel(8);
         // The player owns the volume, the client only reads it from `control`.
@@ -126,18 +121,16 @@ impl Player {
             done_tx,
             done_rx,
             notices: Vec::new(),
-            sources: Arc::new(config.sources.clone()),
-            max_volume: config.audio.max_volume,
+            config,
         }
     }
 
     /// A reloaded config: the next track opens with its sources, a full queue and the
     /// highest volume follow its limits. Songs already queued stay, also above a lower
     /// `queue.max_len`, and the volume stays as it is.
-    pub fn apply_config(&mut self, config: &Config) {
-        self.sources = Arc::new(config.sources.clone());
-        self.max_volume = config.audio.max_volume;
+    pub fn apply_config(&mut self, config: &Arc<Config>) {
         self.queue.set_max_len(config.queue.max_len);
+        self.config = Arc::clone(config);
     }
 
     /// The next track that ended, for the bot's `select!`. Pass it to `finished`.
