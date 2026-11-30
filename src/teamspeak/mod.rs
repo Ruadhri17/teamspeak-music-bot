@@ -455,7 +455,7 @@ impl Client {
                     self.metrics.sent(started.elapsed());
                     match encoded {
                         Ok(data) => {
-                            self.send_audio(&data);
+                            send_audio(&mut self.connection, data);
                             self.talking = true;
                         }
                         // One lost frame is a short gap, listeners conceal it.
@@ -480,22 +480,11 @@ impl Client {
     fn end_speech(&mut self) {
         if self.talking {
             // An empty packet ends the voice stream (tsclientlib docs of `send_audio`).
-            self.send_audio(&[]);
+            send_audio(&mut self.connection, &[]);
             self.talking = false;
             if let Err(err) = self.output.reset() {
                 warn!("Opus encoder could not be reset: {err}");
             }
-        }
-    }
-
-    fn send_audio(&mut self, data: &[u8]) {
-        let packet = OutAudio::new(&AudioData::C2S {
-            id: 0,
-            codec: CodecType::OpusMusic,
-            data,
-        });
-        if let Err(err) = self.connection.send_audio(packet) {
-            warn!("audio could not be sent: {err}");
         }
     }
 
@@ -517,6 +506,19 @@ impl Client {
             .for_each(|_| future::ready(()))
             .await;
         Ok(())
+    }
+}
+
+/// One Opus packet, or an empty one that ends the voice stream. Only logged on failure,
+/// a broken connection is reported by the `events()` branch of `run`.
+fn send_audio(connection: &mut Connection, data: &[u8]) {
+    let packet = OutAudio::new(&AudioData::C2S {
+        id: 0,
+        codec: CodecType::OpusMusic,
+        data,
+    });
+    if let Err(err) = connection.send_audio(packet) {
+        warn!("audio could not be sent: {err}");
     }
 }
 

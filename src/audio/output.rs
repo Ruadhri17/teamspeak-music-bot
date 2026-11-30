@@ -25,7 +25,7 @@ impl Output {
         &mut self,
         pcm: &mut [f32; FRAME_SAMPLES],
         volume: Volume,
-    ) -> audiopus::Result<Vec<u8>> {
+    ) -> audiopus::Result<&[u8]> {
         let target = volume::gain(volume);
         volume::apply(pcm, self.gain, target);
         self.gain = target;

@@ -28,7 +28,7 @@ fn loudness_of_last_frames(output: &mut Output, volume: Volume) -> f32 {
     let mut sum = 0.0f32;
     let mut count = 0;
     for i in 0..50 {
-        let packet = output.encode(&mut sine_frame(i), volume).unwrap();
+        let packet = output.encode(&mut sine_frame(i), volume).unwrap().to_vec();
         let packet = (&packet[..]).try_into().unwrap();
         let out = (&mut pcm[..]).try_into().unwrap();
         decoder.decode_float(Some(packet), out, false).unwrap();
@@ -76,6 +76,9 @@ fn reset_keeps_the_output_working() {
     let mut output = output();
     output.encode(&mut sine_frame(0), Volume::FULL).unwrap();
     output.reset().unwrap();
-    let packet = output.encode(&mut sine_frame(1), Volume::FULL).unwrap();
+    let packet = output
+        .encode(&mut sine_frame(1), Volume::FULL)
+        .unwrap()
+        .to_vec();
     assert!(!packet.is_empty());
 }

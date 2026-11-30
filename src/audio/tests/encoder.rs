@@ -27,7 +27,7 @@ fn sine_frame(index: usize) -> [f32; FRAME_SAMPLES] {
 
 fn encode_second(encoder: &mut OpusEncoder) -> Vec<Vec<u8>> {
     (0..50)
-        .map(|i| encoder.encode(&sine_frame(i)).unwrap())
+        .map(|i| encoder.encode(&sine_frame(i)).unwrap().to_vec())
         .collect()
 }
 
@@ -58,7 +58,7 @@ fn packets_decode_back_to_sound() {
     let mut pcm = [0.0f32; FRAME_SAMPLES];
     let mut loudest = 0.0f32;
     for i in 0..50 {
-        let packet = encoder.encode(&sine_frame(i)).unwrap();
+        let packet = encoder.encode(&sine_frame(i)).unwrap().to_vec();
         let packet = (&packet[..]).try_into().unwrap();
         let output = (&mut pcm[..]).try_into().unwrap();
         let samples = decoder.decode_float(Some(packet), output, false).unwrap();

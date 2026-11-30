@@ -34,10 +34,11 @@ impl OpusEncoder {
         })
     }
 
-    /// Encodes one 20 ms frame into one Opus packet of variable length.
-    pub fn encode(&mut self, frame: &[f32; FRAME_SAMPLES]) -> audiopus::Result<Vec<u8>> {
+    /// Encodes one 20 ms frame into one Opus packet of variable length. The packet lives
+    /// in the encoder until the next frame, nothing is allocated per frame.
+    pub fn encode(&mut self, frame: &[f32; FRAME_SAMPLES]) -> audiopus::Result<&[u8]> {
         let len = self.encoder.encode_float(frame, &mut self.output)?;
-        Ok(self.output[..len].to_vec())
+        Ok(&self.output[..len])
     }
 
     /// Back to the state of a new encoder.
