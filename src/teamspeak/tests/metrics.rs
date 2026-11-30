@@ -16,7 +16,7 @@ fn playing() -> AudioMetrics {
 fn a_silent_interval_logs_nothing() {
     let mut metrics = AudioMetrics::default();
     metrics.tick(ms(1));
-    assert_eq!(metrics.report(), None);
+    assert_eq!(metrics.report(true), None);
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn the_report_sums_up_the_interval() {
     metrics.underrun();
     metrics.resync();
     assert_eq!(
-        metrics.report().unwrap().line,
+        metrics.report(true).unwrap().line,
         "audio: 100 frames, encoding median 0.51 ms, p99 1.00 ms, max 1.00 ms, 1 underruns, \
          2 late ticks (max 30.00 ms), 1 clock restarts"
     );
@@ -42,15 +42,15 @@ fn a_report_starts_counting_again() {
     let mut metrics = AudioMetrics::default();
     metrics.sent(ms(1));
     metrics.underrun();
-    assert!(metrics.report().is_some());
-    assert_eq!(metrics.report(), None);
+    assert!(metrics.report(true).is_some());
+    assert_eq!(metrics.report(true), None);
 }
 
 #[test]
 fn an_underrun_alone_is_reported() {
     let mut metrics = AudioMetrics::default();
     metrics.underrun();
-    let line = metrics.report().unwrap().line;
+    let line = metrics.report(true).unwrap().line;
     assert!(line.starts_with("audio: 0 frames"), "{line}");
     assert!(line.contains("1 underruns"), "{line}");
 }
@@ -59,7 +59,7 @@ fn an_underrun_alone_is_reported() {
 fn a_healthy_interval_is_no_trouble() {
     let mut metrics = playing();
     metrics.tick(ms(1));
-    assert!(!metrics.report().unwrap().trouble);
+    assert!(!metrics.report(true).unwrap().trouble);
 }
 
 #[test]
@@ -67,7 +67,7 @@ fn late_ticks_made_up_for_are_no_trouble() {
     let mut metrics = playing();
     metrics.tick(LATE + ms(1));
     metrics.tick(ms(180));
-    let report = metrics.report().unwrap();
+    let report = metrics.report(true).unwrap();
     assert!(
         report.line.contains("2 late ticks (max 180.00 ms)"),
         "{}",
@@ -80,21 +80,32 @@ fn late_ticks_made_up_for_are_no_trouble() {
 fn an_underrun_is_trouble() {
     let mut metrics = playing();
     metrics.underrun();
-    assert!(metrics.report().unwrap().trouble);
+    assert!(metrics.report(true).unwrap().trouble);
 }
 
 #[test]
 fn a_clock_restart_is_trouble() {
     let mut metrics = playing();
     metrics.resync();
-    assert!(metrics.report().unwrap().trouble);
+    assert!(metrics.report(true).unwrap().trouble);
 }
 
 #[test]
 fn trouble_does_not_carry_over_to_the_next_interval() {
     let mut metrics = playing();
     metrics.underrun();
-    assert!(metrics.report().unwrap().trouble);
+    assert!(metrics.report(true).unwrap().trouble);
     metrics.sent(ms(1));
-    assert!(!metrics.report().unwrap().trouble);
+    assert!(!metrics.report(true).unwrap().trouble);
+}
+
+#[test]
+fn a_healthy_interval_nobody_logs_is_not_summed_up() {
+    let mut metrics = playing();
+    metrics.tick(ms(180));
+    assert_eq!(metrics.report(false), None);
+    assert_eq!(metrics.report(true), None);
+    metrics.sent(ms(1));
+    metrics.underrun();
+    assert!(metrics.report(false).unwrap().trouble);
 }

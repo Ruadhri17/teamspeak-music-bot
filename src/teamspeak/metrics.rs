@@ -52,13 +52,18 @@ impl AudioMetrics {
     }
 
     /// The summary since the last report, which starts counting again.
-    /// `None` when no frame went out and nothing went wrong.
-    pub fn report(&mut self) -> Option<Report> {
+    /// `None` when no frame went out and nothing went wrong, and for a healthy interval
+    /// unless `healthy` asks for it: it would only be logged at `debug`, and sorting the
+    /// encoding times of a long interval takes a few milliseconds of the audio loop.
+    pub fn report(&mut self, healthy: bool) -> Option<Report> {
         let metrics = std::mem::take(self);
         if metrics.encode.is_empty() && metrics.underruns == 0 && metrics.resyncs == 0 {
             return None;
         }
         let trouble = metrics.underruns > 0 || metrics.resyncs > 0;
+        if !trouble && !healthy {
+            return None;
+        }
         let mut encode = metrics.encode;
         encode.sort_unstable();
         let percentile = |p: usize| {
