@@ -15,7 +15,7 @@ use crate::{
     config::{Config, ConfigLocation, LogLevel, YoutubeConfig},
     logging,
     process::Stopper,
-    secrets::Secrets,
+    secrets::{Proxy, Secrets},
     sources::{
         Location, QueryType, parse_query,
         youtube::{self, Clients, VideoId},
@@ -44,12 +44,43 @@ pub async fn run(
     let secrets = Secrets::load(&config.paths.secrets_file)?;
     config.sources.youtube.proxy = secrets.youtube.proxy;
     println!("\nnetwork");
-    match &config.sources.youtube.proxy {
-        Some(proxy) => println!("  proxy   {}", proxy.redacted()),
-        None => println!("  proxy   none, a direct connection"),
-    }
+    let proxy = proxy_line(config.sources.youtube.proxy.as_ref(), |name| {
+        std::env::var_os(name).is_some_and(|value| !value.is_empty())
+    });
+    println!("  proxy   {proxy}");
     check(&config, query, full).await
 }
+
+/// What `yt-dlp` goes through. Without a proxy in `secrets.toml` it still takes one from
+/// its environment, which it inherits, so those are named. Only the names: a value may
+/// carry a password.
+fn proxy_line(proxy: Option<&Proxy>, is_set: impl Fn(&str) -> bool) -> String {
+    if let Some(proxy) = proxy {
+        return proxy.redacted();
+    }
+    let inherited: Vec<&str> = INHERITED_PROXY_VARIABLES
+        .into_iter()
+        .filter(|name| is_set(name))
+        .collect();
+    if inherited.is_empty() {
+        "none, a direct connection".to_owned()
+    } else {
+        format!(
+            "none in secrets.toml, yt-dlp takes {} from the environment",
+            inherited.join(", ")
+        )
+    }
+}
+
+/// Where `yt-dlp` (Python's `urllib`) looks for a proxy in its environment.
+const INHERITED_PROXY_VARIABLES: [&str; 6] = [
+    "all_proxy",
+    "ALL_PROXY",
+    "https_proxy",
+    "HTTPS_PROXY",
+    "http_proxy",
+    "HTTP_PROXY",
+];
 
 async fn check(config: &Config, query: &str, full: bool) -> anyhow::Result<()> {
     let query = parse_query(query.trim());
@@ -201,4 +232,28 @@ fn read(decoder: &mut Decoder, start: Instant, limit: Option<Duration>) -> anyho
         audio,
         took: start.elapsed(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use secrecy::SecretString;
+
+    use super::proxy_line;
+    use crate::secrets::{Proxy, Secret};
+
+    #[test]
+    fn the_proxy_line_names_an_inherited_proxy() {
+        let none = |_: &str| false;
+        assert_eq!(proxy_line(None, none), "none, a direct connection");
+        assert_eq!(
+            proxy_line(None, |name| name == "https_proxy" || name == "ALL_PROXY"),
+            "none in secrets.toml, yt-dlp takes ALL_PROXY, https_proxy from the environment"
+        );
+        let url = SecretString::from("socks5h://bot:pw@127.0.0.1:1080");
+        let proxy = Proxy::try_from(Secret::try_from(url).unwrap()).unwrap();
+        assert_eq!(
+            proxy_line(Some(&proxy), |_| true),
+            "socks5h://127.0.0.1:1080"
+        );
+    }
 }
