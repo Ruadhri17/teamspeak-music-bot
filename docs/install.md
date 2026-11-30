@@ -41,7 +41,7 @@ Then:
 3. Start the bot and enable it at boot: `sudo systemctl enable --now tsmusic`
 4. Follow the log: `journalctl -u tsmusic -f`
 
-Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!bot config reload`. The log says what was applied and what waits for a restart.
+Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!bot config reload`. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
 
 ## Options
 
