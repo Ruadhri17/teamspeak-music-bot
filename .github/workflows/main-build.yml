@@ -17,10 +17,12 @@ on:
 permissions:
   contents: read
 
-# Only the newest push matters, an older build still running is cancelled.
+# One build at a time, never cancelled: a run stopped while it replaces the files could
+# leave a new binary with the old SHA256SUMS. A newer push waits, and of several waiting
+# pushes only the newest runs.
 concurrency:
   group: main-build
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
