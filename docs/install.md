@@ -41,6 +41,8 @@ Then:
 3. Start the bot and enable it at boot: `sudo systemctl enable --now tsmusic`
 4. Follow the log: `journalctl -u tsmusic -f`
 
+Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!bot config reload`. The log says what was applied and what waits for a restart.
+
 ## Options
 
 Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- --yes`.
