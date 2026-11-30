@@ -15,6 +15,7 @@ use crate::{
     config::{Config, ConfigLocation, LogLevel, YoutubeConfig},
     logging,
     process::Stopper,
+    secrets::Secrets,
     sources::{
         Location, QueryType, parse_query,
         youtube::{self, Clients, VideoId},
@@ -30,7 +31,7 @@ pub async fn run(
     query: &str,
     full: bool,
 ) -> anyhow::Result<()> {
-    let config = location.load()?;
+    let mut config = location.load()?;
     // `warn` and up by default, so the yt-dlp errors show up between the results.
     logging::init(log_level.or(Some(LogLevel::Warn)), config.logging.level);
     let versions = check_dependencies(&config)?;
@@ -39,6 +40,14 @@ pub async fn run(
         println!("  {name:<7} {version}");
     }
     check_cookies(&config)?;
+    // Only the proxy is used, the passwords of TeamSpeak are not needed here.
+    let secrets = Secrets::load(&config.paths.secrets_file)?;
+    config.sources.youtube.proxy = secrets.youtube.proxy;
+    println!("\nnetwork");
+    match &config.sources.youtube.proxy {
+        Some(proxy) => println!("  proxy   {}", proxy.redacted()),
+        None => println!("  proxy   none, a direct connection"),
+    }
     check(&config, query, full).await
 }
 

@@ -10,6 +10,7 @@ use url::Url;
 
 use super::values::{Bitrate, Complexity, Volume};
 use crate::{
+    secrets::Proxy,
     sources::{QueryType, parse_query},
     template::Template,
 };
@@ -344,6 +345,10 @@ pub struct YoutubeConfig {
     /// (the preferred ones do not take cookies). Must be private to the bot's user.
     /// `None` = no account.
     pub cookies_file: Option<PathBuf>,
+    /// `[youtube] proxy` from `secrets.toml`, set after the secrets are loaded. Not a key
+    /// of the config file, written there it is an unknown key.
+    #[serde(skip)]
+    pub proxy: Option<Proxy>,
 }
 
 impl Default for YoutubeConfig {
@@ -353,6 +358,7 @@ impl Default for YoutubeConfig {
             // Needs no JS challenges, so audio starts in about 2 s instead of about 9 s.
             player_clients: vec!["visionos".into()],
             cookies_file: None,
+            proxy: None,
         }
     }
 }

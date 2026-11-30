@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use secrecy::SecretString;
 use tempfile::TempDir;
 use url::Url;
 
@@ -14,11 +15,12 @@ use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
     process::Stopper,
+    secrets::{Proxy, Secret},
     sources::{
         Location, Playlist, QueryType, TrackRef,
         youtube::{
             Clients, InvalidId, LinkError, PlaylistId, VideoId, YoutubeError, YoutubeLink, open,
-            open_with, parse_link, parse_output, resolve, resolve_with,
+            open_with, parse_link, parse_output, resolve, resolve_with, yt_dlp_command,
         },
     },
 };
@@ -1104,4 +1106,79 @@ fn a_pause_after_the_first_byte_is_not_a_hung_start() {
     open_stream(&path).read_to_end(&mut data).unwrap();
     assert_eq!(data, b"ab");
     assert_eq!(runs(&dir).len(), 1);
+}
+
+const PROXY: &str = "socks5h://bot:hunter2-very-secret@vpn.example:1080";
+
+fn with_proxy(yt_dlp: &Path) -> YoutubeConfig {
+    let proxy = Proxy::try_from(Secret::try_from(SecretString::from(PROXY)).unwrap()).unwrap();
+    YoutubeConfig {
+        proxy: Some(proxy),
+        ..config(yt_dlp)
+    }
+}
+
+#[test]
+fn the_proxy_goes_through_the_environment_not_the_arguments() {
+    for clients in [Clients::Preferred, Clients::Default] {
+        let command = yt_dlp_command(&with_proxy(Path::new("yt-dlp")), clients).command;
+        let envs: Vec<(String, Option<String>)> = command
+            .get_envs()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.map(|value| value.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        for name in ["all_proxy", "https_proxy", "http_proxy"] {
+            assert!(
+                envs.contains(&(name.to_owned(), Some(PROXY.to_owned()))),
+                "{name}: {envs:?}"
+            );
+        }
+        for name in ["no_proxy", "NO_PROXY"] {
+            assert!(envs.contains(&(name.to_owned(), None)), "{name}: {envs:?}");
+        }
+        assert!(
+            command
+                .get_args()
+                .all(|arg| !arg.to_string_lossy().contains("vpn.example")),
+            "{command:?}"
+        );
+    }
+}
+
+#[test]
+fn without_a_proxy_the_environment_is_left_alone() {
+    let command = yt_dlp_command(&config(Path::new("yt-dlp")), Clients::Default).command;
+    assert_eq!(command.get_envs().count(), 0);
+}
+
+#[tokio::test]
+async fn yt_dlp_sees_the_proxy() {
+    let (dir, path) = fake_yt_dlp(&format!(
+        r#"echo "$all_proxy" > "$(dirname "$0")/proxy"
+{}"#,
+        video_script()
+    ));
+    let query = QueryType::Phrase("get lucky".to_owned());
+    resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap();
+    let seen = fs::read_to_string(dir.path().join("proxy")).unwrap();
+    assert_eq!(seen.trim(), PROXY);
+}
+
+#[tokio::test]
+async fn a_failed_lookup_keeps_the_password_out_of_its_output() {
+    let (_dir, path) = fake_yt_dlp(r#"echo "ERROR: cannot reach $all_proxy" >&2; exit 1"#);
+    let query = QueryType::Phrase("get lucky".to_owned());
+    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap_err();
+    let YoutubeError::Failed { stderr, .. } = err else {
+        panic!("expected a failure: {err:?}");
+    };
+    assert_eq!(stderr, "ERROR: cannot reach socks5h://vpn.example:1080");
 }
