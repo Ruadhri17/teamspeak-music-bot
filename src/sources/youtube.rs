@@ -17,7 +17,7 @@ use tracing::{debug, warn};
 use url::Url;
 
 use crate::{
-    audio::{AudioInput, read_tail},
+    audio::{AudioInput, read_tail_with},
     config::YoutubeConfig,
     process::{self, Stopper, TermOnDrop},
     secrets::Proxy,
@@ -184,6 +184,9 @@ pub enum YoutubeError {
     /// Needs a signed-in account with a confirmed age, no client helps without one.
     #[error("this video is age-restricted")]
     AgeRestricted,
+    /// `yt-dlp` hands live streams to ffmpeg, which takes only an `http://` proxy.
+    #[error("live streams cannot play through the proxy")]
+    LiveThroughProxy,
 }
 
 /// Finds the track or the playlist, first with `player_clients`, then with the `yt-dlp`
@@ -217,7 +220,11 @@ pub async fn resolve_with(
         QueryType::Phrase(phrase) => (format!("ytsearch1:{phrase}"), None),
     };
     let json = lookup(config, &target, limit, clients).await?;
-    let mut found = parse_output(&json)?;
+    let live = match &config.proxy {
+        Some(proxy) if !proxy.reaches_ffmpeg() => Live::Refused,
+        _ => Live::Allowed,
+    };
+    let mut found = parse(&json, live)?;
     match query {
         QueryType::Phrase(_) => {
             found.tracks.truncate(1);
@@ -355,6 +362,14 @@ pub(super) fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp 
             command.env(name, proxy.expose());
         }
         command.env_remove("no_proxy").env_remove("NO_PROXY");
+        // `yt-dlp` downloads itself, through the proxy, instead of handing a format to
+        // ffmpeg. It still hands live streams to ffmpeg, see `Proxy::reaches_ffmpeg`.
+        command.args(["--downloader", "native"]);
+        if !proxy.reaches_ffmpeg() {
+            // The lookup refuses live streams already, this stops a stream that went live
+            // since then before anything connects.
+            command.args(["--match-filters", "!is_live"]);
+        }
     }
     YtDlp { command, cookies }
 }
@@ -382,9 +397,23 @@ enum Output {
 struct Entry {
     id: String,
     title: String,
+    /// `is_live` for a stream that runs now, also in the entries of a playlist.
+    #[serde(default)]
+    live_status: Option<String>,
+}
+
+/// Whether live streams may be found, see `Proxy::reaches_ffmpeg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Live {
+    Allowed,
+    Refused,
 }
 
 impl Entry {
+    fn is_live(&self) -> bool {
+        self.live_status.as_deref() == Some("is_live")
+    }
+
     fn into_track(self) -> Result<TrackRef, InvalidId> {
         Ok(TrackRef {
             location: Location::Youtube(self.id.parse()?),
@@ -393,26 +422,49 @@ impl Entry {
     }
 }
 
+/// `parse` with live streams allowed.
+#[cfg(test)]
+pub(super) fn parse_output(json: &[u8]) -> Result<Found, YoutubeError> {
+    parse(json, Live::Allowed)
+}
+
 /// The id is checked again, the output of `yt-dlp` is not trusted.
 /// A playlist shape always gives `playlist`, `resolve_with` drops it for a search.
+/// With `Live::Refused` live streams are left out of a playlist and refused as a video.
 // TODO: reject upcoming streams (`live_status` "is_upcoming"), they cannot be played yet.
-pub(super) fn parse_output(json: &[u8]) -> Result<Found, YoutubeError> {
+fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
+    let refused = |entry: &Entry| live == Live::Refused && entry.is_live();
     let found = match serde_json::from_slice(json).map_err(YoutubeError::Json)? {
+        Output::Video(entry) if refused(&entry) => return Err(YoutubeError::LiveThroughProxy),
         Output::Video(entry) => Found::track(entry.into_track()?),
         Output::Playlist {
             title,
             playlist_count,
             entries,
-        } => Found {
-            tracks: entries
+        } => {
+            let all = entries.len();
+            let tracks = entries
                 .into_iter()
+                .filter(|entry| !refused(entry))
                 .map(Entry::into_track)
-                .collect::<Result<_, _>>()?,
-            playlist: Some(Playlist {
-                title: title.unwrap_or_default(),
-                total: playlist_count,
-            }),
-        },
+                .collect::<Result<Vec<_>, _>>()?;
+            if tracks.is_empty() && all > 0 {
+                return Err(YoutubeError::LiveThroughProxy);
+            }
+            if tracks.len() < all {
+                debug!(
+                    "{} live streams left out, they cannot play through the proxy",
+                    all - tracks.len()
+                );
+            }
+            Found {
+                tracks,
+                playlist: Some(Playlist {
+                    title: title.unwrap_or_default(),
+                    total: playlist_count,
+                }),
+            }
+        }
     };
     if found.tracks.is_empty() {
         return Err(YoutubeError::NoResults);
@@ -509,7 +561,9 @@ impl Stream {
         let mut stderr = child.stderr.take().expect("stderr is piped");
         // Drained on a thread, a full stderr pipe would stop `yt-dlp`.
         let proxy = self.config.proxy.clone();
-        let stderr = thread::spawn(move || redact(proxy.as_ref(), &read_tail(&mut stderr)));
+        // Each line is redacted before the tail is cut, a cut never leaves a part of a secret.
+        let stderr =
+            thread::spawn(move || read_tail_with(&mut stderr, |line| redact(proxy.as_ref(), line)));
 
         Ok(Running {
             child,
