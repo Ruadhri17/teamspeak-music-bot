@@ -135,8 +135,8 @@ pub struct ClientChannels {
 
 impl Client {
     /// Loads the identity (or creates it on the first start) and starts connecting.
+    /// The settings come from the running config in `ClientChannels::config`.
     pub fn new(
-        config: &Config,
         secrets: &TeamspeakSecrets,
         ClientChannels {
             events,
@@ -149,6 +149,7 @@ impl Client {
         shutdown: CancellationToken,
     ) -> TeamspeakResult<Self> {
         let applied = Arc::clone(&running.borrow());
+        let config = &*applied;
         let identity_path = config.paths.state_dir.join(&config.teamspeak.identity_file);
         let identity = identity::load_or_create(&identity_path)?;
         Ok(Self {
@@ -165,7 +166,7 @@ impl Client {
                 .map_err(TeamspeakError::Encoder)?,
             talking: false,
             identity_path,
-            applied,
+            applied: Arc::clone(&applied),
             config: running,
             home: None,
             warned_group_names: false,
