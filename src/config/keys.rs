@@ -20,7 +20,7 @@ pub enum Apply {
     Restart,
 }
 
-/// A key of the config file. `*` in a name stands for any one part, the events.
+/// A key of the config file. `*` in a name stands for one of `EVENTS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     pub name: &'static str,
@@ -41,6 +41,16 @@ const fn restart(name: &'static str) -> Key {
     }
 }
 
+/// The events with every action, what `*` in a key stands for. `on_disconnect` has only
+/// its message. A test keeps this in step with `EventsConfig`.
+pub const EVENTS: [&str; 5] = [
+    "on_connect",
+    "on_idle",
+    "on_alone",
+    "on_party",
+    "on_song_start",
+];
+
 /// Every key, in the order of `config.example.toml`. A test keeps both in step.
 pub const KEYS: &[Key] = &[
     restart("teamspeak.address"),
@@ -55,6 +65,7 @@ pub const KEYS: &[Key] = &[
     live("audio.default_volume"),
     live("audio.max_volume"),
     live("audio.pause_release_after"),
+    live("events.on_disconnect.message"),
     live("events.*.delay"),
     live("events.*.set_volume"),
     live("events.*.message"),
@@ -83,17 +94,28 @@ pub const KEYS: &[Key] = &[
 
 /// The key `name` belongs to, with `name` cut to its length: a part of a value, like
 /// `events.on_idle.move_to.channel`, belongs to `events.on_idle.move_to`.
-pub fn find(name: &str) -> Option<(&'static Key, String)> {
-    let parts: Vec<&str> = name.split('.').collect();
-    KEYS.iter().find_map(|key| {
-        let pattern: Vec<&str> = key.name.split('.').collect();
-        let matches = parts.len() >= pattern.len()
-            && pattern
-                .iter()
-                .zip(&parts)
-                .all(|(want, part)| *want == "*" || want == part);
-        matches.then(|| (key, parts[..pattern.len()].join(".")))
-    })
+pub fn find(name: &str) -> Option<(&'static Key, &str)> {
+    KEYS.iter()
+        .find_map(|key| matched_len(key.name, name).map(|len| (key, &name[..len])))
+}
+
+/// How much of `name` the parts of `pattern` match, `None` when they do not.
+fn matched_len(pattern: &str, name: &str) -> Option<usize> {
+    let mut parts = name.split('.');
+    let mut len = 0;
+    for (i, want) in pattern.split('.').enumerate() {
+        let part = parts.next()?;
+        let matches = if want == "*" {
+            EVENTS.contains(&part)
+        } else {
+            want == part
+        };
+        if !matches {
+            return None;
+        }
+        len += part.len() + usize::from(i > 0);
+    }
+    Some(len)
 }
 
 /// A reloaded config and the keys that changed.
@@ -122,7 +144,7 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
         }
         // A key missing from the table is safest left for a restart.
         let (apply, key) = match find(name) {
-            Some((key, cut)) => (key.apply, cut),
+            Some((key, cut)) => (key.apply, cut.to_owned()),
             None => (Apply::Restart, name.clone()),
         };
         let list = match apply {

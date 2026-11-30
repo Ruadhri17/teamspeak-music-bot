@@ -45,8 +45,11 @@ pub struct Bot {
     events: Events,
     /// The sounds of events that are ready to play: files at once, links once found.
     sounds: HashMap<Trigger, TrackRef>,
-    /// Sounds given as links, looked up once after the start.
+    /// Sounds given as links, looked up once after the start and after a reload changed them.
     sound_lookups: JoinSet<SoundLookup>,
+    /// The number of the latest lookup of each event's sound. A lookup that ends with an
+    /// older number belongs to a sound replaced since then.
+    sound_lookup_ids: HashMap<Trigger, u64>,
     /// The event whose sound plays now, its remaining actions wait for the end.
     waiting: Option<Trigger>,
     /// The songs in the queue wait for the sound of a welcome or `on_connect` and start
@@ -113,6 +116,7 @@ impl Bot {
             events: Events::new(&current.events, Instant::now()),
             sounds: HashMap::new(),
             sound_lookups: JoinSet::new(),
+            sound_lookup_ids: HashMap::new(),
             waiting: None,
             queue_waits_for_welcome: false,
             lookups: JoinSet::new(),

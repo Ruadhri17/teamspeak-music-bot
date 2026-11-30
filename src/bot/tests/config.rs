@@ -182,7 +182,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
     };
     h.bot
         .sound_lookups
-        .spawn(async move { (Trigger::Party, Ok(old)) });
+        .spawn(async move { (Trigger::Party, 0, Ok(old)) });
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let hi = h.dir.path().join("hi.wav");
     write(&h, |config| {
@@ -224,4 +224,24 @@ async fn a_program_that_does_not_start_is_not_taken() {
         "{answer}"
     );
     assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_changed_sound_leaves_the_others_ready() {
+    let mut h = Harness::with_config_in(|config, dir| {
+        config.events.on_connect.sound = Some(Sound::File(dir.join("bye.wav")));
+        config.events.on_party.sound = Some(Sound::File(dir.join("hi.wav")));
+    });
+    let hi = h.dir.path().join("hi.wav");
+    write(&h, |config| {
+        config.events.on_connect.sound = Some(Sound::File(hi))
+    });
+    assert_eq!(
+        admin(&mut h, "!bot config reload"),
+        reply("config reloaded, applied: events.on_connect.sound")
+    );
+    assert_eq!(h.bot.sounds[&Trigger::Connect].title, "hi.wav");
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
+    assert_eq!(h.bot.sound_lookup_ids[&Trigger::Connect], 2);
+    assert_eq!(h.bot.sound_lookup_ids[&Trigger::Party], 1);
 }

@@ -71,6 +71,17 @@ pub enum Action {
     Moved { home: bool },
 }
 
+/// The event of `trigger` in `config`, also in a config that is not running yet.
+pub fn event_in(config: &EventsConfig, trigger: Trigger) -> &Event {
+    match trigger {
+        Trigger::Connect => &config.on_connect,
+        Trigger::Idle => &config.on_idle,
+        Trigger::Alone => &config.on_alone,
+        Trigger::Party => &config.on_party,
+        Trigger::SongStart => &config.on_song_start,
+    }
+}
+
 pub struct Events {
     config: EventsConfig,
     /// `None` until the client reports the channel after connecting.
@@ -117,13 +128,7 @@ impl Events {
 
     /// The configured actions of an event.
     pub fn event(&self, trigger: Trigger) -> &Event {
-        match trigger {
-            Trigger::Connect => &self.config.on_connect,
-            Trigger::Idle => &self.config.on_idle,
-            Trigger::Alone => &self.config.on_alone,
-            Trigger::Party => &self.config.on_party,
-            Trigger::SongStart => &self.config.on_song_start,
-        }
+        event_in(&self.config, trigger)
     }
 
     /// The client reported the channel: the bot moved, or someone came or left.
