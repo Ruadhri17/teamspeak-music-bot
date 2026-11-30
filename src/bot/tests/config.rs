@@ -5,6 +5,7 @@ use crate::{
     config::{Config, Sound},
     events::Trigger,
     permissions::Role,
+    sources::{Location, TrackRef},
     teamspeak::ReplyTo,
 };
 
@@ -170,4 +171,57 @@ async fn config_works_only_in_a_private_message() {
             "{text}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_sound_found_before_a_reload_does_not_come_back() {
+    let mut h = Harness::new();
+    let old = TrackRef {
+        location: Location::File(h.dir.path().join("bye.wav")),
+        title: "old".into(),
+    };
+    h.bot
+        .sound_lookups
+        .spawn(async move { (Trigger::Party, Ok(old)) });
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let hi = h.dir.path().join("hi.wav");
+    write(&h, |config| {
+        config.events.on_party.sound = Some(Sound::File(hi))
+    });
+    admin(&mut h, "!bot config reload");
+    while let Some(joined) = h.bot.sound_lookups.join_next().await {
+        h.bot.sound_found(joined);
+    }
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
+}
+
+#[tokio::test]
+async fn a_missing_cookie_file_is_not_taken() {
+    let mut h = Harness::new();
+    let before = running(&h);
+    let missing = h.dir.path().join("no-cookies.txt");
+    write(&h, |config| {
+        config.sources.youtube.cookies_file = Some(missing)
+    });
+    let answer = admin(&mut h, "!bot config reload").unwrap();
+    assert!(
+        answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
+        "{answer}"
+    );
+    assert!(answer.contains("cookies_file"), "{answer}");
+    assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_program_that_does_not_start_is_not_taken() {
+    let mut h = Harness::new();
+    let before = running(&h);
+    let missing = h.dir.path().join("other-yt-dlp");
+    write(&h, |config| config.sources.youtube.yt_dlp_path = missing);
+    let answer = admin(&mut h, "!bot config reload").unwrap();
+    assert!(
+        answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
+        "{answer}"
+    );
+    assert_eq!(running(&h), before);
 }
