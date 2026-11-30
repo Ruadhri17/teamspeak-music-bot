@@ -2,11 +2,15 @@
 //!
 //! - `mod.rs`: `Secrets` from `secrets.toml` or `$CREDENTIALS_DIRECTORY/secrets`
 //!   (server password, home channel password, Tidal client id/secret as `SecretString`)
+//! - `proxy`: the proxy of `yt-dlp`, a URL that may carry a password
 //! - `identity`: the TS identity in `state_dir`, created on the first start
 //! - `file`: owner and `0600` checks, atomic writes with restricted permissions
 
 pub mod file;
 pub mod identity;
+mod proxy;
+
+pub use proxy::Proxy;
 
 use std::{
     fs,
@@ -70,6 +74,7 @@ impl ExposeSecret<str> for Secret {
 pub struct Secrets {
     pub teamspeak: TeamspeakSecrets,
     pub tidal: TidalSecrets,
+    pub youtube: YoutubeSecrets,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -84,6 +89,13 @@ pub struct TeamspeakSecrets {
 pub struct TidalSecrets {
     pub client_id: Option<Secret>,
     pub client_secret: Option<Secret>,
+}
+
+#[derive(Deserialize, Default, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct YoutubeSecrets {
+    /// Every `yt-dlp` run goes through it, `None` = a direct connection.
+    pub proxy: Option<Proxy>,
 }
 
 impl Secrets {
@@ -121,11 +133,13 @@ impl Secrets {
     fn parse(text: &str, path: &Path) -> Result<Self, SecretsError> {
         toml::from_str(text).map_err(|err| {
             let line = file::error_line(text, &err);
-            // Only our own message is shown, other `toml` messages may quote the value.
-            let location = if err.message() == EMPTY {
-                format!("{line}: {EMPTY}")
-            } else {
-                line
+            // Only our own messages are shown, other `toml` messages may quote the value.
+            let location = match [EMPTY, proxy::INVALID]
+                .into_iter()
+                .find(|own| err.message() == *own)
+            {
+                Some(own) => format!("{line}: {own}"),
+                None => line,
             };
             SecretsError::Parse {
                 path: path.to_path_buf(),

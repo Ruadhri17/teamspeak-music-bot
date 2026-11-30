@@ -115,6 +115,14 @@ fn check_cookies(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Hands the proxy from the secrets to the YouTube source, which keeps it with its config.
+fn use_proxy(config: &mut Config, secrets: &Secrets) {
+    config.sources.youtube.proxy = secrets.youtube.proxy.clone();
+    if let Some(proxy) = &config.sources.youtube.proxy {
+        info!("yt-dlp goes through the proxy {}", proxy.redacted());
+    }
+}
+
 /// The version in the first line of `--version`: the word after `version` when it has a
 /// digit (`ffmpeg version n8.1.3-41-g...` gives `n8.1.3-41-g...`), otherwise the first word
 /// starting with a digit (`deno 2.9.8 (stable, ...)` gives `2.9.8`). The whole line if
@@ -186,7 +194,7 @@ fn program_versions(programs: &[Program]) -> anyhow::Result<Vec<(&'static str, S
 }
 
 async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::Result<()> {
-    let config = location.load()?;
+    let mut config = location.load()?;
     logging::init(log_level, config.logging.level);
     info!("using config file {}", location.file_path().display());
     for (name, version) in check_dependencies(&config)? {
@@ -200,6 +208,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     }
 
     let secrets = Secrets::load(&config.paths.secrets_file)?;
+    use_proxy(&mut config, &secrets);
     check_cookies(&config)?;
 
     let shutdown = CancellationToken::new();

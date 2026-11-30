@@ -127,3 +127,23 @@ fn missing_systemd_credential_is_an_error() {
     let err = Secrets::load_from(Some(dir.path()), Path::new("/nonexistent")).unwrap_err();
     assert!(matches!(err, SecretsError::Credential { .. }));
 }
+
+#[test]
+fn the_proxy_is_read() {
+    let url = format!("socks5h://bot:{SECRET}@127.0.0.1:1080");
+    let (_dir, path) = private_file(&format!("[youtube]\nproxy = \"{url}\"\n"));
+    let proxy = load(&path).unwrap().youtube.proxy.unwrap();
+    assert_eq!(proxy.expose(), url);
+}
+
+#[test]
+fn an_invalid_proxy_is_an_error_without_the_value() {
+    let (_dir, path) = private_file(&format!(
+        "[youtube]\nproxy = \"ftp://bot:{SECRET}@127.0.0.1\"\n"
+    ));
+    let err = load(&path).unwrap_err();
+    assert_no_secret(&err);
+    let message = err.to_string();
+    assert!(message.contains("line 2"), "{message}");
+    assert!(message.contains("must be a proxy URL"), "{message}");
+}

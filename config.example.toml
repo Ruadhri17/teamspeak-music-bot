@@ -109,6 +109,7 @@ player_clients = ["visionos"]       # [live]
 # player_clients = [] as well. Owned by the bot's user, mode 0600. See docs/youtube.md.
 # Not set = no account.
 # cookies_file = "youtube-cookies.txt"  # [live]
+# A proxy for yt-dlp, e.g. through a VPN, goes into secrets.toml: [youtube] proxy.
 
 [sources.local]
 # Folder with local files. Paths outside it are blocked.

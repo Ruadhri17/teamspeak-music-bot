@@ -20,6 +20,7 @@ use crate::{
     audio::{AudioInput, read_tail},
     config::YoutubeConfig,
     process::{self, Stopper, TermOnDrop},
+    secrets::Proxy,
     sources::{Found, Location, Playlist, QueryType, TrackRef, cookies::CookieCopy},
 };
 
@@ -260,7 +261,10 @@ async fn lookup(
         .map_err(YoutubeError::Spawn)?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let stderr = redact(
+            config.proxy.as_ref(),
+            String::from_utf8_lossy(&output.stderr).trim(),
+        );
         // A recognised reason is in the error itself, the full output only helps with debugging.
         if is_age_restricted(&stderr) {
             debug!("yt-dlp lookup failed with {}: {stderr}", output.status);
@@ -273,6 +277,14 @@ async fn lookup(
         });
     }
     Ok(output.stdout)
+}
+
+/// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
+fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
+    match proxy {
+        Some(proxy) => proxy.redact(stderr),
+        None => stderr.to_owned(),
+    }
 }
 
 /// The reasons `yt-dlp` gives for an age gate, the same ones it looks for itself (`_is_agegated`).
@@ -292,16 +304,20 @@ pub enum Clients {
     Default,
 }
 
+/// Where `yt-dlp` looks for a proxy (`urllib.request.getproxies`), `all` covers every
+/// scheme, the other two win over an inherited value for their scheme.
+const PROXY_VARIABLES: [&str; 3] = ["all_proxy", "https_proxy", "http_proxy"];
+
 /// A `yt-dlp` run before it starts.
-struct YtDlp {
+pub(super) struct YtDlp {
     /// `std` command, `lookup` turns it into a tokio one.
-    command: std::process::Command,
+    pub(super) command: std::process::Command,
     /// Keep it until the process has exited, dropping it removes the file.
     cookies: Option<CookieCopy>,
 }
 
 /// Options shared by every `yt-dlp` run. Callers add their own options, then `--` and the target.
-fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
+pub(super) fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
     let mut command = std::process::Command::new(&config.yt_dlp_path);
     // Lookups and streams alike, `yt-dlp` and its `deno` run behind the audio clock.
     process::lower_priority(&mut command);
@@ -331,6 +347,16 @@ fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
         });
     if let Some(cookies) = &cookies {
         command.arg("--cookies").arg(cookies.path());
+    }
+    if let Some(proxy) = &config.proxy {
+        // Through the environment, not `--proxy`: the URL may carry a password, and the
+        // arguments of a process are visible to every user (`ps`), its environment only to
+        // the bot's user. The lowercase names win over inherited uppercase ones, and a
+        // `no_proxy` could let YouTube past the proxy.
+        for name in PROXY_VARIABLES {
+            command.env(name, proxy.expose());
+        }
+        command.env_remove("no_proxy").env_remove("NO_PROXY");
     }
     YtDlp { command, cookies }
 }
@@ -484,7 +510,8 @@ impl Stream {
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
         // Drained on a thread, a full stderr pipe would stop `yt-dlp`.
-        let stderr = thread::spawn(move || read_tail(&mut stderr));
+        let proxy = self.config.proxy.clone();
+        let stderr = thread::spawn(move || redact(proxy.as_ref(), &read_tail(&mut stderr)));
 
         Ok(Running {
             child,
