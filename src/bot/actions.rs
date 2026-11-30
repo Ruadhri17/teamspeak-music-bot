@@ -13,7 +13,10 @@
 
 use std::{borrow::Cow, num::NonZeroUsize, path::Path};
 
-use tokio::{task::JoinError, time::Instant};
+use tokio::{
+    task::{AbortHandle, Id, JoinError},
+    time::Instant,
+};
 use tracing::{debug, info, warn};
 use url::Url;
 
@@ -30,9 +33,8 @@ use crate::{
 /// TeamSpeak refuses longer nicknames. A nickname with placeholders is cut to this.
 const MAX_NICKNAME_CHARS: usize = 30;
 
-/// A finished lookup of a sound given as a link, with the number of the lookup for its
-/// event, see `sound_lookup_ids`.
-pub(super) type SoundLookup = (Trigger, u64, Result<TrackRef, String>);
+/// A finished lookup of a sound given as a link.
+pub(super) type SoundLookup = (Trigger, Result<TrackRef, String>);
 
 impl Bot {
     /// Files are ready at once, links are looked up in the background, once. An event that
@@ -44,11 +46,11 @@ impl Bot {
     }
 
     /// The sound of one event, as the running config has it. A lookup of an earlier sound
-    /// of the event that still runs is ignored when it ends.
+    /// of the event is stopped, with its `yt-dlp`.
     pub(super) fn prepare_sound(&mut self, trigger: Trigger) {
-        let id = self.sound_lookup_ids.entry(trigger).or_default();
-        *id += 1;
-        let id = *id;
+        if let Some(earlier) = self.sound_tasks.remove(&trigger) {
+            earlier.abort();
+        }
         self.sounds.remove(&trigger);
         match self.events.event(trigger).sound.clone() {
             None => {}
@@ -61,29 +63,40 @@ impl Bot {
             }
             Some(Sound::Link(url)) => {
                 let config = self.config();
-                self.sound_lookups.spawn(async move {
-                    (trigger, id, find_sound(&config.sources.youtube, url).await)
+                let task = self.sound_lookups.spawn(async move {
+                    (trigger, find_sound(&config.sources.youtube, url).await)
                 });
+                self.sound_tasks.insert(trigger, task);
             }
         }
     }
 
-    pub(super) fn sound_found(&mut self, joined: Result<SoundLookup, JoinError>) {
+    /// Only the lookup of the event's current sound counts: a stopped one that had ended
+    /// already still gives its result here.
+    pub(super) fn sound_found(&mut self, joined: Result<(Id, SoundLookup), JoinError>) {
         match joined {
-            Ok((trigger, id, _)) if self.sound_lookup_ids.get(&trigger) != Some(&id) => {
-                debug!(
-                    "an earlier {} sound was found, it is not used any more",
-                    trigger.name()
-                );
+            Ok((id, (trigger, result))) => {
+                if self.sound_tasks.get(&trigger).map(AbortHandle::id) != Some(id) {
+                    debug!(
+                        "an earlier {} sound was found, it is not used any more",
+                        trigger.name()
+                    );
+                    return;
+                }
+                self.sound_tasks.remove(&trigger);
+                match result {
+                    Ok(track) => {
+                        info!("{} sound: {}", trigger.name(), track.title);
+                        self.sounds.insert(trigger, track);
+                    }
+                    Err(err) => warn!(
+                        "the {} sound could not be found, the event runs without it: {err}",
+                        trigger.name()
+                    ),
+                }
             }
-            Ok((trigger, _, Ok(track))) => {
-                info!("{} sound: {}", trigger.name(), track.title);
-                self.sounds.insert(trigger, track);
-            }
-            Ok((trigger, _, Err(err))) => warn!(
-                "the {} sound could not be found, the event runs without it: {err}",
-                trigger.name()
-            ),
+            // Stopped by `prepare_sound`, a newer lookup took its place.
+            Err(err) if err.is_cancelled() => {}
             Err(err) => warn!("the lookup of an event sound panicked: {err}"),
         }
     }

@@ -63,6 +63,12 @@ pub async fn follow(
     handle: LogHandle,
     cli_level: Option<LogLevel>,
 ) {
+    // Neither changes while the bot runs.
+    let rust_log = std::env::var("RUST_LOG").ok();
+    let overridden = cli_level.is_some()
+        || rust_log
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty() && !is_invalid(value));
     let mut level = config.borrow_and_update().logging.level;
     while config.changed().await.is_ok() {
         let new = config.borrow_and_update().logging.level;
@@ -70,11 +76,6 @@ pub async fn follow(
             continue;
         }
         level = new;
-        let rust_log = std::env::var("RUST_LOG").ok();
-        let overridden = cli_level.is_some()
-            || rust_log
-                .as_deref()
-                .is_some_and(|value| !value.trim().is_empty() && !is_invalid(value));
         if overridden {
             info!("logging.level is now {level:?}, --log-level or RUST_LOG still decide");
             continue;

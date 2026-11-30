@@ -35,7 +35,7 @@ use lookups::Pending;
 use settings::Reload;
 use tokio::{
     sync::{Semaphore, mpsc, watch},
-    task::JoinSet,
+    task::{AbortHandle, JoinSet},
     time::{Instant, sleep_until},
 };
 
@@ -48,9 +48,9 @@ pub struct Bot {
     sounds: HashMap<Trigger, TrackRef>,
     /// Sounds given as links, looked up once after the start and after a reload changed them.
     sound_lookups: JoinSet<SoundLookup>,
-    /// The number of the latest lookup of each event's sound. A lookup that ends with an
-    /// older number belongs to a sound replaced since then.
-    sound_lookup_ids: HashMap<Trigger, u64>,
+    /// The lookup of each event's current sound while it runs. A lookup that ends without
+    /// being the one here belongs to a sound replaced since then.
+    sound_tasks: HashMap<Trigger, AbortHandle>,
     /// The event whose sound plays now, its remaining actions wait for the end.
     waiting: Option<Trigger>,
     /// The songs in the queue wait for the sound of a welcome or `on_connect` and start
@@ -119,7 +119,7 @@ impl Bot {
             events: Events::new(&current.events, Instant::now()),
             sounds: HashMap::new(),
             sound_lookups: JoinSet::new(),
-            sound_lookup_ids: HashMap::new(),
+            sound_tasks: HashMap::new(),
             waiting: None,
             queue_waits_for_welcome: false,
             lookups: JoinSet::new(),
@@ -153,7 +153,7 @@ impl Bot {
                 Some(event) = self.client_events.recv() => self.client_event(event),
                 ended = self.player.ended() => self.finished(ended),
                 Some(joined) = self.lookups.join_next_with_id() => self.lookup_done(joined),
-                Some(joined) = self.sound_lookups.join_next() => self.sound_found(joined),
+                Some(joined) = self.sound_lookups.join_next_with_id() => self.sound_found(joined),
                 // SIGHUP has nobody to answer, the result goes to the log.
                 Some(()) = self.reload_requests.recv() => self.start_reload("SIGHUP".into(), None),
                 Some(joined) = self.reloads.join_next() => self.reload_done(joined),

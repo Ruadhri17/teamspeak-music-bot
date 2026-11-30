@@ -153,24 +153,18 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
             Apply::Restart => restart.insert(key),
         };
     }
-    let (live, restart): (Vec<String>, Vec<String>) =
-        (live.into_iter().collect(), restart.into_iter().collect());
-
-    if restart.is_empty() {
-        return Ok(Reload {
-            config: new,
-            live,
-            restart,
-        });
-    }
-    for key in &restart {
-        copy_value(&old_tree, &mut new_tree, key);
-    }
-    let config = Value::Table(new_tree).try_into()?;
+    let config = if restart.is_empty() {
+        new
+    } else {
+        for key in &restart {
+            copy_value(&old_tree, &mut new_tree, key);
+        }
+        Value::Table(new_tree).try_into()?
+    };
     Ok(Reload {
         config,
-        live,
-        restart,
+        live: live.into_iter().collect(),
+        restart: restart.into_iter().collect(),
     })
 }
 
@@ -191,19 +185,14 @@ pub fn get(config: &Config, key: &str) -> Result<Option<String>, Lookup> {
 /// an empty `section`.
 pub fn list(config: &Config, section: &str) -> Result<Vec<String>, Lookup> {
     let tree = tree(config);
-    let table = if section.is_empty() {
-        &tree
+    let (table, prefix) = if section.is_empty() {
+        (&tree, String::new())
     } else {
         match value_at(&tree, section) {
-            Some(Value::Table(table)) => table,
+            Some(Value::Table(table)) => (table, format!("{section}.")),
             Some(_) => return Err(Lookup::Value),
             None => return Err(Lookup::Unknown),
         }
-    };
-    let prefix = if section.is_empty() {
-        String::new()
-    } else {
-        format!("{section}.")
     };
     Ok(table
         .iter()
@@ -234,20 +223,21 @@ fn tree(config: &Config) -> Table {
     Table::try_from(config).expect("a config serializes to TOML")
 }
 
-/// Every value by its dotted name. Tables are opened, arrays are one value.
-fn flatten(table: &Table) -> BTreeMap<String, Value> {
+/// Every value by its dotted name, borrowed from `table`. Tables are opened, arrays are
+/// one value.
+fn flatten(table: &Table) -> BTreeMap<String, &Value> {
     let mut values = BTreeMap::new();
     flatten_into(table, "", &mut values);
     values
 }
 
-fn flatten_into(table: &Table, prefix: &str, values: &mut BTreeMap<String, Value>) {
+fn flatten_into<'a>(table: &'a Table, prefix: &str, values: &mut BTreeMap<String, &'a Value>) {
     for (name, value) in table {
         let name = format!("{prefix}{name}");
         match value {
             Value::Table(inner) => flatten_into(inner, &format!("{name}."), values),
             value => {
-                values.insert(name, value.clone());
+                values.insert(name, value);
             }
         }
     }
