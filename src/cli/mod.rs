@@ -16,8 +16,15 @@ use clap::{Parser, Subcommand};
 
 use crate::config::{ConfigLocation, LogLevel};
 
+/// The version of this build. A build of main gets `TSMUSIC_BUILD_VERSION` from CI, e.g.
+/// `0.4.1-main.214+g1a2b3c4`, any other build has the version in Cargo.toml.
+pub const VERSION: &str = match option_env!("TSMUSIC_BUILD_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser, Debug)]
-#[command(name = "tsmusic", version, about = "TeamSpeak music bot")]
+#[command(name = "tsmusic", version = VERSION, about = "TeamSpeak music bot")]
 pub struct Cli {
     /// Path to the config file.
     #[arg(long, short, global = true, default_value = "config.toml")]
@@ -81,13 +88,28 @@ pub enum Command {
     /// Update the service to the latest release, with its programs. Run as root.
     Update {
         /// Install this release instead of the latest, e.g. 0.3.0.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "channel")]
         version: Option<String>,
+
+        /// Where the new version comes from: `release`, or `main` for the newest build of
+        /// the main branch, which is not tested like a release. A build of main stays on main
+        /// unless told otherwise.
+        #[arg(long, value_enum)]
+        channel: Option<Channel>,
 
         /// Install the release even when it is the running version.
         #[arg(long)]
         force: bool,
     },
+}
+
+/// Where `tsmusic update` takes the new version from.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// The latest release.
+    Release,
+    /// The newest build of the main branch.
+    Main,
 }
 
 /// `tsmusic check-config`: reads and checks the config like `run`, without connecting.
@@ -157,7 +179,7 @@ mod tests {
     #[test]
     fn update_takes_a_version_and_force() {
         let cli = Cli::parse_from(["tsmusic", "update", "--version", "0.3.0", "--force"]);
-        let Command::Update { version, force } = cli.command else {
+        let Command::Update { version, force, .. } = cli.command else {
             panic!("expected update");
         };
         assert_eq!(version.as_deref(), Some("0.3.0"));
@@ -167,9 +189,34 @@ mod tests {
             cli.command,
             Command::Update {
                 version: None,
+                channel: None,
                 force: false
             }
         ));
+    }
+
+    #[test]
+    fn update_takes_a_channel_but_not_with_a_version() {
+        let cli = Cli::parse_from(["tsmusic", "update", "--channel", "main"]);
+        assert!(matches!(
+            cli.command,
+            Command::Update {
+                channel: Some(Channel::Main),
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["tsmusic", "update", "--channel", "nightly"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "tsmusic",
+                "update",
+                "--channel",
+                "release",
+                "--version",
+                "0.3.0"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

@@ -1,6 +1,8 @@
 //! The decisions of `tsmusic setup` without any I/O: where things go, what each program needs,
 //! the commands of each package manager and the files setup writes.
 
+use std::cmp::Ordering;
+
 /// The bot binary.
 pub const BIN: &str = "/usr/local/bin/tsmusic";
 /// `yt-dlp` and `deno` from GitHub. Before `/usr/bin` in `PATH`, so it wins over an old
@@ -100,6 +102,16 @@ pub struct Download {
 /// Where the releases of the bot are.
 pub const REPO: &str = "Ruadhri17/teamspeak-music-bot";
 
+/// The tag of the one pre-release CI replaces with every push to main: the newest build of
+/// main, never `releases/latest`. Not `main`, a tag named like the branch makes git refs
+/// ambiguous.
+pub const MAIN_BUILD_TAG: &str = "main-build";
+
+/// The version of the build of main, a file of its release, read before the download.
+pub fn main_build_version_url() -> String {
+    format!("https://github.com/{REPO}/releases/download/{MAIN_BUILD_TAG}/VERSION")
+}
+
 /// Redirects to the page of the latest release, `.../releases/tag/<tag>`.
 pub fn latest_release_url() -> String {
     format!("https://github.com/{REPO}/releases/latest")
@@ -118,8 +130,9 @@ pub fn release_tag(version: &str) -> Option<String> {
     is_tag(&tag).then_some(tag)
 }
 
+/// A release tag, without build metadata: `+` has no place in the URL of a release.
 fn is_tag(tag: &str) -> bool {
-    tag.strip_prefix('v').and_then(Version::parse).is_some()
+    !tag.contains('+') && tag.strip_prefix('v').and_then(Version::parse).is_some()
 }
 
 /// The binary of the release `tag` for `std::env::consts::ARCH`, with the sums of the release.
@@ -134,8 +147,9 @@ pub fn bot_download(tag: &str, arch: &str) -> Option<Download> {
     })
 }
 
-/// A version of the bot, `0.3.0` or `0.3.0-rc.1`. Compares like semver, without build
-/// metadata: a pre-release comes before its release.
+/// A version of the bot: `0.3.0`, `0.3.0-rc.1`, or a build of main like
+/// `0.4.1-main.214+g1a2b3c4`. Compares like semver: a pre-release comes before its release,
+/// and the build metadata after `+` (the commit) does not count.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     numbers: [u64; 3],
@@ -144,16 +158,14 @@ pub struct Version {
 
 impl Version {
     pub fn parse(text: &str) -> Option<Self> {
+        let (text, build) = match text.split_once('+') {
+            Some((text, build)) => (text, Some(build)),
+            None => (text, None),
+        };
         let (release, pre) = match text.split_once('-') {
             Some((release, pre)) => (release, Some(pre)),
             None => (text, None),
         };
-        let valid_pre = pre.is_none_or(|pre| {
-            !pre.is_empty()
-                && pre
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
-        });
         let mut parts = release.split('.');
         let mut numbers = [0; 3];
         for number in &mut numbers {
@@ -163,31 +175,101 @@ impl Version {
             }
             *number = part.parse().ok()?;
         }
-        (parts.next().is_none() && valid_pre).then(|| Self {
+        let valid =
+            parts.next().is_none() && pre.is_none_or(identifiers) && build.is_none_or(identifiers);
+        valid.then(|| Self {
             numbers,
             pre: pre.map(str::to_owned),
         })
     }
+
+    /// Built from the main branch by CI, not a release, see `MAIN_BUILD_TAG`.
+    pub fn is_main_build(&self) -> bool {
+        self.pre
+            .as_deref()
+            .is_some_and(|pre| pre.starts_with("main."))
+    }
+}
+
+/// Dot-separated parts of letters, digits and `-`, none of them empty.
+fn identifiers(text: &str) -> bool {
+    text.split('.').all(|part| {
+        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 impl PartialOrd for Version {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl Ord for Version {
-    /// Pre-releases are compared as text, enough for `rc.1` before `rc.2`.
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         self.numbers
             .cmp(&other.numbers)
             .then_with(|| match (&self.pre, &other.pre) {
-                (None, None) => std::cmp::Ordering::Equal,
-                (None, Some(_)) => std::cmp::Ordering::Greater,
-                (Some(_), None) => std::cmp::Ordering::Less,
-                (Some(a), Some(b)) => a.cmp(b),
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(_), None) => Ordering::Less,
+                (Some(a), Some(b)) => compare_pre(a, b),
             })
     }
+}
+
+/// Part by part like semver: numbers as numbers (`main.9` before `main.10`), a number before
+/// text, text by its bytes, and a list that runs out first comes first.
+fn compare_pre(a: &str, b: &str) -> Ordering {
+    let number = |part: &str| part.parse::<u64>().ok();
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => match (number(x), number(y)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// What `tsmusic update` does with the version it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateAction {
+    Install,
+    UpToDate,
+    /// The running build is newer, e.g. a build of main after the latest release.
+    RunningIsNewer,
+}
+
+/// `chosen` = a release picked with `--version`, which is installed even when older.
+pub fn update_action(
+    running: &Version,
+    target: &Version,
+    chosen: bool,
+    force: bool,
+) -> UpdateAction {
+    if force {
+        UpdateAction::Install
+    } else if target == running {
+        UpdateAction::UpToDate
+    } else if target < running && !chosen {
+        UpdateAction::RunningIsNewer
+    } else {
+        UpdateAction::Install
+    }
+}
+
+/// `--channel` left out: a build of main stays on main, any other build takes releases.
+pub fn default_channel_is_main(running: &Version) -> bool {
+    running.is_main_build()
 }
 
 /// The `deno` build for `std::env::consts::ARCH`, also the name of the bot's build.

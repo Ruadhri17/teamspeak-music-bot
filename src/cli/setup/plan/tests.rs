@@ -148,6 +148,33 @@ fn a_pre_release_comes_before_its_release() {
 }
 
 #[test]
+fn pre_releases_compare_part_by_part() {
+    assert!(version("0.4.1-main.9") < version("0.4.1-main.10"));
+    assert!(version("0.4.1-rc.2") < version("0.4.1-rc.10"));
+    assert!(version("0.4.1-1") < version("0.4.1-rc"));
+    assert!(version("0.4.1-rc") < version("0.4.1-rc.1"));
+}
+
+#[test]
+fn a_build_of_main_sits_between_two_releases() {
+    assert!(version("0.4.0") < version("0.4.1-main.214+g1a2b3c4"));
+    assert!(version("0.4.1-main.214+g1a2b3c4") < version("0.4.1"));
+    assert!(version("0.4.1-main.214+g1a2b3c4") < version("0.5.0"));
+    assert!(version("0.4.1-main.214+g1a2b3c4").is_main_build());
+    assert!(!version("0.4.1-rc.1").is_main_build());
+    assert!(!version("0.4.1").is_main_build());
+}
+
+#[test]
+fn build_metadata_does_not_count() {
+    assert_eq!(
+        version("0.4.1-main.214+g1a2b3c4"),
+        version("0.4.1-main.214")
+    );
+    assert_eq!(version("0.4.0+build.5"), version("0.4.0"));
+}
+
+#[test]
 fn only_versions_parse() {
     for text in [
         "",
@@ -159,6 +186,10 @@ fn only_versions_parse() {
         "0..3",
         "0.3.0-rc/1",
         " 0.3.0",
+        "0.3.0+",
+        "0.3.0+g/1",
+        "0.3.0-rc..1",
+        "0.3.0-main.1+",
     ] {
         assert_eq!(Version::parse(text), None, "{text:?}");
     }
@@ -188,6 +219,7 @@ fn the_version_option_becomes_a_tag() {
     assert_eq!(release_tag("v0.3.0-rc.1").as_deref(), Some("v0.3.0-rc.1"));
     assert_eq!(release_tag("0.3.0/../../x"), None);
     assert_eq!(release_tag("latest"), None);
+    assert_eq!(release_tag("0.4.1-main.214+g1a2b3c4"), None);
 }
 
 #[test]
@@ -207,4 +239,58 @@ fn the_bot_comes_from_the_release_of_its_tag() {
         "tsmusic-aarch64-unknown-linux-gnu"
     );
     assert_eq!(bot_download("v0.3.0", "riscv64"), None);
+}
+
+#[test]
+fn the_build_of_main_has_its_own_release() {
+    assert_eq!(
+        main_build_version_url(),
+        "https://github.com/Ruadhri17/teamspeak-music-bot/releases/download/main-build/VERSION"
+    );
+    assert_eq!(
+        bot_download(MAIN_BUILD_TAG, "aarch64").unwrap().sums_url,
+        "https://github.com/Ruadhri17/teamspeak-music-bot/releases/download/main-build/SHA256SUMS"
+    );
+}
+
+#[test]
+fn update_installs_only_what_is_newer_unless_told() {
+    let release = version("0.4.0");
+    let main = version("0.4.1-main.214+g1a2b3c4");
+    let next = version("0.4.1");
+    assert_eq!(
+        update_action(&release, &main, false, false),
+        UpdateAction::Install
+    );
+    assert_eq!(
+        update_action(&main, &next, false, false),
+        UpdateAction::Install
+    );
+    assert_eq!(
+        update_action(&main, &main, false, false),
+        UpdateAction::UpToDate
+    );
+    assert_eq!(
+        update_action(&main, &release, false, false),
+        UpdateAction::RunningIsNewer
+    );
+    assert_eq!(
+        update_action(&main, &release, true, false),
+        UpdateAction::Install
+    );
+    assert_eq!(
+        update_action(&main, &release, false, true),
+        UpdateAction::Install
+    );
+    assert_eq!(
+        update_action(&main, &main, false, true),
+        UpdateAction::Install
+    );
+}
+
+#[test]
+fn a_build_of_main_updates_from_main() {
+    assert!(default_channel_is_main(&version("0.4.1-main.214+g1a2b3c4")));
+    assert!(!default_channel_is_main(&version("0.4.0")));
+    assert!(!default_channel_is_main(&version("0.5.0-rc.1")));
 }

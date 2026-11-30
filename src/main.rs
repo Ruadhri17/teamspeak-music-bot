@@ -63,9 +63,15 @@ async fn main() -> anyhow::Result<()> {
             dry_run,
             tools_only,
         }),
-        Command::Update { version, force } => {
-            cli::setup::update::run(cli::setup::update::Options { version, force })
-        }
+        Command::Update {
+            version,
+            channel,
+            force,
+        } => cli::setup::update::run(cli::setup::update::Options {
+            version,
+            channel,
+            force,
+        }),
     }
 }
 
@@ -188,7 +194,11 @@ fn program_versions(programs: &[Program]) -> anyhow::Result<Vec<(&'static str, S
 async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::Result<()> {
     let config = location.load()?;
     logging::init(log_level, config.logging.level);
-    info!("using config file {}", location.file_path().display());
+    info!(
+        "tsmusic {}, using config file {}",
+        cli::VERSION,
+        location.file_path().display()
+    );
     for (name, version) in check_dependencies(&config)? {
         info!("{name}: {version}");
         if name == "ffmpeg" && ffmpeg_too_old(&version) {
