@@ -184,11 +184,7 @@ pub(crate) fn read_tail_with(
             tail += LINE_LEFT_OUT;
         }
         if tail.len() > STDERR_TAIL {
-            let mut cut = tail.len() - STDERR_TAIL;
-            while !tail.is_char_boundary(cut) {
-                cut += 1;
-            }
-            tail.drain(..cut);
+            tail.drain(..tail.ceil_char_boundary(tail.len() - STDERR_TAIL));
         }
     }
     tail.trim().to_string()

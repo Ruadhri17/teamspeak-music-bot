@@ -191,3 +191,13 @@ fn a_line_too_long_is_left_out_whole() {
     );
     assert!(seen.iter().all(|len| *len < 100), "{seen:?}");
 }
+
+#[test]
+fn the_tail_is_cut_between_characters() {
+    for extra in 0..4 {
+        let text = format!("{}{}\n", "x".repeat(extra), "ż".repeat(1500));
+        let tail = read_tail(&mut text.as_bytes());
+        assert!(tail.len() <= 2048, "{extra}: {}", tail.len());
+        assert!(tail.chars().all(|c| c == 'ż'), "{extra}");
+    }
+}
