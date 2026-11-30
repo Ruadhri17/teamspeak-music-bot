@@ -7,10 +7,13 @@
 # `tsmusic setup`, which asks what to install and sets up the service.
 # Arguments go to setup, e.g. `sh install.sh --yes` or `sh install.sh --update`.
 # TSMUSIC_VERSION=v0.2.0 picks a release other than the latest.
+# TSMUSIC_CHANNEL=main installs the newest build of the main branch instead of a release,
+# it is not tested like one. `tsmusic update` then keeps it on main.
 
 set -eu
 
 repo="Ruadhri17/teamspeak-music-bot"
+channel="${TSMUSIC_CHANNEL:-release}"
 version="${TSMUSIC_VERSION:-latest}"
 
 fail() {
@@ -24,6 +27,15 @@ case "$(uname -m)" in
     x86_64 | amd64) target="x86_64-unknown-linux-gnu" ;;
     aarch64 | arm64) target="aarch64-unknown-linux-gnu" ;;
     *) fail "no build for $(uname -m)" ;;
+esac
+
+case "$channel" in
+    release) ;;
+    main)
+        [ -z "${TSMUSIC_VERSION:-}" ] || fail "TSMUSIC_VERSION picks a release, it does not go with TSMUSIC_CHANNEL=main"
+        version="main-build"
+        ;;
+    *) fail "TSMUSIC_CHANNEL is release or main, not $channel" ;;
 esac
 
 if [ "$version" = latest ]; then

@@ -1,6 +1,7 @@
 //! `tsmusic update`: replaces the bot of the service with a release from GitHub.
 //!
-//! Finds the release (the latest, or `--version`), downloads the binary for this machine and
+//! Finds the release (the latest, `--version`, or with `--channel main` the newest build of
+//! main), downloads the binary for this machine and
 //! checks its SHA-256 sum and its version, lets the new binary check the config, then runs
 //! the new binary's `setup --update --yes`. The new version knows what it needs itself: its
 //! unit, its programs. Until then the old version keeps running, so a failed step changes
@@ -19,10 +20,11 @@ use anyhow::{Context, bail};
 use cliclack::{intro, log, outro, outro_cancel};
 
 use super::{
-    plan::{self, Version},
+    plan::{self, UpdateAction, Version},
     step,
     system::{self, Runner},
 };
+use crate::cli::{Channel, VERSION};
 
 /// How long the restarted service gets before it must be running.
 const START_GRACE: Duration = Duration::from_secs(5);
@@ -35,6 +37,8 @@ const USAGE_ERROR: i32 = 2;
 pub struct Options {
     /// A release other than the latest, `0.3.0` or `v0.3.0`.
     pub version: Option<String>,
+    /// `None` = the channel of the running build: a build of main stays on main.
+    pub channel: Option<Channel>,
     /// Install the release even when it is the running version.
     pub force: bool,
 }
@@ -65,29 +69,54 @@ fn steps(options: &Options) -> anyhow::Result<()> {
     }
     let mut runner = Runner::new(false);
 
-    let tag = match &options.version {
-        Some(version) => plan::release_tag(version)
-            .with_context(|| format!("{version:?} is not a version, e.g. 0.3.0"))?,
-        None => latest_tag(&mut runner)?,
+    let running = Version::parse(VERSION).context("the running version cannot be read")?;
+    let channel = options
+        .channel
+        .unwrap_or(if plan::default_channel_is_main(&running) {
+            Channel::Main
+        } else {
+            Channel::Release
+        });
+    let (tag, name) = match (&options.version, channel) {
+        (Some(version), _) => {
+            let tag = plan::release_tag(version)
+                .with_context(|| format!("{version:?} is not a version, e.g. 0.3.0"))?;
+            let name = tag[1..].to_owned();
+            (tag, name)
+        }
+        (None, Channel::Release) => {
+            let tag = latest_tag(&mut runner)?;
+            let name = tag[1..].to_owned();
+            (tag, name)
+        }
+        (None, Channel::Main) => (
+            plan::MAIN_BUILD_TAG.to_owned(),
+            main_build_version(&mut runner)?,
+        ),
     };
-    let current = env!("CARGO_PKG_VERSION");
-    let (running, target) = (
-        Version::parse(current).context("the running version cannot be read")?,
-        Version::parse(&tag[1..]).context("the tag is not a version")?,
-    );
-    if !options.force {
-        if target == running {
-            log::success(format!("tsmusic {current} is up to date."))?;
+    let target = Version::parse(&name).context("the new version cannot be read")?;
+    match plan::update_action(&running, &target, options.version.is_some(), options.force) {
+        UpdateAction::Install => {}
+        UpdateAction::UpToDate => {
+            log::success(format!("tsmusic {VERSION} is up to date."))?;
             outro("Nothing to do.")?;
             return Ok(());
         }
-        if target < running && options.version.is_none() {
-            log::info(format!(
-                "This build ({current}) is newer than the latest release ({tag})."
-            ))?;
-            outro("Nothing to do, --version installs an older release.")?;
+        UpdateAction::RunningIsNewer => {
+            let newest = match channel {
+                Channel::Release => format!("the latest release ({tag})"),
+                Channel::Main => format!("the build of main ({name})"),
+            };
+            log::info(format!("This build ({VERSION}) is newer than {newest}."))?;
+            outro("Nothing to do, --force installs it anyway, --version an older release.")?;
             return Ok(());
         }
+    }
+    if channel == Channel::Main && options.version.is_none() {
+        log::warning(
+            "A build of main is not tested like a release. `tsmusic update --channel release \
+             --force` goes back to the latest release.",
+        )?;
     }
 
     let download = plan::bot_download(&tag, std::env::consts::ARCH)
@@ -95,7 +124,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
     let mut binary = None;
     step(
         &mut runner,
-        format!("Downloading tsmusic {tag}"),
+        format!("Downloading tsmusic {name}"),
         |runner| {
             let file = runner.download(&download)?;
             fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
@@ -126,8 +155,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
 
     let was_active = system::service_active();
     outro(format!(
-        "tsmusic {current} -> {}: its setup installs it and restarts the service.",
-        &tag[1..]
+        "tsmusic {VERSION} -> {name}: its setup installs it and restarts the service."
     ))?;
     // The new binary runs from the work directory, which `runner` removes when dropped.
     let status = Command::new(&binary)
@@ -136,7 +164,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
         .status()
         .context("cannot start the setup of the new version")?;
     if !status.success() {
-        bail!("the setup of tsmusic {tag} failed, see above");
+        bail!("the setup of tsmusic {name} failed, see above");
     }
     if was_active {
         thread::sleep(START_GRACE);
@@ -172,7 +200,18 @@ fn latest_tag(runner: &mut Runner) -> anyhow::Result<String> {
         .with_context(|| format!("no release found at {url}"))
 }
 
-/// The download is the release it claims to be: `tsmusic --version` prints `tsmusic 0.3.0`.
+/// The version of the newest build of main, from the `VERSION` file of its release.
+fn main_build_version(runner: &mut Runner) -> anyhow::Result<String> {
+    let url = plan::main_build_version_url();
+    let text = runner.output(&["curl", "-fsSL", "--proto", "=https", "--retry", "2", &url])?;
+    let version = text.trim();
+    Version::parse(version)
+        .filter(Version::is_main_build)
+        .with_context(|| format!("{url} does not hold a version of a build of main"))?;
+    Ok(version.to_owned())
+}
+
+/// The download is the version it claims to be: `tsmusic --version` prints `tsmusic 0.3.0`.
 fn check_version(binary: &Path, expected: &Version) -> anyhow::Result<()> {
     let output = Command::new(binary)
         .arg("--version")
