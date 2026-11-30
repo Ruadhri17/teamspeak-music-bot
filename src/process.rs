@@ -42,6 +42,10 @@ pub const HELPER_NICENESS: i32 = 19;
 /// Makes `command` start its program at `HELPER_NICENESS`. The priority is set in the
 /// child before the program runs, so none of its threads or processes, like the `deno`
 /// of `yt-dlp`, ever runs at the normal priority.
+#[expect(
+    unsafe_code,
+    reason = "pre_exec runs code between fork and exec, the only way to set the priority before the program starts"
+)]
 pub fn lower_priority(command: &mut std::process::Command) {
     // SAFETY: the closure runs in the child between fork and exec, where only
     // async-signal-safe calls are allowed. It makes one system call and allocates nothing.
