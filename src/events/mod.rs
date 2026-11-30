@@ -93,6 +93,13 @@ pub struct Events {
 }
 
 impl Events {
+    /// A reloaded config. The waits for `on_idle` and `on_alone` take the new delay at
+    /// once, they count from when the bot became idle or alone. An event already due at a
+    /// time (`on_party`, `on_connect`, `on_song_start`) keeps it and runs the new actions.
+    pub fn apply_config(&mut self, config: &EventsConfig) {
+        self.config = config.clone();
+    }
+
     /// The bot starts without music, so the idle time counts from `now`.
     pub fn new(config: &EventsConfig, now: Instant) -> Self {
         Self {

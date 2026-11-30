@@ -1,12 +1,12 @@
-use std::{fs, num::NonZeroUsize, os::unix::fs::PermissionsExt, path::Path};
+use std::{fs, num::NonZeroUsize, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
 
 use crate::{
     audio::{AudioInput, PlayResult},
-    bot::Bot,
-    config::{Config, SourceKind},
+    bot::{Bot, BotChannels},
+    config::{Config, ConfigLocation, SourceKind},
     events::Action,
     permissions::Role,
     player::{Ended, Launcher, PlaybackId},
@@ -35,6 +35,8 @@ pub struct Harness {
     pub dir: TempDir,
     pub scripts: Option<TempDir>,
     control: watch::Receiver<AudioControl>,
+    pub config: watch::Receiver<Arc<Config>>,
+    _reload_requests: mpsc::Sender<()>,
     _teamspeak_events: mpsc::Sender<TeamspeakEvent>,
     _client_events: mpsc::UnboundedSender<ClientEvent>,
     _teamspeak_requests: mpsc::Receiver<TeamspeakRequest>,
@@ -92,18 +94,27 @@ impl Harness {
         config.sources.local.music_dir = Some(dir.path().to_path_buf());
         config.sources.youtube.yt_dlp_path = dir.path().join("no-yt-dlp");
         edit(&mut config, dir.path());
+        let location = ConfigLocation::new(dir.path().join("config.toml")).unwrap();
+        fs::write(location.file_path(), toml::to_string(&config).unwrap()).unwrap();
+        let config = location.load().unwrap();
 
         let (events_tx, events_rx) = mpsc::channel(8);
         let (client_events_tx, client_events_rx) = mpsc::unbounded_channel();
         let (requests_tx, requests_rx) = mpsc::channel(8);
         let (control_tx, control_rx) = watch::channel(AudioControl::default());
+        let (config_tx, config_rx) = watch::channel(Arc::new(config));
+        let (reload_tx, reload_rx) = mpsc::channel(1);
         let bot = Bot::new(
-            events_rx,
-            client_events_rx,
-            requests_tx,
-            control_tx,
+            BotChannels {
+                teamspeak_events: events_rx,
+                client_events: client_events_rx,
+                teamspeak_requests: requests_tx,
+                control: control_tx,
+                config: config_tx,
+                reload_requests: reload_rx,
+            },
             Box::new(FakeLauncher),
-            &config,
+            location,
         );
 
         Self {
@@ -111,6 +122,8 @@ impl Harness {
             dir,
             scripts: None,
             control: control_rx,
+            config: config_rx,
+            _reload_requests: reload_tx,
             _teamspeak_events: events_tx,
             _client_events: client_events_tx,
             _teamspeak_requests: requests_rx,

@@ -1,4 +1,5 @@
 mod commands;
+mod config;
 mod events;
 mod harness;
 mod lookups;

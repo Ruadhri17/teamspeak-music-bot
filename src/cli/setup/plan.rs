@@ -409,6 +409,8 @@ StartLimitBurst=5
 User={SERVICE}
 Group={SERVICE}
 ExecStart={BIN} --config {CONFIG_FILE} run
+# `systemctl reload tsmusic` reads the config again, like `!bot config reload`.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10s
 StateDirectory={SERVICE}

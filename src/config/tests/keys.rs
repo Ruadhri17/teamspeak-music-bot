@@ -1,0 +1,249 @@
+use crate::config::{
+    Config,
+    keys::{Apply, KEYS, Lookup, find, get, list, reload},
+    location::TEMPLATE,
+};
+
+const FULL: &str = r#"
+[teamspeak]
+address = "ts.example:9987"
+nickname = "Bot"
+description = "Music"
+identity_file = "identity.toml"
+home_channel = "Lobby/Music"
+
+[audio]
+bitrate = 128
+complexity = 8
+start_buffer = "2s"
+max_buffer = "30s"
+default_volume = 40
+max_volume = 90
+pause_release_after = "10m"
+
+[events.on_connect]
+delay = "1s"
+set_volume = 50
+message = "Hello"
+sound = "hi.wav"
+move_to = "home"
+description = "On"
+nickname = "{default}"
+
+[events.on_disconnect]
+message = "Bye"
+
+[events.on_idle]
+delay = "5m"
+move_to = { channel = 22 }
+
+[events.on_alone]
+delay = "1m"
+
+[events.on_party]
+sound = "https://www.youtube.com/watch?v=5NV6Rdv1a3I"
+
+[events.on_song_start]
+message = "Now: {song}"
+
+[queue]
+max_len = 100
+show_page_size = 10
+
+[permissions]
+admin_groups = ["Admin", 6]
+blocked_groups = ["No Bot"]
+
+[sources]
+default = "local"
+max_playlist_len = 50
+max_parallel_lookups = 3
+
+[sources.tidal]
+quality = "low"
+
+[sources.youtube]
+yt_dlp_path = "/usr/local/bin/yt-dlp"
+player_clients = []
+cookies_file = "/etc/tsmusic/youtube-cookies.txt"
+
+[sources.local]
+music_dir = "/srv/music"
+
+[paths]
+state_dir = "/var/lib/tsmusic"
+secrets_file = "/etc/tsmusic/secrets.toml"
+ffmpeg_path = "/usr/bin/ffmpeg"
+
+[logging]
+level = "debug"
+metrics_interval = "30s"
+"#;
+
+fn full() -> Config {
+    toml::from_str(FULL).unwrap()
+}
+
+fn parse(text: &str) -> Config {
+    toml::from_str(text).unwrap()
+}
+
+fn template_tags() -> Vec<(String, Apply)> {
+    let mut section = String::new();
+    let mut tags = Vec::new();
+    for line in TEMPLATE.lines() {
+        if let Some(name) = line.strip_prefix('[') {
+            section = name.split(']').next().unwrap().to_owned();
+            continue;
+        }
+        let line = line.strip_prefix("# ").unwrap_or(line);
+        let Some((key, rest)) = line.split_once(" = ") else {
+            continue;
+        };
+        let apply = if rest.contains("# [live]") {
+            Apply::Live
+        } else if rest.contains("# [restart]") {
+            Apply::Restart
+        } else {
+            continue;
+        };
+        tags.push((format!("{section}.{}", key.trim()), apply));
+    }
+    tags
+}
+
+#[test]
+fn every_key_of_the_template_has_its_tag_in_the_table() {
+    let tags = template_tags();
+    assert!(tags.len() > 30, "{tags:?}");
+    for (name, apply) in tags {
+        let (key, cut) = find(&name).unwrap_or_else(|| panic!("{name} is not in KEYS"));
+        assert_eq!(cut, name);
+        assert_eq!(key.apply, apply, "{name}");
+    }
+}
+
+#[test]
+fn every_key_of_a_full_config_is_in_the_table() {
+    let mut names = Vec::new();
+    let tree = toml::Table::try_from(full()).unwrap();
+    collect(&tree, "", &mut names);
+    for name in names {
+        assert!(find(&name).is_some(), "{name} is not in KEYS");
+    }
+}
+
+fn collect(table: &toml::Table, prefix: &str, names: &mut Vec<String>) {
+    for (name, value) in table {
+        let name = format!("{prefix}{name}");
+        match value {
+            toml::Value::Table(inner) => collect(inner, &format!("{name}."), names),
+            _ => names.push(name),
+        }
+    }
+}
+
+#[test]
+fn every_key_of_the_table_is_used() {
+    let tags = template_tags();
+    for key in KEYS {
+        let used = tags
+            .iter()
+            .any(|(name, _)| find(name).is_some_and(|(found, _)| found.name == key.name));
+        assert!(used, "{} is not in config.example.toml", key.name);
+    }
+}
+
+#[test]
+fn a_part_of_a_value_belongs_to_its_key() {
+    let (key, cut) = find("events.on_idle.move_to.channel").unwrap();
+    assert_eq!(key.name, "events.*.move_to");
+    assert_eq!(cut, "events.on_idle.move_to");
+    assert!(find("teamspeak.colour").is_none());
+    assert!(find("teamspeak").is_none());
+}
+
+#[test]
+fn an_unchanged_file_changes_nothing() {
+    let reloaded = reload(&full(), full()).unwrap();
+    assert!(reloaded.live.is_empty());
+    assert!(reloaded.restart.is_empty());
+    assert_eq!(reloaded.config, full());
+}
+
+#[test]
+fn live_keys_are_taken() {
+    let mut new = full();
+    new.teamspeak.nickname = "Other".into();
+    new.queue.max_len = None;
+    let reloaded = reload(&full(), new.clone()).unwrap();
+    assert_eq!(reloaded.live, ["queue.max_len", "teamspeak.nickname"]);
+    assert!(reloaded.restart.is_empty());
+    assert_eq!(reloaded.config, new);
+}
+
+#[test]
+fn keys_that_need_a_restart_keep_their_running_value() {
+    let mut new = full();
+    new.teamspeak.address = "other.example".into();
+    new.teamspeak.nickname = "Other".into();
+    new.sources.max_parallel_lookups = 9.try_into().unwrap();
+    let reloaded = reload(&full(), new).unwrap();
+    assert_eq!(reloaded.live, ["teamspeak.nickname"]);
+    assert_eq!(
+        reloaded.restart,
+        ["sources.max_parallel_lookups", "teamspeak.address"]
+    );
+    let mut expected = full();
+    expected.teamspeak.nickname = "Other".into();
+    assert_eq!(reloaded.config, expected);
+}
+
+#[test]
+fn a_changed_inline_table_is_one_key() {
+    let old = full();
+    let new = parse(&FULL.replace("move_to = { channel = 22 }", "move_to = \"home\""));
+    let reloaded = reload(&old, new).unwrap();
+    assert_eq!(reloaded.live, ["events.on_idle.move_to"]);
+}
+
+#[test]
+fn get_shows_a_value_as_toml() {
+    let config = full();
+    assert_eq!(get(&config, "audio.bitrate"), Ok(Some("128".into())));
+    assert_eq!(
+        get(&config, "permissions.admin_groups"),
+        Ok(Some(r#"["Admin", 6]"#.into()))
+    );
+    assert_eq!(
+        get(&config, "events.on_idle.move_to"),
+        Ok(Some("{ channel = 22 }".into()))
+    );
+    assert_eq!(get(&Config::default(), "teamspeak.home_channel"), Ok(None));
+    assert_eq!(get(&config, "teamspeak.colour"), Err(Lookup::Unknown));
+    assert_eq!(get(&config, "teamspeak"), Err(Lookup::Section));
+}
+
+#[test]
+fn list_shows_the_keys_and_sections_of_a_section() {
+    let config = full();
+    let top = list(&config, "").unwrap();
+    assert!(top.contains(&"[teamspeak]".to_owned()), "{top:?}");
+    assert!(top.contains(&"[events]".to_owned()), "{top:?}");
+    let sources = list(&config, "sources").unwrap();
+    assert!(
+        sources.contains(&"default = \"local\"".to_owned()),
+        "{sources:?}"
+    );
+    assert!(
+        sources.contains(&"[sources.youtube]".to_owned()),
+        "{sources:?}"
+    );
+    let idle = list(&config, "events.on_idle").unwrap();
+    assert!(
+        idle.contains(&"move_to = { channel = 22 }".to_owned()),
+        "{idle:?}"
+    );
+    assert_eq!(list(&config, "audio.bitrate"), Err(Lookup::Value));
+    assert_eq!(list(&config, "nothing"), Err(Lookup::Unknown));
+}

@@ -8,20 +8,21 @@
 //! - `dispatch`: parsing a chat message, checking permissions, running the command, replies
 //! - `lookups`: `!song add`, resolving tracks in the background, queueing them in order
 //! - `actions`: running the actions of events, their sounds
+//! - `settings`: `!bot config` and reloading the config
 
 mod actions;
 mod dispatch;
 mod lookups;
+mod settings;
 
 use std::{
     collections::{HashMap, VecDeque},
-    num::NonZeroUsize,
     sync::Arc,
 };
 
 use crate::{
     chat,
-    config::{Config, SourcesConfig, Volume},
+    config::{Config, ConfigLocation},
     events::{Events, Trigger},
     player::{Ended, Launcher, Notice, Player},
     sources::{Found, TrackRef},
@@ -66,48 +67,64 @@ pub struct Bot {
     teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
     /// Requests collected while one event is handled, sent in order after it.
     outbox: Vec<TeamspeakRequest>,
-    /// For the lookups of `!song add`. One copy shared with the player, so both always
-    /// see the same settings.
-    // TODO: replaced by the live config once `!bot config set` exists.
-    sources: Arc<SourcesConfig>,
-    /// Entries per page in `!queue show`.
-    page_size: NonZeroUsize,
-    /// `teamspeak.nickname` and `teamspeak.description`, for `{default}` in events.
-    default_nickname: String,
-    default_description: String,
-    /// `set_volume = "{default}"` of events.
-    default_volume: Volume,
+    /// The running config, `!bot config reload` and SIGHUP replace it. The TeamSpeak
+    /// client, the audio launcher and the log follow it through their receivers, the
+    /// player and the events get the new values from `apply_config`.
+    config: watch::Sender<Arc<Config>>,
+    /// Where `reload` reads the config from.
+    location: ConfigLocation,
+    /// SIGHUP, forwarded by `main`.
+    reload_requests: mpsc::Receiver<()>,
+}
+
+/// The bot's ends of the channels to the client and to `main`.
+pub struct BotChannels {
+    /// Chat messages from the client.
+    pub teamspeak_events: mpsc::Receiver<TeamspeakEvent>,
+    /// The bot's channel, connecting and the heard streams, from the client.
+    pub client_events: mpsc::UnboundedReceiver<ClientEvent>,
+    /// What the bot wants done on the server.
+    pub teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
+    /// Volume, pause and the streams to drop, for the client.
+    pub control: watch::Sender<AudioControl>,
+    /// The running config, the others hold its receivers.
+    pub config: watch::Sender<Arc<Config>>,
+    /// SIGHUP from `main`.
+    pub reload_requests: mpsc::Receiver<()>,
 }
 
 impl Bot {
+    /// `location` is where `!bot config reload` and SIGHUP read the config again.
     pub fn new(
-        teamspeak_events: mpsc::Receiver<TeamspeakEvent>,
-        client_events: mpsc::UnboundedReceiver<ClientEvent>,
-        teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
-        control: watch::Sender<AudioControl>,
+        BotChannels {
+            teamspeak_events,
+            client_events,
+            teamspeak_requests,
+            control,
+            config,
+            reload_requests,
+        }: BotChannels,
         launcher: Box<dyn Launcher>,
-        config: &Config,
+        location: ConfigLocation,
     ) -> Self {
-        let sources = Arc::new(config.sources.clone());
+        let current = Arc::clone(&config.borrow());
         let mut bot = Self {
-            player: Player::new(control, launcher, Arc::clone(&sources), config),
-            events: Events::new(&config.events, Instant::now()),
+            player: Player::new(control, launcher, &current),
+            events: Events::new(&current.events, Instant::now()),
             sounds: HashMap::new(),
             sound_lookups: JoinSet::new(),
             waiting: None,
             queue_waits_for_welcome: false,
             lookups: JoinSet::new(),
             pending: VecDeque::new(),
-            lookup_slots: Arc::new(Semaphore::new(config.sources.max_parallel_lookups.get())),
+            lookup_slots: Arc::new(Semaphore::new(current.sources.max_parallel_lookups.get())),
             teamspeak_events,
             client_events,
             teamspeak_requests,
             outbox: Vec::new(),
-            sources,
-            page_size: config.queue.show_page_size,
-            default_nickname: config.teamspeak.nickname.clone(),
-            default_description: config.teamspeak.description.clone(),
-            default_volume: config.audio.default_volume,
+            config,
+            location,
+            reload_requests,
         };
         bot.prepare_sounds();
         bot
@@ -129,6 +146,11 @@ impl Bot {
                 ended = self.player.ended() => self.finished(ended),
                 Some(joined) = self.lookups.join_next_with_id() => self.lookup_done(joined),
                 Some(joined) = self.sound_lookups.join_next() => self.sound_found(joined),
+                // SIGHUP has nobody to answer, the result goes to the log.
+                Some(()) = self.reload_requests.recv() => match self.reload() {
+                    Ok(result) => tracing::info!("SIGHUP: {result}"),
+                    Err(reason) => tracing::warn!("SIGHUP: {reason}"),
+                },
                 // A disabled branch still builds its future, so `unwrap` would panic without
                 // a deadline. The placeholder is never awaited.
                 _ = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {

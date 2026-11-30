@@ -24,7 +24,7 @@ pub use error::{TeamspeakError, TeamspeakResult};
 pub use event::{Author, ClientEvent, CurrentChannel, ReplyTo, TeamspeakEvent};
 pub use request::TeamspeakRequest;
 
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{StreamExt, future};
 use tokio::{
@@ -49,7 +49,7 @@ use metrics::AudioMetrics;
 
 use crate::{
     audio::{self, FRAME_DURATION, Frame, Output},
-    config::{ChannelRef, Config, GroupRef, PermissionsConfig, Volume},
+    config::{Config, GroupRef, PermissionsConfig, Volume},
     permissions::{self, Group},
     secrets::{TeamspeakSecrets, identity},
 };
@@ -100,14 +100,13 @@ pub struct Client {
     talking: bool,
     /// Where an identity upgraded by tsclientlib is saved.
     identity_path: PathBuf,
-    /// `home_channel` from the config, `None` = the server's default channel.
-    home_config: Option<ChannelRef>,
+    /// The running config, a reload sends a new one.
+    config: watch::Receiver<Arc<Config>>,
+    /// The config the client last applied, to see what a reload changed. Read for
+    /// `teamspeak.home_channel`, the description, the permissions and the disconnect message.
+    applied: Arc<Config>,
     /// Known once connected, forgotten on a reconnect.
     home: Option<ChannelId>,
-    description: String,
-    /// `events.on_disconnect.message`, the reason users see when the bot leaves.
-    disconnect_message: Option<String>,
-    permissions: PermissionsConfig,
     /// The warning about group names that cannot work was logged.
     warned_group_names: bool,
     /// Why the server removed the bot, e.g. `kicked by Admin`, for the error when the
@@ -130,6 +129,8 @@ pub struct ClientChannels {
     pub frames: mpsc::Receiver<Frame>,
     /// Volume, pause and the streams to drop, set by the player.
     pub control: watch::Receiver<AudioControl>,
+    /// The running config, replaced by a reload.
+    pub config: watch::Receiver<Arc<Config>>,
 }
 
 impl Client {
@@ -143,9 +144,11 @@ impl Client {
             requests,
             frames,
             control,
+            config: running,
         }: ClientChannels,
         shutdown: CancellationToken,
     ) -> TeamspeakResult<Self> {
+        let applied = Arc::clone(&running.borrow());
         let identity_path = config.paths.state_dir.join(&config.teamspeak.identity_file);
         let identity = identity::load_or_create(&identity_path)?;
         Ok(Self {
@@ -162,11 +165,9 @@ impl Client {
                 .map_err(TeamspeakError::Encoder)?,
             talking: false,
             identity_path,
-            home_config: config.teamspeak.home_channel.clone(),
+            applied,
+            config: running,
             home: None,
-            description: config.teamspeak.description.clone(),
-            disconnect_message: config.events.on_disconnect.message.clone(),
-            permissions: config.permissions.clone(),
             warned_group_names: false,
             sent: HashMap::new(),
             left: None,
@@ -200,12 +201,9 @@ impl Client {
                     ))),
                 },
                 // Only logged, a broken connection is reported by the `events()` branch.
-                Some(request) = self.requests.recv() => {
-                    match request::execute(&mut self.connection, self.home, request) {
-                        Ok(sent) => self.track(sent),
-                        Err(err) => warn!("{:#}", anyhow::Error::from(err)),
-                    }
-                }
+                Some(request) = self.requests.recv() => self.execute(request),
+                // `Err` only once the bot is gone, during shutdown.
+                Ok(()) = self.config.changed() => self.reconfigure(),
                 scheduled = ticker.tick() => {
                     let late = Instant::now().saturating_duration_since(scheduled);
                     self.metrics.tick(late);
@@ -284,26 +282,16 @@ impl Client {
         let Ok(state) = self.connection.get_state() else {
             return;
         };
-        let channels = channel_infos(state);
         let current = state.clients.get(&state.own_client).map(|bot| bot.channel);
+        let nickname = self.applied.teamspeak.nickname.clone();
+        let renamed = state
+            .clients
+            .get(&state.own_client)
+            .is_some_and(|bot| bot.name != nickname);
 
-        let home = match home::resolve(self.home_config.as_ref(), &channels) {
-            Some(id) => ChannelId(id),
-            None => {
-                warn!(
-                    "teamspeak.home_channel not found on the server, the current channel is home"
-                );
-                match current {
-                    Some(channel) => channel,
-                    None => return,
-                }
-            }
+        let Some(home) = self.find_home() else {
+            return;
         };
-        let name = state
-            .channels
-            .get(&home)
-            .map_or("", |channel| channel.name.as_str());
-        info!("home channel: {name} ({})", home.0);
         if current.is_some_and(|channel| channel != home) {
             // The server puts the bot in the default channel when it cannot join the configured one.
             warn!(
@@ -338,10 +326,72 @@ impl Client {
             Err(err) => warn!("could not subscribe to all channels: {err}"),
         }
 
-        // The same request as an event's `description`, so both behave alike.
-        // After a reconnect this sets the description from the config again.
-        let description = TeamspeakRequest::SetDescription(self.description.clone());
-        match request::execute(&mut self.connection, self.home, description) {
+        // The same requests as an event's `description` and `nickname`, so they behave alike.
+        // After a reconnect they set the values of the running config again: tsclientlib
+        // reconnects with the nickname the bot started with.
+        let description = self.applied.teamspeak.description.clone();
+        self.execute(TeamspeakRequest::SetDescription(description));
+        if renamed {
+            self.execute(TeamspeakRequest::SetNickname(nickname));
+        }
+    }
+
+    /// The home channel of the running config on the server, or the current channel when
+    /// it is not there. `None` while the bot is not in the state yet.
+    fn find_home(&self) -> Option<ChannelId> {
+        let state = self.connection.get_state().ok()?;
+        let channels = channel_infos(state);
+        let home = match home::resolve(self.applied.teamspeak.home_channel.as_ref(), &channels) {
+            Some(id) => ChannelId(id),
+            None => {
+                warn!(
+                    "teamspeak.home_channel not found on the server, the current channel is home"
+                );
+                state.clients.get(&state.own_client)?.channel
+            }
+        };
+        let name = state
+            .channels
+            .get(&home)
+            .map_or("", |channel| channel.name.as_str());
+        info!("home channel: {name} ({})", home.0);
+        Some(home)
+    }
+
+    /// A reloaded config: tells the server and the encoder what changed for them.
+    /// The rest is read where it is used. While reconnecting, the setup after it sends the
+    /// nickname, the description and the home channel anyway.
+    fn reconfigure(&mut self) {
+        let new = Arc::clone(&self.config.borrow_and_update());
+        let old = std::mem::replace(&mut self.applied, Arc::clone(&new));
+        let (was, now) = (&old.teamspeak, &new.teamspeak);
+        if self.home.is_some() {
+            if now.nickname != was.nickname {
+                self.execute(TeamspeakRequest::SetNickname(now.nickname.clone()));
+            }
+            if now.description != was.description {
+                self.execute(TeamspeakRequest::SetDescription(now.description.clone()));
+            }
+            if now.home_channel != was.home_channel {
+                self.home = self.find_home();
+                self.report_channel();
+            }
+        }
+        let (was, now) = (&old.audio, &new.audio);
+        if (now.bitrate, now.complexity) != (was.bitrate, was.complexity)
+            && let Err(err) = self.output.configure(now.bitrate, now.complexity)
+        {
+            warn!("the Opus encoder did not take the new settings: {err}");
+        }
+        if new.permissions != old.permissions {
+            // Checked again with the next message.
+            self.warned_group_names = false;
+        }
+    }
+
+    /// Only logged on failure, a broken connection is reported by the `events()` branch.
+    fn execute(&mut self, request: TeamspeakRequest) {
+        match request::execute(&mut self.connection, self.home, request) {
             Ok(sent) => self.track(sent),
             Err(err) => warn!("{:#}", anyhow::Error::from(err)),
         }
@@ -375,13 +425,13 @@ impl Client {
             .iter()
             .filter_map(|event| {
                 event::translate(event, bot_id, |invoker| {
-                    author(state, &self.permissions, invoker)
+                    author(state, &self.applied.permissions, invoker)
                 })
             })
             .collect();
         if !translated.is_empty() && !self.warned_group_names {
             self.warned_group_names = true;
-            warn_unseen_group_names(state, &self.permissions);
+            warn_unseen_group_names(state, &self.applied.permissions);
         }
         for event in translated {
             match self.events.try_send(event) {
@@ -491,7 +541,7 @@ impl Client {
     /// Disconnects cleanly, so the server does not wait for a timeout.
     async fn disconnect(mut self) -> TeamspeakResult<()> {
         let mut options = DisconnectOptions::new();
-        if let Some(message) = &self.disconnect_message {
+        if let Some(message) = &self.applied.events.on_disconnect.message {
             // tsclientlib sends the message only together with a reason.
             options = options
                 .reason(Reason::Clientdisconnect)

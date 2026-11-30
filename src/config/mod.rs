@@ -4,9 +4,11 @@
 //! - `values`: value types with built-in limits
 //! - `location`: `ConfigLocation`, init, load and save of the file on disk
 //! - `validate`: value ranges and other rules serde cannot check
+//! - `keys`: every key and when a change of it applies, reloading, `get` and `list`
 //! - `error`: `ConfigError` for the whole module
 
 mod error;
+pub mod keys;
 mod location;
 mod model;
 mod validate;

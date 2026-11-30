@@ -105,20 +105,6 @@ async fn ping_answers_pong() {
 }
 
 #[tokio::test]
-async fn config_commands_say_they_are_not_supported_yet() {
-    let mut h = Harness::new();
-    let admin = author(1, Role::Admin, true);
-    for text in ["!bot config list", "!bot config reload"] {
-        assert_eq!(
-            h.send_as(ReplyTo::Channel, &admin, text),
-            reply("!bot config is not supported yet"),
-            "{text}"
-        );
-    }
-    assert!(h.teamspeak_requests().is_empty());
-}
-
-#[tokio::test]
 async fn summon_is_passed_to_the_client_with_the_sender() {
     let mut h = Harness::new();
     let sender = ReplyTo::Client(7);

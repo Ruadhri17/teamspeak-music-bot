@@ -35,6 +35,11 @@ impl Queue {
         }
     }
 
+    /// From then on, the songs already queued stay.
+    pub(super) fn set_max_len(&mut self, max_len: Option<NonZeroUsize>) {
+        self.max_len = max_len;
+    }
+
     pub(super) fn push(&mut self, track: TrackRef) -> Result<(), QueueFull> {
         if let Some(full) = self.full() {
             return Err(full);

@@ -1,0 +1,269 @@
+//! Every key of the config file and what a change of it needs: applied while the bot runs,
+//! or only after a restart. Reloading the file takes the live keys and keeps the others
+//! as they were, so the running config always says what the bot does.
+//!
+//! Works on the config as a TOML tree: `reload` compares two trees key by key, `get` and
+//! `list` show the values as TOML for `!bot config`.
+
+use std::collections::BTreeMap;
+
+use toml::{Table, Value};
+
+use super::Config;
+
+/// When a change of a key takes effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Apply {
+    /// Right after a reload.
+    Live,
+    /// After a restart of the bot, a reload keeps the running value.
+    Restart,
+}
+
+/// A key of the config file. `*` in a name stands for any one part, the events.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Key {
+    pub name: &'static str,
+    pub apply: Apply,
+}
+
+const fn live(name: &'static str) -> Key {
+    Key {
+        name,
+        apply: Apply::Live,
+    }
+}
+
+const fn restart(name: &'static str) -> Key {
+    Key {
+        name,
+        apply: Apply::Restart,
+    }
+}
+
+/// Every key, in the order of `config.example.toml`. A test keeps both in step.
+pub const KEYS: &[Key] = &[
+    restart("teamspeak.address"),
+    live("teamspeak.nickname"),
+    live("teamspeak.description"),
+    restart("teamspeak.identity_file"),
+    live("teamspeak.home_channel"),
+    live("audio.bitrate"),
+    live("audio.complexity"),
+    restart("audio.start_buffer"),
+    restart("audio.max_buffer"),
+    live("audio.default_volume"),
+    live("audio.max_volume"),
+    live("audio.pause_release_after"),
+    live("events.*.delay"),
+    live("events.*.set_volume"),
+    live("events.*.message"),
+    live("events.*.sound"),
+    live("events.*.move_to"),
+    live("events.*.description"),
+    live("events.*.nickname"),
+    live("queue.max_len"),
+    live("queue.show_page_size"),
+    live("permissions.admin_groups"),
+    live("permissions.blocked_groups"),
+    live("sources.default"),
+    live("sources.max_playlist_len"),
+    restart("sources.max_parallel_lookups"),
+    live("sources.tidal.quality"),
+    live("sources.youtube.yt_dlp_path"),
+    live("sources.youtube.player_clients"),
+    live("sources.youtube.cookies_file"),
+    live("sources.local.music_dir"),
+    restart("paths.state_dir"),
+    restart("paths.secrets_file"),
+    live("paths.ffmpeg_path"),
+    live("logging.level"),
+    restart("logging.metrics_interval"),
+];
+
+/// The key `name` belongs to, with `name` cut to its length: a part of a value, like
+/// `events.on_idle.move_to.channel`, belongs to `events.on_idle.move_to`.
+pub fn find(name: &str) -> Option<(&'static Key, String)> {
+    let parts: Vec<&str> = name.split('.').collect();
+    KEYS.iter().find_map(|key| {
+        let pattern: Vec<&str> = key.name.split('.').collect();
+        let matches = parts.len() >= pattern.len()
+            && pattern
+                .iter()
+                .zip(&parts)
+                .all(|(want, part)| *want == "*" || want == part);
+        matches.then(|| (key, parts[..pattern.len()].join(".")))
+    })
+}
+
+/// A reloaded config and the keys that changed.
+#[derive(Debug)]
+pub struct Reload {
+    /// The new file with the keys that need a restart as they were.
+    pub config: Config,
+    /// Changed and applied, sorted.
+    pub live: Vec<String>,
+    /// Changed in the file, applied after a restart, sorted.
+    pub restart: Vec<String>,
+}
+
+/// `new`, read from the file, with the keys that need a restart taken from `old`.
+pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
+    let old_tree = tree(old);
+    let mut new_tree = tree(&new);
+    let (old_values, new_values) = (flatten(&old_tree), flatten(&new_tree));
+
+    let mut live = Vec::new();
+    let mut restart = Vec::new();
+    let names = old_values.keys().chain(new_values.keys());
+    for name in names {
+        if old_values.get(name) == new_values.get(name) {
+            continue;
+        }
+        // A key missing from the table is safest left for a restart.
+        let (apply, key) = match find(name) {
+            Some((key, cut)) => (key.apply, cut),
+            None => (Apply::Restart, name.clone()),
+        };
+        let list = match apply {
+            Apply::Live => &mut live,
+            Apply::Restart => &mut restart,
+        };
+        if !list.contains(&key) {
+            list.push(key);
+        }
+    }
+    live.sort();
+    restart.sort();
+
+    if restart.is_empty() {
+        return Ok(Reload {
+            config: new,
+            live,
+            restart,
+        });
+    }
+    for key in &restart {
+        copy_value(&old_tree, &mut new_tree, key);
+    }
+    let config = Value::Table(new_tree).try_into()?;
+    Ok(Reload {
+        config,
+        live,
+        restart,
+    })
+}
+
+/// The value of `key` as TOML. `Ok(None)` for a known key that is not set.
+pub fn get(config: &Config, key: &str) -> Result<Option<String>, Lookup> {
+    let tree = tree(config);
+    let known = find(key).is_some_and(|(_, cut)| cut == key);
+    match value_at(&tree, key) {
+        // An inline table like `move_to = { channel = 22 }` is a value of a key.
+        Some(Value::Table(_)) if !known => Err(Lookup::Section),
+        Some(value) => Ok(Some(value.to_string())),
+        None if known => Ok(None),
+        None => Err(Lookup::Unknown),
+    }
+}
+
+/// The keys of `section` as `key = value`, and its sections by name. The top level for
+/// an empty `section`.
+pub fn list(config: &Config, section: &str) -> Result<Vec<String>, Lookup> {
+    let tree = tree(config);
+    let table = if section.is_empty() {
+        &tree
+    } else {
+        match value_at(&tree, section) {
+            Some(Value::Table(table)) => table,
+            Some(_) => return Err(Lookup::Value),
+            None => return Err(Lookup::Unknown),
+        }
+    };
+    let prefix = if section.is_empty() {
+        String::new()
+    } else {
+        format!("{section}.")
+    };
+    Ok(table
+        .iter()
+        .map(|(name, value)| match value {
+            // An inline table like `move_to = { channel = 22 }` is a value.
+            Value::Table(_) if find(&format!("{prefix}{name}")).is_none() => {
+                format!("[{prefix}{name}]")
+            }
+            value => format!("{name} = {value}"),
+        })
+        .collect())
+}
+
+/// Why `get` or `list` found nothing to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lookup {
+    Unknown,
+    /// `get` of a section, it takes a key.
+    Section,
+    /// `list` of a key, it takes a section.
+    Value,
+}
+
+/// The config as a TOML table. Unset optional keys are left out.
+fn tree(config: &Config) -> Table {
+    // A `Config` always serializes: every field has a TOML form, `Config::default` and
+    // `config.example.toml` are tested to round-trip.
+    Table::try_from(config).expect("a config serializes to TOML")
+}
+
+/// Every value by its dotted name. Tables are opened, arrays are one value.
+fn flatten(table: &Table) -> BTreeMap<String, Value> {
+    let mut values = BTreeMap::new();
+    flatten_into(table, "", &mut values);
+    values
+}
+
+fn flatten_into(table: &Table, prefix: &str, values: &mut BTreeMap<String, Value>) {
+    for (name, value) in table {
+        let name = format!("{prefix}{name}");
+        match value {
+            Value::Table(inner) => flatten_into(inner, &format!("{name}."), values),
+            value => {
+                values.insert(name, value.clone());
+            }
+        }
+    }
+}
+
+fn value_at<'a>(table: &'a Table, key: &str) -> Option<&'a Value> {
+    let mut parts = key.split('.');
+    let mut value = table.get(parts.next()?)?;
+    for part in parts {
+        value = value.as_table()?.get(part)?;
+    }
+    Some(value)
+}
+
+/// Sets `key` in `to` as it is in `from`, or removes it when `from` does not have it.
+fn copy_value(from: &Table, to: &mut Table, key: &str) {
+    let parts: Vec<&str> = key.split('.').collect();
+    let Some((last, path)) = parts.split_last() else {
+        return;
+    };
+    let mut table = to;
+    for part in path {
+        let entry = table
+            .entry(part.to_string())
+            .or_insert_with(|| Value::Table(Table::new()));
+        let Value::Table(inner) = entry else {
+            return;
+        };
+        table = inner;
+    }
+    match value_at(from, key) {
+        Some(value) => {
+            table.insert(last.to_string(), value.clone());
+        }
+        None => {
+            table.remove(*last);
+        }
+    }
+}

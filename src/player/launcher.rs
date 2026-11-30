@@ -1,9 +1,9 @@
 //! Starting the audio of a track. Defined as a trait so tests can substitute a launcher
 //! that starts nothing.
 
-use std::path::PathBuf;
+use std::sync::Arc;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     audio::{self, AudioInput, Frame, PlayResult},
@@ -25,16 +25,14 @@ pub trait Launcher: Send {
 
 /// Production launcher. Runs the audio thread with ffmpeg (`audio::play`).
 pub struct AudioLauncher {
-    ffmpeg_path: PathBuf,
+    /// The running config, for `paths.ffmpeg_path` when a track starts.
+    config: watch::Receiver<Arc<Config>>,
     frames: mpsc::Sender<Frame>,
 }
 
 impl AudioLauncher {
-    pub fn new(config: &Config, frames: mpsc::Sender<Frame>) -> Self {
-        Self {
-            ffmpeg_path: config.paths.ffmpeg_path.clone(),
-            frames,
-        }
+    pub fn new(config: watch::Receiver<Arc<Config>>, frames: mpsc::Sender<Frame>) -> Self {
+        Self { config, frames }
     }
 }
 
@@ -46,8 +44,9 @@ impl Launcher for AudioLauncher {
         stop: Stopper,
         on_done: Box<dyn FnOnce(PlayResult) + Send>,
     ) {
+        let ffmpeg_path = self.config.borrow().paths.ffmpeg_path.clone();
         audio::play(
-            self.ffmpeg_path.clone(),
+            ffmpeg_path,
             input,
             stream,
             self.frames.clone(),

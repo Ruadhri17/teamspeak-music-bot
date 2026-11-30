@@ -123,6 +123,7 @@ fn unit_runs_the_bot_as_its_own_user() {
     assert!(
         unit.contains("\nExecStart=/usr/local/bin/tsmusic --config /etc/tsmusic/config.toml run\n")
     );
+    assert!(unit.contains("\nExecReload=/bin/kill -HUP $MAINPID\n"));
     assert!(unit.contains("\nRestart=on-failure\n"));
     assert!(unit.contains("\nStateDirectory=tsmusic\n"));
     assert!(unit.contains("\nWantedBy=multi-user.target\n"));
