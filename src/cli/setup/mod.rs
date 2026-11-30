@@ -31,16 +31,23 @@ use system::Runner;
 /// Written as `/etc/tsmusic/secrets.toml` when there is none.
 const SECRETS_TEMPLATE: &str = include_str!("../../../secrets.example.toml");
 
-/// The flags of `tsmusic setup`.
-#[derive(Debug, Clone, Copy)]
+/// The flags of `tsmusic setup`, as the command line takes them.
+#[derive(clap::Args, Debug, Clone, Copy)]
 pub struct Options {
-    /// Take the defaults without asking.
+    /// Take the defaults without asking: install what is missing, set up the service.
+    #[arg(long, short)]
     pub yes: bool,
-    /// Download `yt-dlp` and `deno` again and restart a running service.
+
+    /// Download yt-dlp and deno again and restart a running service.
+    #[arg(long)]
     pub update: bool,
-    /// Change nothing, show the commands.
+
+    /// Change nothing, only show the commands.
+    #[arg(long)]
     pub dry_run: bool,
-    /// Install the programs, skip the service.
+
+    /// Install only the programs, without the service, e.g. on a machine for development.
+    #[arg(long)]
     pub tools_only: bool,
 }
 

@@ -67,40 +67,10 @@ pub enum Command {
     },
 
     /// Install the programs the bot needs and set it up as a systemd service. Run as root.
-    Setup {
-        /// Take the defaults without asking: install what is missing, set up the service.
-        #[arg(long, short)]
-        yes: bool,
-
-        /// Download yt-dlp and deno again and restart a running service.
-        #[arg(long)]
-        update: bool,
-
-        /// Change nothing, only show the commands.
-        #[arg(long)]
-        dry_run: bool,
-
-        /// Install only the programs, without the service, e.g. on a machine for development.
-        #[arg(long)]
-        tools_only: bool,
-    },
+    Setup(setup::Options),
 
     /// Update the service to the latest release, with its programs. Run as root.
-    Update {
-        /// Install this release instead of the latest, e.g. 0.3.0.
-        #[arg(long, conflicts_with = "channel")]
-        version: Option<String>,
-
-        /// Where the new version comes from: `release`, or `main` for the newest build of
-        /// the main branch, which is not tested like a release. A build of main stays on main
-        /// unless told otherwise.
-        #[arg(long, value_enum)]
-        channel: Option<Channel>,
-
-        /// Install the release even when it is the running version.
-        #[arg(long)]
-        force: bool,
-    },
+    Update(setup::update::Options),
 }
 
 /// Where `tsmusic update` takes the new version from.
@@ -179,7 +149,7 @@ mod tests {
     #[test]
     fn update_takes_a_version_and_force() {
         let cli = Cli::parse_from(["tsmusic", "update", "--version", "0.3.0", "--force"]);
-        let Command::Update { version, force, .. } = cli.command else {
+        let Command::Update(setup::update::Options { version, force, .. }) = cli.command else {
             panic!("expected update");
         };
         assert_eq!(version.as_deref(), Some("0.3.0"));
@@ -187,11 +157,11 @@ mod tests {
         let cli = Cli::parse_from(["tsmusic", "update"]);
         assert!(matches!(
             cli.command,
-            Command::Update {
+            Command::Update(setup::update::Options {
                 version: None,
                 channel: None,
                 force: false
-            }
+            })
         ));
     }
 
@@ -200,10 +170,10 @@ mod tests {
         let cli = Cli::parse_from(["tsmusic", "update", "--channel", "main"]);
         assert!(matches!(
             cli.command,
-            Command::Update {
+            Command::Update(setup::update::Options {
                 channel: Some(Channel::Main),
                 ..
-            }
+            })
         ));
         assert!(Cli::try_parse_from(["tsmusic", "update", "--channel", "nightly"]).is_err());
         assert!(

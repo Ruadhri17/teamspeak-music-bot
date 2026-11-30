@@ -52,26 +52,8 @@ async fn main() -> anyhow::Result<()> {
         Command::YtCheck { query, full } => {
             cli::yt_check::run(&location, cli.log_level, &query.join(" "), full).await
         }
-        Command::Setup {
-            yes,
-            update,
-            dry_run,
-            tools_only,
-        } => cli::setup::run(cli::setup::Options {
-            yes,
-            update,
-            dry_run,
-            tools_only,
-        }),
-        Command::Update {
-            version,
-            channel,
-            force,
-        } => cli::setup::update::run(cli::setup::update::Options {
-            version,
-            channel,
-            force,
-        }),
+        Command::Setup(options) => cli::setup::run(options),
+        Command::Update(options) => cli::setup::update::run(options),
     }
 }
 
