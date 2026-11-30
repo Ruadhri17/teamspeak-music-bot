@@ -2504,6 +2504,7 @@ dependencies = [
  "humantime-serde",
  "rustix",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
