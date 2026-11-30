@@ -2,6 +2,9 @@
 name = "teamspeak-music-bot"
 version = "0.4.0"
 edition = "2024"
+# The oldest Rust that builds the bot with its locked dependencies (VecDeque::pop_front_if),
+# CI checks it.
+rust-version = "1.93"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Ruadhri17/teamspeak-music-bot"
 
@@ -33,3 +36,18 @@ tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", version = "0.2.0" }
 tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", version = "0.1.0" }
 url = "2.5.8"
+
+[lints.rust]
+# The only unsafe code is allowed where it stands, with its reason (`#[expect]`).
+unsafe_code = "deny"
+
+[lints.clippy]
+# Every unsafe block says why it is sound.
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+# Smaller and a bit faster: the release downloads about 19 MB per architecture.
+# `panic` stays `unwind`: the audio thread reports a panic from a drop guard.
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
