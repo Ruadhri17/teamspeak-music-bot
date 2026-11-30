@@ -128,35 +128,27 @@ impl Bot {
 
     /// `!bot config get <key>`.
     pub(super) fn config_get(&self, key: &str) -> String {
-        match keys::get(&self.config(), key) {
-            Ok(Some(value)) => chat::escape(&format!("{key} = {value}")).into_owned(),
-            Ok(None) => chat::escape(&format!("{key} is not set")).into_owned(),
-            Err(Lookup::Section) => {
-                chat::escape(&format!("{key} is a section, see !bot config list {key}"))
-                    .into_owned()
-            }
-            Err(Lookup::Unknown | Lookup::Value) => {
-                chat::escape(&format!("there is no key {key}")).into_owned()
-            }
-        }
+        let text = match keys::get(&self.config(), key) {
+            Ok(Some(value)) => format!("{key} = {value}"),
+            Ok(None) => format!("{key} is not set"),
+            Err(Lookup::Section) => format!("{key} is a section, see !bot config list {key}"),
+            Err(Lookup::Unknown | Lookup::Value) => format!("there is no key {key}"),
+        };
+        chat::escape(&text).into_owned()
     }
 
     /// `!bot config list [section]`.
     pub(super) fn config_list(&self, section: Option<&str>) -> String {
         let section = section.unwrap_or_default();
-        match keys::list(&self.config(), section) {
+        let text = match keys::list(&self.config(), section) {
             Ok(lines) => {
                 let lines = lines.iter().map(|line| chat::escape(line).into_owned());
-                chat::message(lines, None)
+                return chat::message(lines, None);
             }
-            Err(Lookup::Value) => chat::escape(&format!(
-                "{section} is a key, see !bot config get {section}"
-            ))
-            .into_owned(),
-            Err(Lookup::Unknown | Lookup::Section) => {
-                chat::escape(&format!("there is no section {section}")).into_owned()
-            }
-        }
+            Err(Lookup::Value) => format!("{section} is a key, see !bot config get {section}"),
+            Err(Lookup::Unknown | Lookup::Section) => format!("there is no section {section}"),
+        };
+        chat::escape(&text).into_owned()
     }
 }
 

@@ -282,12 +282,9 @@ impl Client {
         let Ok(state) = self.connection.get_state() else {
             return;
         };
-        let current = state.clients.get(&state.own_client).map(|bot| bot.channel);
-        let nickname = self.applied.teamspeak.nickname.clone();
-        let renamed = state
-            .clients
-            .get(&state.own_client)
-            .is_some_and(|bot| bot.name != nickname);
+        let bot = state.clients.get(&state.own_client);
+        let current = bot.map(|bot| bot.channel);
+        let renamed = bot.is_some_and(|bot| bot.name != self.applied.teamspeak.nickname);
 
         let Some(home) = self.find_home() else {
             return;
@@ -301,7 +298,7 @@ impl Client {
         self.home = Some(home);
 
         // Shows whether the server group meant for the bot was kept after a restart.
-        if let Some(bot) = state.clients.get(&state.own_client) {
+        if let Some(bot) = bot {
             let groups: Vec<String> = bot
                 .server_groups
                 .iter()
@@ -332,6 +329,7 @@ impl Client {
         let description = self.applied.teamspeak.description.clone();
         self.execute(TeamspeakRequest::SetDescription(description));
         if renamed {
+            let nickname = self.applied.teamspeak.nickname.clone();
             self.execute(TeamspeakRequest::SetNickname(nickname));
         }
     }

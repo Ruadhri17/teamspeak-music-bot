@@ -1,5 +1,7 @@
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
+use url::Url;
+
 use super::harness::{Harness, author, reply};
 use crate::{
     config::{Config, Sound},
@@ -192,14 +194,14 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
     };
     h.bot
         .sound_lookups
-        .spawn(async move { (Trigger::Party, 0, Ok(old)) });
+        .spawn(async move { (Trigger::Party, Ok(old)) });
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let hi = h.dir.path().join("hi.wav");
     write(&h, |config| {
         config.events.on_party.sound = Some(Sound::File(hi))
     });
     reload(&mut h).await;
-    while let Some(joined) = h.bot.sound_lookups.join_next().await {
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
         h.bot.sound_found(joined);
     }
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
@@ -238,10 +240,12 @@ async fn a_program_that_does_not_start_is_not_taken() {
 
 #[tokio::test]
 async fn a_changed_sound_leaves_the_others_ready() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
     let mut h = Harness::with_config_in(|config, dir| {
         config.events.on_connect.sound = Some(Sound::File(dir.join("bye.wav")));
-        config.events.on_party.sound = Some(Sound::File(dir.join("hi.wav")));
+        config.events.on_party.sound = Some(Sound::Link(link));
     });
+    let party = h.bot.sound_tasks[&Trigger::Party].id();
     let hi = h.dir.path().join("hi.wav");
     write(&h, |config| {
         config.events.on_connect.sound = Some(Sound::File(hi))
@@ -251,9 +255,27 @@ async fn a_changed_sound_leaves_the_others_ready() {
         reply("config reloaded, applied: events.on_connect.sound")
     );
     assert_eq!(h.bot.sounds[&Trigger::Connect].title, "hi.wav");
-    assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
-    assert_eq!(h.bot.sound_lookup_ids[&Trigger::Connect], 2);
-    assert_eq!(h.bot.sound_lookup_ids[&Trigger::Party], 1);
+    assert_eq!(h.bot.sound_tasks[&Trigger::Party].id(), party);
+}
+
+#[tokio::test]
+async fn a_replaced_link_stops_its_lookup() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let mut h = Harness::with_config(|config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let earlier = h.bot.sound_tasks[&Trigger::Party].clone();
+    let other = Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
+    write(&h, |config| {
+        config.events.on_party.sound = Some(Sound::Link(other))
+    });
+    reload(&mut h).await;
+    assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), earlier.id());
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert!(earlier.is_finished());
+    assert!(!h.bot.sounds.contains_key(&Trigger::Party));
 }
 
 #[tokio::test]
