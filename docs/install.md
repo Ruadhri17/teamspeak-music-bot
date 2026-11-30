@@ -52,7 +52,7 @@ Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- 
 | `--dry-run` | Changes nothing, only shows the commands setup would run. |
 | `--tools-only` | Installs the programs and skips the service, e.g. when you run the bot yourself. |
 
-`TSMUSIC_VERSION=v0.2.0` before `sh` installs a release other than the latest.
+`TSMUSIC_VERSION=v0.2.0` before `sh` installs a release other than the latest. `TSMUSIC_CHANNEL=main` installs the newest build of the main branch instead, see [Builds of main](#builds-of-main).
 
 ## Updating
 
@@ -66,10 +66,23 @@ It finds the latest release and does nothing when the bot is up to date. Otherwi
 | --- | --- |
 | `--version 0.3.0` | Installs this release instead of the latest, also an older one. |
 | `--force` | Installs the release even when it is the running version, e.g. to repair an installation. |
+| `--channel main` | Installs the newest build of the main branch, see below. `--channel release` goes back to the releases. |
 
 Versions before 0.3.0 have no `tsmusic update`. Update them once with the install script and `--update`.
 
 To check the config by hand after editing it: `tsmusic --config /etc/tsmusic/config.toml check-config`.
+
+### Builds of main
+
+Every change merged into the main branch is built like a release and published as the pre-release `main-build`, which keeps only the newest build. It has what is not released yet, and it is not tested like a release: use it to try a fix before the next version.
+
+```sh
+sudo tsmusic update --channel main
+```
+
+A build of main has a version like `0.4.1-main.214+g1a2b3c4`: the next version, the number of commits on main and the commit. `tsmusic --version` shows it. After that a plain `sudo tsmusic update` stays on main, and when the next release comes out it moves to that release by itself, as the release is newer. To go back to the latest release at once: `sudo tsmusic update --channel release --force`.
+
+A fresh installation from main: `curl ... | TSMUSIC_CHANNEL=main sh`.
 
 ## Without the script
 

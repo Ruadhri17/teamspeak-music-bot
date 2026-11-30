@@ -21,6 +21,16 @@ The workflow then:
 
 A tag with a suffix, e.g. `v0.2.0-rc.1`, gives a pre-release. `install.sh` skips it unless asked: `TSMUSIC_VERSION=v0.2.0-rc.1`.
 
+The steps 3 and 4 are `.github/workflows/build.yml`, shared with the builds of main.
+
+## Builds of main
+
+Every push to `main` starts `.github/workflows/main-build.yml`. It runs CI, builds the same files with `build.yml` and replaces the files of the pre-release `main-build`, for `tsmusic update --channel main` and `TSMUSIC_CHANNEL=main` (see [install.md](install.md#builds-of-main)). A newer push cancels a build still running.
+
+- The version is the next patch version with the number of commits on `main` and the commit, e.g. `0.4.1-main.214+g1a2b3c4` after `0.4.0`. CI passes it to the build in `TSMUSIC_BUILD_VERSION`, `Cargo.toml` stays as it is. It sorts after the last release and before the next one, so a plain `tsmusic update` moves a build of main to the next release.
+- The release also holds `VERSION`, which `tsmusic update` reads before it downloads anything. It is uploaded last, after the binaries and `SHA256SUMS`.
+- The tag `main-build` moves to each new build. A pre-release never becomes `releases/latest`.
+
 ## When it fails
 
 Nothing is published before both builds pass. Delete the tag, fix the cause and tag again:
