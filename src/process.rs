@@ -7,6 +7,7 @@
 //! - `stop`: stop one `std` child and reap it
 //! - `Stopper`: stop the processes of one playback from another thread
 //! - `TermOnDrop`: a tokio child that is stopped when it is dropped
+//! - `lower_priority`: helpers run at the lowest CPU priority, behind the audio clock
 
 use std::{
     io,
@@ -17,9 +18,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal};
+use rustix::process::{
+    Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal, setpriority_process,
+};
 use tokio::{io::AsyncReadExt, process::Child};
-use tracing::warn;
+use tracing::{debug, warn};
 
 /// How long a process gets to exit after SIGTERM.
 pub const STOP_GRACE: Duration = if cfg!(test) {
@@ -29,6 +32,29 @@ pub const STOP_GRACE: Duration = if cfg!(test) {
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+/// The niceness of the helper processes (`yt-dlp` with its `deno`, ffmpeg), the lowest
+/// priority. They work ahead of what is heard and may run slower, while the 20 ms audio
+/// clock must not wait behind them: on a small VPS `deno` takes a whole core for seconds
+/// when a song opens.
+pub const HELPER_NICENESS: i32 = 19;
+
+/// Lowers the CPU priority of a child to `HELPER_NICENESS`. Processes and threads it starts
+/// later inherit it, like the `deno` of `yt-dlp`. Call right after spawning, while the
+/// child cannot have been reaped yet: `yt-dlp` starts `deno` and ffmpeg its threads only
+/// later, once they read their input. Only logged on failure, the child then runs at the
+/// normal priority.
+pub fn lower_priority(pid: u32) {
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
+        return;
+    };
+    if let Err(err) = setpriority_process(Some(pid), HELPER_NICENESS) {
+        debug!(
+            "cannot lower the priority of process {}: {err}",
+            pid.as_raw_nonzero()
+        );
+    }
+}
 
 /// Stops a process and reaps it, blocking the thread for at most `STOP_GRACE`.
 /// Does nothing if the process has already exited.
@@ -280,6 +306,21 @@ while :; do sleep 0.05; done"#;
 
     fn exists(path: &Path) -> bool {
         path.exists()
+    }
+
+    #[test]
+    fn a_lowered_child_passes_its_priority_on() {
+        let child = Command::new("sh")
+            .args(["-c", "sleep 0.3; nice"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        lower_priority(child.id());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            HELPER_NICENESS.to_string()
+        );
     }
 
     #[test]

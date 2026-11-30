@@ -251,8 +251,12 @@ async fn lookup(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    let child = Command::from(cmd).spawn().map_err(YoutubeError::Spawn)?;
+    if let Some(pid) = child.id() {
+        process::lower_priority(pid);
+    }
     // Stopped when the lookup is dropped: on timeout or when its task is aborted.
-    let mut child = TermOnDrop::new(Command::from(cmd).spawn().map_err(YoutubeError::Spawn)?);
+    let mut child = TermOnDrop::new(child);
 
     let output = tokio::time::timeout(LOOKUP_TIMEOUT, child.output())
         .await
@@ -475,6 +479,7 @@ impl Stream {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        process::lower_priority(child.id());
         stop.watch(&child, Signal::TERM);
         let first_byte = watch_start(&child);
 

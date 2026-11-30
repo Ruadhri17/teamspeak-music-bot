@@ -12,6 +12,7 @@ use std::{
 };
 
 use super::{AudioError, AudioInput, FRAME_SAMPLES};
+use crate::process;
 
 /// One frame as raw `f32le` bytes from ffmpeg.
 const FRAME_BYTES: usize = FRAME_SAMPLES * size_of::<f32>();
@@ -59,6 +60,8 @@ impl Decoder {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        // Decodes ahead into the frame buffer, the audio clock goes first.
+        process::lower_priority(child.id());
 
         let writer = stream.map(|mut stream| {
             // `stdin` is piped exactly when there is a stream, so `take` returns `Some`.
