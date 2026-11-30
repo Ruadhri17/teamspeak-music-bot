@@ -70,30 +70,22 @@ fn steps(options: &Options) -> anyhow::Result<()> {
     let mut runner = Runner::new(false);
 
     let running = Version::parse(VERSION).context("the running version cannot be read")?;
-    let channel = options
-        .channel
-        .unwrap_or(if plan::default_channel_is_main(&running) {
-            Channel::Main
-        } else {
-            Channel::Release
-        });
-    let (tag, name) = match (&options.version, channel) {
+    let (tag, name) = match (&options.version, options.channel) {
         (Some(version), _) => {
             let tag = plan::release_tag(version)
                 .with_context(|| format!("{version:?} is not a version, e.g. 0.3.0"))?;
             let name = tag[1..].to_owned();
             (tag, name)
         }
-        (None, Channel::Release) => {
-            let tag = latest_tag(&mut runner)?;
-            let name = tag[1..].to_owned();
-            (tag, name)
+        (None, Some(Channel::Release)) => latest_release(&mut runner)?,
+        (None, Some(Channel::Main)) => main_build(&mut runner)?,
+        // A build of main keeps taking builds of main, and a release once one is newer.
+        (None, None) if running.is_main_build() => {
+            newer(main_build(&mut runner), latest_release(&mut runner))?
         }
-        (None, Channel::Main) => (
-            plan::MAIN_BUILD_TAG.to_owned(),
-            main_build_version(&mut runner)?,
-        ),
+        (None, None) => latest_release(&mut runner)?,
     };
+    let from_main = tag == plan::MAIN_BUILD_TAG;
     let target = Version::parse(&name).context("the new version cannot be read")?;
     match plan::update_action(&running, &target, options.version.is_some(), options.force) {
         UpdateAction::Install => {}
@@ -103,16 +95,17 @@ fn steps(options: &Options) -> anyhow::Result<()> {
             return Ok(());
         }
         UpdateAction::RunningIsNewer => {
-            let newest = match channel {
-                Channel::Release => format!("the latest release ({tag})"),
-                Channel::Main => format!("the build of main ({name})"),
+            let newest = if from_main {
+                format!("the build of main ({name})")
+            } else {
+                format!("the latest release ({tag})")
             };
             log::info(format!("This build ({VERSION}) is newer than {newest}."))?;
             outro("Nothing to do, --force installs it anyway, --version an older release.")?;
             return Ok(());
         }
     }
-    if channel == Channel::Main && options.version.is_none() {
+    if from_main {
         log::warning(
             "A build of main is not tested like a release. `tsmusic update --channel release \
              --force` goes back to the latest release.",
@@ -198,6 +191,36 @@ fn latest_tag(runner: &mut Runner) -> anyhow::Result<String> {
     plan::tag_from_release_url(&effective)
         .map(str::to_owned)
         .with_context(|| format!("no release found at {url}"))
+}
+
+/// The tag and version of the latest release.
+fn latest_release(runner: &mut Runner) -> anyhow::Result<(String, String)> {
+    let tag = latest_tag(runner)?;
+    let name = tag[1..].to_owned();
+    Ok((tag, name))
+}
+
+/// The tag and version of the newest build of main.
+fn main_build(runner: &mut Runner) -> anyhow::Result<(String, String)> {
+    Ok((plan::MAIN_BUILD_TAG.to_owned(), main_build_version(runner)?))
+}
+
+/// The newer of the build of main and the latest release. One that cannot be found is
+/// left out, an error only when neither can.
+fn newer(
+    main: anyhow::Result<(String, String)>,
+    release: anyhow::Result<(String, String)>,
+) -> anyhow::Result<(String, String)> {
+    let version = |found: &(String, String)| Version::parse(&found.1);
+    match (main, release) {
+        (Ok(main), Ok(release)) if version(&release) > version(&main) => Ok(release),
+        (Ok(main), _) => Ok(main),
+        (Err(err), Ok(release)) => {
+            log::warning(format!("No build of main found, {err:#}"))?;
+            Ok(release)
+        }
+        (Err(err), Err(_)) => Err(err),
+    }
 }
 
 /// The version of the newest build of main, from the `VERSION` file of its release.
