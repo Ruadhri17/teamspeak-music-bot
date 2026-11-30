@@ -65,10 +65,10 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 | `!bot summon` | *(private message)* Brings the bot from its home channel to yours |
 | `!bot volume [0-100]` | Shows the volume, or sets it for all songs |
 | `!bot ping` | Checks that the bot answers |
-| `!bot config list [section]` | *(admins only, private message, not available yet)* Lists the bot settings |
-| `!bot config get <key>` | *(admins only, private message, not available yet)* Shows one setting |
+| `!bot config list [section]` | *(admins only, private message)* Lists the bot settings |
+| `!bot config get <key>` | *(admins only, private message)* Shows one setting |
 | `!bot config set <key> <value>` | *(admins only, private message, not available yet)* Changes a bot setting |
-| `!bot config reload` | *(admins only, private message, not available yet)* Reloads settings after editing `config.toml` by hand |
+| `!bot config reload` | *(admins only, private message)* Reloads settings after editing `config.toml` by hand |
 | `!help` | Lists the command families, see [Getting help](#getting-help) |
 
 ## `!song` - playback
@@ -176,21 +176,17 @@ The bot replies `pong`. Use it to check that the bot is connected and reads the 
 
 ### `!bot config` (admins only)
 
-*Not available yet:* for now the bot answers that it is not supported, and settings are changed in `config.toml` followed by a restart.
-
 The bot accepts these commands only from admins, and only in a private message, so that settings are not shown to the whole channel.
 
 ```text
 !bot config list
-!bot config list events
+!bot config list events.on_idle
 !bot config get events.on_idle.delay
-!bot config set events.on_idle.delay 15m
-!bot config set sources.default youtube
 !bot config reload
 ```
 
-- `list` lists the settings, all of them or one section. These are the same settings as in the bot's `config.toml` file.
+- `list` shows the settings of the running bot: without a section the sections, with one its keys and the sections inside it. These are the same names as in the bot's `config.toml` file.
 - `get` shows the value of one setting, given as `section.key`.
 - Secrets (passwords, tokens) are not part of these settings. They are kept in a separate, protected file and cannot be viewed or changed from the chat.
-- `set` checks the new value, applies it and saves it to `config.toml`. Some settings, such as the server address, only take effect after the bot restarts; the bot tells you when that is the case.
-- `reload` reads `config.toml` again after you have edited it by hand. If the file has an error, the bot keeps its current settings and tells you where the error is.
+- `set` is not available yet. Edit `config.toml` and use `reload`.
+- `reload` reads `config.toml` again after you have edited it by hand, like `systemctl reload tsmusic` on the server. Settings marked `[live]` in the file apply at once. Settings marked `[restart]`, such as the server address, keep their running value until the bot restarts. The answer lists both. If the file has an error, the bot keeps its current settings and tells you where the error is.
