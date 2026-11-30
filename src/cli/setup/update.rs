@@ -32,14 +32,21 @@ const START_GRACE: Duration = Duration::from_secs(5);
 /// Clap exits with 2 on an unknown subcommand: a release older than `check-config`.
 const USAGE_ERROR: i32 = 2;
 
-/// The flags of `tsmusic update`.
-#[derive(Debug, Clone)]
+/// The flags of `tsmusic update`, as the command line takes them.
+#[derive(clap::Args, Debug, Clone)]
 pub struct Options {
-    /// A release other than the latest, `0.3.0` or `v0.3.0`.
+    /// Install this release instead of the latest, e.g. 0.3.0.
+    #[arg(long, conflicts_with = "channel")]
     pub version: Option<String>,
-    /// `None` = the channel of the running build: a build of main stays on main.
+
+    /// Where the new version comes from: `release`, or `main` for the newest build of
+    /// the main branch, which is not tested like a release. A build of main stays on main
+    /// unless told otherwise.
+    #[arg(long, value_enum)]
     pub channel: Option<Channel>,
+
     /// Install the release even when it is the running version.
+    #[arg(long)]
     pub force: bool,
 }
 
