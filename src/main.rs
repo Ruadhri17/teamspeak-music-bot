@@ -221,7 +221,8 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     let (frames_tx, frames_rx) = mpsc::channel(audio::frames_in(config.audio.max_buffer));
 
     let (control_tx, control_rx) = watch::channel(AudioControl::default());
-    let (config_tx, config_rx) = watch::channel(Arc::new(config.clone()));
+    // From here on the running config, the actors read it from the channel.
+    let (config_tx, config_rx) = watch::channel(Arc::new(config));
     tokio::spawn(logging::follow(config_rx.clone(), log, log_level));
 
     let channels = ClientChannels {
@@ -232,7 +233,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         control: control_rx,
         config: config_rx.clone(),
     };
-    let client = Client::new(&config, &secrets.teamspeak, channels, shutdown.clone())?;
+    let client = Client::new(&secrets.teamspeak, channels, shutdown.clone())?;
     let mut client = tokio::spawn(client.run());
     let launcher = Box::new(AudioLauncher::new(config_rx, frames_tx));
     let bot = Bot::new(
