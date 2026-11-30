@@ -1,7 +1,12 @@
-use crate::config::{
-    Config,
-    keys::{Apply, EVENTS, KEYS, Lookup, find, get, list, reload},
-    location::TEMPLATE,
+use secrecy::SecretString;
+
+use crate::{
+    config::{
+        Config,
+        keys::{Apply, EVENTS, KEYS, Lookup, find, get, list, reload},
+        location::TEMPLATE,
+    },
+    secrets::{Proxy, Secret},
 };
 
 const FULL: &str = r#"
@@ -276,4 +281,40 @@ fn list_shows_the_keys_and_sections_of_a_section() {
     );
     assert_eq!(list(&config, "audio.bitrate"), Err(Lookup::Value));
     assert_eq!(list(&config, "nothing"), Err(Lookup::Unknown));
+}
+
+fn with_proxy() -> Config {
+    let url = SecretString::from("socks5h://127.0.0.1:1080");
+    let mut config = full();
+    config.sources.youtube.proxy = Some(Proxy::try_from(Secret::try_from(url).unwrap()).unwrap());
+    config
+}
+
+#[test]
+fn the_proxy_of_the_secrets_stays_after_a_reload() {
+    let old = with_proxy();
+    let mut live_only = full();
+    live_only.teamspeak.nickname = "Other".into();
+    let reloaded = reload(&old, live_only).unwrap();
+    assert_eq!(reloaded.live, ["teamspeak.nickname"]);
+    assert_eq!(
+        reloaded.config.sources.youtube.proxy,
+        old.sources.youtube.proxy
+    );
+
+    let mut with_restart = full();
+    with_restart.teamspeak.address = "other.example".into();
+    let reloaded = reload(&old, with_restart).unwrap();
+    assert_eq!(reloaded.restart, ["teamspeak.address"]);
+    assert_eq!(
+        reloaded.config.sources.youtube.proxy,
+        old.sources.youtube.proxy
+    );
+
+    let reloaded = reload(&old, full()).unwrap();
+    assert!(reloaded.live.is_empty() && reloaded.restart.is_empty());
+    assert_eq!(
+        reloaded.config.sources.youtube.proxy,
+        old.sources.youtube.proxy
+    );
 }
