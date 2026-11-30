@@ -31,14 +31,15 @@ impl Bot {
     /// The lookup waits for a free slot first, so a burst of commands starts at most
     /// `sources.max_parallel_lookups` processes. A waiting lookup is only a sleeping task.
     pub(super) fn add(&mut self, query: QueryType, source: Option<SourceKind>, reply_to: ReplyTo) {
-        let sources = self.config().sources.clone();
+        // The config of now, shared, also while the lookup waits for its slot.
+        let config = self.config();
         let slots = Arc::clone(&self.lookup_slots);
         let task = self
             .lookups
             .spawn(async move {
                 // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                resolve(sources, query, source).await
+                resolve(&config.sources, query, source).await
             })
             .id();
         self.pending.push_back(Pending {
@@ -107,7 +108,7 @@ impl Bot {
 /// service of a link, else `sources.default`: the default is for search phrases, a link
 /// says where it is from.
 async fn resolve(
-    sources: SourcesConfig,
+    sources: &SourcesConfig,
     query: QueryType,
     source: Option<SourceKind>,
 ) -> Result<Found, String> {
@@ -125,7 +126,7 @@ async fn resolve(
         SourceKind::Local => match query {
             QueryType::Phrase(path) => {
                 let track =
-                    local::resolve(music_dir(&sources)?, &path).map_err(|err| err.to_string())?;
+                    local::resolve(music_dir(sources)?, &path).map_err(|err| err.to_string())?;
                 Ok(Found::track(track))
             }
             QueryType::Link(_) => Err("the local source takes a path, not a link".to_string()),

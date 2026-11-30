@@ -30,39 +30,56 @@ use crate::{
 /// TeamSpeak refuses longer nicknames. A nickname with placeholders is cut to this.
 const MAX_NICKNAME_CHARS: usize = 30;
 
-/// A finished lookup of a sound given as a link.
-pub(super) type SoundLookup = (Trigger, Result<TrackRef, String>);
+/// A finished lookup of a sound given as a link, with the number of the lookup for its
+/// event, see `sound_lookup_ids`.
+pub(super) type SoundLookup = (Trigger, u64, Result<TrackRef, String>);
 
 impl Bot {
     /// Files are ready at once, links are looked up in the background, once. An event that
     /// fires before its lookup is done runs without the sound.
     pub(super) fn prepare_sounds(&mut self) {
         for trigger in Trigger::ALL {
-            match self.events.event(trigger).sound.clone() {
-                None => {}
-                Some(Sound::File(path)) => {
-                    let track = TrackRef {
-                        title: file_title(&path),
-                        location: Location::File(path),
-                    };
-                    self.sounds.insert(trigger, track);
-                }
-                Some(Sound::Link(url)) => {
-                    let youtube = self.config().sources.youtube.clone();
-                    self.sound_lookups
-                        .spawn(async move { (trigger, find_sound(youtube, url).await) });
-                }
+            self.prepare_sound(trigger);
+        }
+    }
+
+    /// The sound of one event, as the running config has it. A lookup of an earlier sound
+    /// of the event that still runs is ignored when it ends.
+    pub(super) fn prepare_sound(&mut self, trigger: Trigger) {
+        let id = self.sound_lookup_ids.entry(trigger).or_default();
+        *id += 1;
+        let id = *id;
+        self.sounds.remove(&trigger);
+        match self.events.event(trigger).sound.clone() {
+            None => {}
+            Some(Sound::File(path)) => {
+                let track = TrackRef {
+                    title: file_title(&path),
+                    location: Location::File(path),
+                };
+                self.sounds.insert(trigger, track);
+            }
+            Some(Sound::Link(url)) => {
+                let youtube = self.config().sources.youtube.clone();
+                self.sound_lookups
+                    .spawn(async move { (trigger, id, find_sound(youtube, url).await) });
             }
         }
     }
 
     pub(super) fn sound_found(&mut self, joined: Result<SoundLookup, JoinError>) {
         match joined {
-            Ok((trigger, Ok(track))) => {
+            Ok((trigger, id, _)) if self.sound_lookup_ids.get(&trigger) != Some(&id) => {
+                debug!(
+                    "an earlier {} sound was found, it is not used any more",
+                    trigger.name()
+                );
+            }
+            Ok((trigger, _, Ok(track))) => {
                 info!("{} sound: {}", trigger.name(), track.title);
                 self.sounds.insert(trigger, track);
             }
-            Ok((trigger, Err(err))) => warn!(
+            Ok((trigger, _, Err(err))) => warn!(
                 "the {} sound could not be found, the event runs without it: {err}",
                 trigger.name()
             ),

@@ -4,15 +4,14 @@
 
 use std::sync::Arc;
 
-use tokio::task::JoinSet;
-
 use super::Bot;
 use crate::{
     chat,
     config::{
-        Config,
+        Config, Sound,
         keys::{self, Lookup},
     },
+    events::{Trigger, event_in},
 };
 
 impl Bot {
@@ -37,11 +36,7 @@ impl Bot {
         if reloaded.live.is_empty() && reloaded.restart.is_empty() {
             return Ok("config reloaded, nothing changed".to_string());
         }
-        let sounds_changed = reloaded
-            .live
-            .iter()
-            .any(|key| key.ends_with(".sound") || key.starts_with("sources.youtube."));
-        self.apply_config(reloaded.config, sounds_changed);
+        self.apply_config(reloaded.config);
 
         let mut text = "config reloaded".to_string();
         if !reloaded.live.is_empty() {
@@ -54,19 +49,24 @@ impl Bot {
     }
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
-    /// audio launcher and the log through the channel. `sounds` = the sounds of events or
-    /// how they are found changed, so they are prepared again.
-    pub(super) fn apply_config(&mut self, config: Config, sounds: bool) {
+    /// audio launcher and the log through the channel. Only the sounds of events that
+    /// changed are prepared again, the others stay ready. A change of `sources.youtube`
+    /// also looks up again the links whose lookup failed, the cause may be fixed now.
+    pub(super) fn apply_config(&mut self, config: Config) {
+        let old = self.config();
         let config = Arc::new(config);
         self.player.apply_config(&config);
         self.events.apply_config(&config.events);
         self.config.send_replace(Arc::clone(&config));
-        if sounds {
-            // A new set: `abort_all` would keep the results of lookups that already ended,
-            // and an old sound could come back after the new one.
-            self.sound_lookups = JoinSet::new();
-            self.sounds.clear();
-            self.prepare_sounds();
+        let youtube_changed = old.sources.youtube != config.sources.youtube;
+        for trigger in Trigger::ALL {
+            let sound = &event_in(&config.events, trigger).sound;
+            let changed = *sound != event_in(&old.events, trigger).sound;
+            let failed_link =
+                matches!(sound, Some(Sound::Link(_))) && !self.sounds.contains_key(&trigger);
+            if changed || (youtube_changed && failed_link) {
+                self.prepare_sound(trigger);
+            }
         }
     }
 

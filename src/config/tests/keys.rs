@@ -1,6 +1,6 @@
 use crate::config::{
     Config,
-    keys::{Apply, KEYS, Lookup, find, get, list, reload},
+    keys::{Apply, EVENTS, KEYS, Lookup, find, get, list, reload},
     location::TEMPLATE,
 };
 
@@ -161,6 +161,36 @@ fn a_part_of_a_value_belongs_to_its_key() {
     assert_eq!(cut, "events.on_idle.move_to");
     assert!(find("teamspeak.colour").is_none());
     assert!(find("teamspeak").is_none());
+}
+
+#[test]
+fn only_real_events_have_keys() {
+    assert!(find("events.on_party.sound").is_some());
+    assert!(find("events.on_disconnect.message").is_some());
+    assert!(find("events.on_typo.sound").is_none());
+    assert!(find("events.on_disconnect.sound").is_none());
+    let config = full();
+    assert_eq!(get(&config, "events.on_typo.sound"), Err(Lookup::Unknown));
+    assert_eq!(
+        get(&config, "events.on_disconnect.sound"),
+        Err(Lookup::Unknown)
+    );
+    assert_eq!(get(&config, "events.on_alone.sound"), Ok(None));
+}
+
+#[test]
+fn the_events_match_the_model() {
+    let tree = toml::Table::try_from(full()).unwrap();
+    let mut names: Vec<&str> = tree["events"]
+        .as_table()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    names.sort_unstable();
+    let mut expected: Vec<&str> = EVENTS.iter().copied().chain(["on_disconnect"]).collect();
+    expected.sort_unstable();
+    assert_eq!(names, expected);
 }
 
 #[test]
