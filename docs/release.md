@@ -25,9 +25,9 @@ The steps 3 and 4 are `.github/workflows/build.yml`, shared with the builds of m
 
 ## Builds of main
 
-Every push to `main` starts `.github/workflows/main-build.yml`. It runs CI, builds the same files with `build.yml` and replaces the files of the pre-release `main-build`, for `tsmusic update --channel main` and `TSMUSIC_CHANNEL=main` (see [install.md](install.md#builds-of-main)). A newer push cancels a build still running.
+Every push to `main` starts `.github/workflows/main-build.yml`. It runs CI, builds the same files with `build.yml` and replaces the files of the pre-release `main-build`, for `tsmusic update --channel main` and `TSMUSIC_CHANNEL=main` (see [install.md](install.md#builds-of-main)). One build runs at a time and is never cancelled, so the files are never left half replaced: a newer push waits for it.
 
-- The version is the next patch version with the number of commits on `main` and the commit, e.g. `0.4.1-main.214+g1a2b3c4` after `0.4.0`. CI passes it to the build in `TSMUSIC_BUILD_VERSION`, `Cargo.toml` stays as it is. It sorts after the last release and before the next one, so a plain `tsmusic update` moves a build of main to the next release.
+- The version is the next patch version with the number of commits on `main` and the commit, e.g. `0.4.1-main.214+g1a2b3c4` after `0.4.0`. CI passes it to the build in `TSMUSIC_BUILD_VERSION`, `Cargo.toml` stays as it is. It sorts after the release it follows and grows with every push.
 - The release also holds `VERSION`, which `tsmusic update` reads before it downloads anything. It is uploaded last, after the binaries and `SHA256SUMS`.
 - The tag `main-build` moves to each new build. A pre-release never becomes `releases/latest`.
 

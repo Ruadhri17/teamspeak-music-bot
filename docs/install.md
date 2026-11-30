@@ -80,7 +80,7 @@ Every change merged into the main branch is built like a release and published a
 sudo tsmusic update --channel main
 ```
 
-A build of main has a version like `0.4.1-main.214+g1a2b3c4`: the next version, the number of commits on main and the commit. `tsmusic --version` shows it. After that a plain `sudo tsmusic update` stays on main, and when the next release comes out it moves to that release by itself, as the release is newer. To go back to the latest release at once: `sudo tsmusic update --channel release --force`.
+A build of main has a version like `0.4.1-main.214+g1a2b3c4`: the next version, the number of commits on main and the commit. `tsmusic --version` shows it. After that a plain `sudo tsmusic update` looks at both the newest build of main and the latest release and takes the newer one. A build of main is newer than the release it follows, also once that release is out, so the bot stays on main. To go back to the latest release: `sudo tsmusic update --channel release --force`.
 
 A fresh installation from main: `curl ... | TSMUSIC_CHANNEL=main sh`.
 
