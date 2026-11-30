@@ -19,7 +19,7 @@ The bot sends only yt-dlp through the proxy, the lookups and the audio. TeamSpea
    proxy = "socks5h://127.0.0.1:1080"
    ```
 
-   The schemes are `socks5h`, `socks5`, `socks4a`, `socks4`, `http` and `https`. Prefer `socks5h`: the proxy then looks up the names too, so DNS also goes through the VPN. A user name and password go into the URL, `socks5h://user:password@host:1080`, with special characters percent-encoded (`@` as `%40`).
+   The schemes are `socks5h`, `socks5`, `socks4a`, `socks4`, `http` and `https`. Prefer `socks5h`: the proxy then looks up the names too, so DNS also goes through the VPN. A user name and password go into the URL, `socks5h://user:password@host:1080`, with special characters percent-encoded (`@` as `%40`). Live streams play only through an `http://` proxy, see below.
 3. Check it as the bot's user. Under `network`, `yt-check` shows the proxy without the password, and the paths should work:
 
    ```sh
@@ -32,7 +32,8 @@ How the bot uses it:
 
 - The URL lives in `secrets.toml` because it may carry a password. The bot refuses to start with a URL it cannot use, the error names the line, not the value.
 - yt-dlp gets it in its environment (`all_proxy`, `https_proxy`, `http_proxy`), not in its arguments, which every user of the server can see with `ps`. The log shows only the scheme, host and port, and the password is cut out of the error output of yt-dlp.
-- ffmpeg needs no proxy: yt-dlp downloads the audio itself, through the proxy as well. This matters because YouTube ties the address of a stream to the address that asked for it.
+- yt-dlp downloads the audio itself, through the proxy as well. This matters because YouTube ties the address of a stream to the address that asked for it.
+- Live streams are the exception: yt-dlp hands them to ffmpeg, which goes through a proxy only when its URL starts with `http://` and connects directly with any other. So with a `socks5h`, `socks5`, `socks4a`, `socks4` or `https` proxy the bot refuses live streams, `live streams cannot play through the proxy`, and leaves them out of playlists, instead of connecting past the proxy.
 - When the proxy is down, every song fails and the log shows `yt-dlp lookup failed` with `Connection refused`.
 
 ## Cookies
