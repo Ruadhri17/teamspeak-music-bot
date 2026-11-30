@@ -109,3 +109,29 @@ fn a_healthy_interval_nobody_logs_is_not_summed_up() {
     metrics.underrun();
     assert!(metrics.report(false).unwrap().trouble);
 }
+
+#[test]
+fn percentiles_do_not_depend_on_the_order_of_the_frames() {
+    let mut metrics = AudioMetrics::default();
+    for us in (1..=200).rev().map(|n| (n * 37) % 200 + 1) {
+        metrics.sent(Duration::from_micros(us * 10));
+    }
+    let line = metrics.report(true).unwrap().line;
+    assert!(
+        line.starts_with("audio: 200 frames, encoding median 1.01 ms, p99 1.99 ms, max 2.00 ms"),
+        "{line}"
+    );
+}
+
+#[test]
+fn the_next_interval_starts_empty() {
+    let mut metrics = playing();
+    metrics.sent(ms(5));
+    assert!(metrics.report(true).is_some());
+    metrics.sent(ms(2));
+    let line = metrics.report(true).unwrap().line;
+    assert!(
+        line.starts_with("audio: 1 frames, encoding median 2.00 ms"),
+        "{line}"
+    );
+}
