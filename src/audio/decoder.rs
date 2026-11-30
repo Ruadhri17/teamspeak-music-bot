@@ -5,7 +5,7 @@
 //! outside (`process::Stopper`), `Drop` kills it too and reaps it.
 
 use std::{
-    io::{self, Read},
+    io::{self, BufRead, BufReader, Read},
     path::Path,
     process::{Child, ChildStdout, Command, Stdio},
     thread::JoinHandle,
@@ -155,15 +155,31 @@ impl Decoder {
 
 /// Reads `reader` to the end, keeping the last `STDERR_TAIL` bytes.
 pub(crate) fn read_tail(reader: &mut impl Read) -> String {
-    let mut tail = Vec::new();
-    let mut buf = [0u8; 4096];
-    while let Ok(n @ 1..) = reader.read(&mut buf) {
-        tail.extend_from_slice(&buf[..n]);
+    read_tail_with(reader, str::to_owned)
+}
+
+/// `read_tail`, with each whole line passed through `line` before it is kept, e.g. to
+/// redact it before a cut could split what it hides.
+pub(crate) fn read_tail_with(reader: &mut impl Read, line: impl Fn(&str) -> String) -> String {
+    let mut reader = BufReader::new(reader);
+    let mut tail = String::new();
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        tail += &line(&String::from_utf8_lossy(&buf));
         if tail.len() > STDERR_TAIL {
-            tail.drain(..tail.len() - STDERR_TAIL);
+            let mut cut = tail.len() - STDERR_TAIL;
+            while !tail.is_char_boundary(cut) {
+                cut += 1;
+            }
+            tail.drain(..cut);
         }
     }
-    String::from_utf8_lossy(&tail).trim().to_string()
+    tail.trim().to_string()
 }
 
 impl Drop for Decoder {

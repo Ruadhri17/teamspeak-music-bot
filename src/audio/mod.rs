@@ -30,7 +30,7 @@ use tokio::sync::mpsc;
 
 use crate::process::Stopper;
 
-pub(crate) use decoder::{Decoder, read_tail};
+pub(crate) use decoder::{Decoder, read_tail_with};
 pub use output::Output;
 
 pub const SAMPLE_RATE: usize = 48_000;

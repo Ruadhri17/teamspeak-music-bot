@@ -11,7 +11,10 @@ use std::{
 
 use tempfile::TempDir;
 
-use crate::audio::{AudioError, AudioInput, FRAME_SAMPLES, decoder::Decoder};
+use crate::audio::{
+    AudioError, AudioInput, FRAME_SAMPLES,
+    decoder::{Decoder, read_tail, read_tail_with},
+};
 
 fn sine(dir: &TempDir, seconds: u32) -> AudioInput {
     let path = dir.path().join("sine.wav");
@@ -155,4 +158,21 @@ fn close_returns_once_the_input_is_let_go() {
     let decoder = Decoder::spawn(Path::new("ffmpeg"), input).unwrap();
     decoder.close();
     assert!(dropped.load(Ordering::SeqCst));
+}
+
+#[test]
+fn each_line_is_mapped_before_the_tail_is_cut() {
+    let text = format!(
+        "{}hunter2-very-secret\n{}\n",
+        "x".repeat(100),
+        "y".repeat(2040)
+    );
+    let plain = read_tail(&mut text.as_bytes());
+    assert!(plain.contains("secret"), "{plain}");
+    let mapped = read_tail_with(&mut text.as_bytes(), |line| {
+        line.replace("hunter2-very-secret", "[REDACTED]")
+    });
+    assert!(!mapped.contains("secret"), "{mapped}");
+    assert!(mapped.ends_with(&"y".repeat(2040)), "{mapped}");
+    assert!(mapped.len() <= 2048);
 }

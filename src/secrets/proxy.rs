@@ -59,23 +59,57 @@ impl Proxy {
         }
     }
 
-    /// `text` with the URL and its user name and password replaced, for output of
-    /// `yt-dlp` that goes to the log. `yt-dlp` does not print them today, this keeps
-    /// it that way if a version starts to.
+    /// Whether ffmpeg goes through it too. `yt-dlp` hands live streams to ffmpeg, which
+    /// reads the proxy from `http_proxy` only for an `http://` URL and connects directly
+    /// to any other, past the proxy.
+    pub fn reaches_ffmpeg(&self) -> bool {
+        Url::parse(self.expose()).is_ok_and(|url| url.scheme() == "http")
+    }
+
+    /// `text` with the URL, its user name and password and the password alone replaced,
+    /// the password as written in the URL and decoded (`%40` as `@`). For output of
+    /// `yt-dlp` that goes to the log, one whole line at a time, so a cut never leaves a
+    /// part of it. `yt-dlp` does not print them today, this keeps it that way if a
+    /// version starts to.
     pub fn redact(&self, text: &str) -> String {
         let mut text = text.replace(self.expose(), &self.redacted());
-        if let Some(credentials) = self.credentials() {
-            text = text.replace(&credentials, "[REDACTED]");
+        let Ok(url) = Url::parse(self.expose()) else {
+            return text;
+        };
+        if let Some(password) = url.password() {
+            let credentials = format!("{}:{password}", url.username());
+            for secret in [credentials, password.to_owned(), percent_decode(password)] {
+                if !secret.is_empty() {
+                    text = text.replace(&secret, "[REDACTED]");
+                }
+            }
         }
         text
     }
+}
 
-    /// `user:password` as written in the URL, `None` without a password.
-    fn credentials(&self) -> Option<String> {
-        let url = Url::parse(self.expose()).ok()?;
-        let password = url.password()?;
-        Some(format!("{}:{password}", url.username()))
+/// `%40` back to `@` and so on, the way a URL writes special characters.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes
+            .get(i + 1..i + 3)
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(byte)) => {
+                decoded.push(byte);
+                i += 3;
+            }
+            (byte, _) => {
+                decoded.push(byte);
+                i += 1;
+            }
+        }
     }
+    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Only the parts that are not secret.

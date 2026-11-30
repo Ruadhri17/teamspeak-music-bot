@@ -1111,7 +1111,11 @@ fn a_pause_after_the_first_byte_is_not_a_hung_start() {
 const PROXY: &str = "socks5h://bot:hunter2-very-secret@vpn.example:1080";
 
 fn with_proxy(yt_dlp: &Path) -> YoutubeConfig {
-    let proxy = Proxy::try_from(Secret::try_from(SecretString::from(PROXY)).unwrap()).unwrap();
+    with_proxy_url(yt_dlp, PROXY)
+}
+
+fn with_proxy_url(yt_dlp: &Path, url: &str) -> YoutubeConfig {
+    let proxy = Proxy::try_from(Secret::try_from(SecretString::from(url)).unwrap()).unwrap();
     YoutubeConfig {
         proxy: Some(proxy),
         ..config(yt_dlp)
@@ -1181,4 +1185,108 @@ async fn a_failed_lookup_keeps_the_password_out_of_its_output() {
         panic!("expected a failure: {err:?}");
     };
     assert_eq!(stderr, "ERROR: cannot reach socks5h://vpn.example:1080");
+}
+
+fn args(config: &YoutubeConfig) -> Vec<String> {
+    yt_dlp_command(config, Clients::Default)
+        .command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn through_a_proxy_yt_dlp_downloads_itself() {
+    let socks = args(&with_proxy(Path::new("yt-dlp")));
+    assert!(
+        socks
+            .windows(2)
+            .any(|pair| pair == ["--downloader", "native"]),
+        "{socks:?}"
+    );
+    assert!(
+        socks
+            .windows(2)
+            .any(|pair| pair == ["--match-filters", "!is_live"]),
+        "{socks:?}"
+    );
+    let http = args(&with_proxy_url(
+        Path::new("yt-dlp"),
+        "http://127.0.0.1:8080",
+    ));
+    assert!(
+        http.windows(2)
+            .any(|pair| pair == ["--downloader", "native"]),
+        "{http:?}"
+    );
+    assert!(!http.iter().any(|arg| arg == "--match-filters"), "{http:?}");
+    let direct = args(&config(Path::new("yt-dlp")));
+    assert!(
+        !direct.iter().any(|arg| arg == "--downloader"),
+        "{direct:?}"
+    );
+}
+
+const LIVE_JSON: &str =
+    r#"{"_type": "video", "id": "jfKfPfyJRdk", "title": "Radio", "live_status": "is_live"}"#;
+
+const PLAYLIST_WITH_LIVE_JSON: &str = r#"{
+    "_type": "playlist",
+    "title": "Mix",
+    "playlist_count": 2,
+    "entries": [
+        {"id": "jfKfPfyJRdk", "title": "Radio", "live_status": "is_live"},
+        {"id": "5NV6Rdv1a3I", "title": "Get Lucky", "live_status": "not_live"}
+    ]
+}"#;
+
+fn printing(json: &str) -> String {
+    format!("cat <<'JSON'\n{json}\nJSON")
+}
+
+#[tokio::test]
+async fn a_live_stream_is_refused_when_the_proxy_does_not_reach_ffmpeg() {
+    let (_dir, path) = fake_yt_dlp(&printing(LIVE_JSON));
+    let query = QueryType::Phrase("lofi radio".to_owned());
+    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, YoutubeError::LiveThroughProxy), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "live streams cannot play through the proxy"
+    );
+    let http = with_proxy_url(&path, "http://127.0.0.1:8080");
+    assert!(
+        resolve_with(&http, &query, LIMIT, Clients::Default)
+            .await
+            .is_ok()
+    );
+    assert!(
+        resolve_with(&config(&path), &query, LIMIT, Clients::Default)
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_playlist_leaves_its_live_streams_out_behind_such_a_proxy() {
+    let (_dir, path) = fake_yt_dlp(&printing(PLAYLIST_WITH_LIVE_JSON));
+    let link =
+        Url::parse("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG")
+            .unwrap();
+    let query = QueryType::Link(link);
+    let found = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap();
+    let titles: Vec<&str> = found
+        .tracks
+        .iter()
+        .map(|track| track.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Get Lucky"]);
+    let found = resolve_with(&config(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks.len(), 2);
 }
