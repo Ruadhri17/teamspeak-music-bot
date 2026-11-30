@@ -2,16 +2,13 @@
 //! that went out and how long encoding one took, how late the 20 ms clock was, and how
 //! often the buffer ran dry in the middle of a stream. Nothing is reported while the bot
 //! is silent. A healthy interval is logged at `debug`, one with a gap the listeners may
-//! hear at `warn`.
+//! hear at `warn`: the buffer ran dry or the clock started over. Late ticks alone are
+//! not a gap, the missed frames go out at once and the listeners' buffers take them.
 
 use std::time::Duration;
 
 /// A tick later than this counts as late, a quarter of a frame.
 pub const LATE: Duration = Duration::from_millis(5);
-
-/// A tick later than a whole frame makes the interval a warning: the missed frames go out
-/// in a burst, and the listeners may hear it.
-pub const STALL: Duration = Duration::from_millis(20);
 
 #[derive(Debug, Default)]
 pub struct AudioMetrics {
@@ -27,7 +24,7 @@ pub struct AudioMetrics {
 #[derive(Debug, PartialEq)]
 pub struct Report {
     pub line: String,
-    /// The clock stalled or the buffer ran dry, see `STALL`.
+    /// The buffer ran dry or the clock started over.
     pub trouble: bool,
 }
 
@@ -61,7 +58,7 @@ impl AudioMetrics {
         if metrics.encode.is_empty() && metrics.underruns == 0 && metrics.resyncs == 0 {
             return None;
         }
-        let trouble = metrics.underruns > 0 || metrics.resyncs > 0 || metrics.max_late > STALL;
+        let trouble = metrics.underruns > 0 || metrics.resyncs > 0;
         let mut encode = metrics.encode;
         encode.sort_unstable();
         let percentile = |p: usize| {
