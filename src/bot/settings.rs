@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use tokio::task::JoinSet;
+
 use super::Bot;
 use crate::{
     chat,
@@ -29,6 +31,7 @@ impl Bot {
             .location
             .load()
             .map_err(|err| not_reloaded(format!("{:#}", anyhow::Error::from(err))))?;
+        check(&self.config(), &new).map_err(|err| not_reloaded(format!("{err:#}")))?;
         let reloaded =
             keys::reload(&self.config(), new).map_err(|err| not_reloaded(err.to_string()))?;
         if reloaded.live.is_empty() && reloaded.restart.is_empty() {
@@ -59,7 +62,9 @@ impl Bot {
         self.events.apply_config(&config.events);
         self.config.send_replace(Arc::clone(&config));
         if sounds {
-            self.sound_lookups.abort_all();
+            // A new set: `abort_all` would keep the results of lookups that already ended,
+            // and an old sound could come back after the new one.
+            self.sound_lookups = JoinSet::new();
             self.sounds.clear();
             self.prepare_sounds();
         }
@@ -97,4 +102,17 @@ impl Bot {
             }
         }
     }
+}
+
+/// What the start checks beyond the file itself, so a reload does not take what would
+/// stop the next start: the cookie file, and the programs when their paths changed.
+/// Running the programs takes a moment, so only then.
+fn check(old: &Config, new: &Config) -> anyhow::Result<()> {
+    crate::check_cookies(new)?;
+    let programs_changed = old.paths.ffmpeg_path != new.paths.ffmpeg_path
+        || old.sources.youtube.yt_dlp_path != new.sources.youtube.yt_dlp_path;
+    if programs_changed {
+        crate::check_dependencies(new)?;
+    }
+    Ok(())
 }
