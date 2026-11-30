@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 use super::harness::{Harness, author, reply};
 use crate::{
@@ -11,6 +11,16 @@ use crate::{
 
 fn admin(h: &mut Harness, text: &str) -> Option<String> {
     h.send_as(ReplyTo::Client(1), &author(1, Role::Admin, true), text)
+}
+
+async fn reload(h: &mut Harness) -> String {
+    assert_eq!(admin(h, "!bot config reload"), None);
+    h.settle_reloads().await;
+    let mut sent = h.outbox();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let (to, text) = sent.remove(0);
+    assert_eq!(to, ReplyTo::Client(1));
+    text
 }
 
 fn running(h: &Harness) -> Config {
@@ -69,7 +79,7 @@ async fn list_shows_a_section() {
 async fn an_unchanged_file_changes_nothing() {
     let mut h = Harness::new();
     assert_eq!(
-        admin(&mut h, "!bot config reload"),
+        Some(reload(&mut h).await),
         reply("config reloaded, nothing changed")
     );
 }
@@ -83,7 +93,7 @@ async fn a_reload_applies_the_live_keys_at_once() {
         config.audio.max_volume = 60.try_into().unwrap();
     });
     assert_eq!(
-        admin(&mut h, "!bot config reload"),
+        Some(reload(&mut h).await),
         reply("config reloaded, applied: audio.max_volume, queue.show_page_size")
     );
     assert_eq!(running(&h).queue.show_page_size.get(), 1);
@@ -101,7 +111,7 @@ async fn a_reload_keeps_the_keys_that_need_a_restart() {
         config.teamspeak.nickname = "Other".into();
     });
     assert_eq!(
-        admin(&mut h, "!bot config reload"),
+        Some(reload(&mut h).await),
         reply(
             "config reloaded, applied: teamspeak.nickname, after a restart: \
              sources.max_parallel_lookups"
@@ -121,7 +131,7 @@ async fn a_broken_file_keeps_the_running_config() {
         "[queue]\nshow_page_size = 0\n",
     )
     .unwrap();
-    let answer = admin(&mut h, "!bot config reload").unwrap();
+    let answer = reload(&mut h).await;
     assert!(
         answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
         "{answer}"
@@ -138,7 +148,7 @@ async fn a_new_sound_is_ready_after_a_reload() {
         config.events.on_party.sound = Some(Sound::File(hi))
     });
     assert_eq!(
-        admin(&mut h, "!bot config reload"),
+        Some(reload(&mut h).await),
         reply("config reloaded, applied: events.on_party.sound")
     );
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
@@ -188,7 +198,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
     write(&h, |config| {
         config.events.on_party.sound = Some(Sound::File(hi))
     });
-    admin(&mut h, "!bot config reload");
+    reload(&mut h).await;
     while let Some(joined) = h.bot.sound_lookups.join_next().await {
         h.bot.sound_found(joined);
     }
@@ -203,7 +213,7 @@ async fn a_missing_cookie_file_is_not_taken() {
     write(&h, |config| {
         config.sources.youtube.cookies_file = Some(missing)
     });
-    let answer = admin(&mut h, "!bot config reload").unwrap();
+    let answer = reload(&mut h).await;
     assert!(
         answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
         "{answer}"
@@ -218,7 +228,7 @@ async fn a_program_that_does_not_start_is_not_taken() {
     let before = running(&h);
     let missing = h.dir.path().join("other-yt-dlp");
     write(&h, |config| config.sources.youtube.yt_dlp_path = missing);
-    let answer = admin(&mut h, "!bot config reload").unwrap();
+    let answer = reload(&mut h).await;
     assert!(
         answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
         "{answer}"
@@ -237,11 +247,36 @@ async fn a_changed_sound_leaves_the_others_ready() {
         config.events.on_connect.sound = Some(Sound::File(hi))
     });
     assert_eq!(
-        admin(&mut h, "!bot config reload"),
+        Some(reload(&mut h).await),
         reply("config reloaded, applied: events.on_connect.sound")
     );
     assert_eq!(h.bot.sounds[&Trigger::Connect].title, "hi.wav");
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
     assert_eq!(h.bot.sound_lookup_ids[&Trigger::Connect], 2);
     assert_eq!(h.bot.sound_lookup_ids[&Trigger::Party], 1);
+}
+
+#[tokio::test]
+async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
+    let mut h = Harness::new();
+    let before = running(&h);
+    let source = h.dir.path().join("hangs.src");
+    let script = h.dir.path().join("hangs");
+    fs::write(&source, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    assert!(
+        Command::new("cp")
+            .arg(&source)
+            .arg(&script)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    write(&h, |config| config.sources.youtube.yt_dlp_path = script);
+    assert_eq!(admin(&mut h, "!bot config reload"), None);
+    assert_eq!(h.send("!bot ping"), reply("pong"));
+    h.settle_reloads().await;
+    let answer = h.outbox().remove(0).1;
+    assert!(answer.contains("did not answer"), "{answer}");
+    assert_eq!(running(&h), before);
 }

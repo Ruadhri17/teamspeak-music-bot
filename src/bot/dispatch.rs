@@ -3,7 +3,7 @@
 
 use std::num::NonZeroUsize;
 
-use tracing::{debug, info, warn};
+use tracing::debug;
 
 use super::Bot;
 use crate::{
@@ -120,18 +120,11 @@ impl Bot {
                  !bot config reload"
                     .to_string(),
             ),
+            // The answer comes when the file is read and checked, see `reload_done`.
             Command::ConfigReload => {
-                let text = match self.reload() {
-                    Ok(result) => {
-                        info!("!bot config reload by {}: {result}", author.name);
-                        result
-                    }
-                    Err(reason) => {
-                        warn!("!bot config reload by {}: {reason}", author.name);
-                        reason
-                    }
-                };
-                Some(chat::escape(&text).into_owned())
+                let label = format!("!bot config reload by {}", author.name);
+                self.start_reload(label, Some(reply_to));
+                None
             }
         }
     }

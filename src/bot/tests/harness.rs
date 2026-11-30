@@ -186,6 +186,13 @@ impl Harness {
         self.outbox()
     }
 
+    pub async fn settle_reloads(&mut self) {
+        while let Some(joined) = self.bot.reloads.join_next().await {
+            self.bot.reload_done(joined);
+            self.bot.end_turn();
+        }
+    }
+
     pub async fn settle(&mut self) {
         while let Some(joined) = self.bot.lookups.join_next_with_id().await {
             self.bot.lookup_done(joined);

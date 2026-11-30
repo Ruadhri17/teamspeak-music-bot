@@ -337,8 +337,9 @@ impl Player {
 
     /// Heard in the next frame, the client applies it right before sending.
     pub fn set_volume(&mut self, volume: Volume) -> Result<(), PlayerError> {
-        if volume > self.max_volume {
-            return Err(PlayerError::VolumeTooHigh(self.max_volume.get()));
+        let max_volume = self.config.audio.max_volume;
+        if volume > max_volume {
+            return Err(PlayerError::VolumeTooHigh(max_volume.get()));
         }
         self.control.send_modify(|control| control.volume = volume);
         Ok(())
@@ -349,10 +350,10 @@ impl Player {
     fn open(&self, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
         match location {
             Location::Local(path) => {
-                local::open(music_dir(&self.sources)?, path).map_err(|err| err.to_string())
+                local::open(music_dir(&self.config.sources)?, path).map_err(|err| err.to_string())
             }
             Location::Youtube(id) => {
-                youtube::open(&self.sources.youtube, id, stop).map_err(|err| err.to_string())
+                youtube::open(&self.config.sources.youtube, id, stop).map_err(|err| err.to_string())
             }
             // Only event sounds from the config are files, their errors go to the log, where
             // the path helps the admin.

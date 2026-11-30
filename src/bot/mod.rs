@@ -32,6 +32,7 @@ use crate::{
 };
 use actions::SoundLookup;
 use lookups::Pending;
+use settings::Reload;
 use tokio::{
     sync::{Semaphore, mpsc, watch},
     task::JoinSet,
@@ -78,6 +79,8 @@ pub struct Bot {
     location: ConfigLocation,
     /// SIGHUP, forwarded by `main`.
     reload_requests: mpsc::Receiver<()>,
+    /// Reloads of the config being read and checked, see `start_reload`.
+    reloads: JoinSet<Reload>,
 }
 
 /// The bot's ends of the channels to the client and to `main`.
@@ -112,7 +115,7 @@ impl Bot {
     ) -> Self {
         let current = Arc::clone(&config.borrow());
         let mut bot = Self {
-            player: Player::new(control, launcher, &current),
+            player: Player::new(control, launcher, Arc::clone(&current)),
             events: Events::new(&current.events, Instant::now()),
             sounds: HashMap::new(),
             sound_lookups: JoinSet::new(),
@@ -129,6 +132,7 @@ impl Bot {
             config,
             location,
             reload_requests,
+            reloads: JoinSet::new(),
         };
         bot.prepare_sounds();
         bot
@@ -151,10 +155,8 @@ impl Bot {
                 Some(joined) = self.lookups.join_next_with_id() => self.lookup_done(joined),
                 Some(joined) = self.sound_lookups.join_next() => self.sound_found(joined),
                 // SIGHUP has nobody to answer, the result goes to the log.
-                Some(()) = self.reload_requests.recv() => match self.reload() {
-                    Ok(result) => tracing::info!("SIGHUP: {result}"),
-                    Err(reason) => tracing::warn!("SIGHUP: {reason}"),
-                },
+                Some(()) = self.reload_requests.recv() => self.start_reload("SIGHUP".into(), None),
+                Some(joined) = self.reloads.join_next() => self.reload_done(joined),
                 // A disabled branch still builds its future, so `unwrap` would panic without
                 // a deadline. The placeholder is never awaited.
                 _ = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
