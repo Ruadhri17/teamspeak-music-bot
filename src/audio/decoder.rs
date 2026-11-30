@@ -34,6 +34,8 @@ pub struct Decoder {
 impl Decoder {
     pub fn spawn(ffmpeg_path: &Path, input: AudioInput) -> std::io::Result<Self> {
         let mut command = Command::new(ffmpeg_path);
+        // Decodes ahead into the frame buffer, the audio clock goes first.
+        process::lower_priority(&mut command);
         // Defense in depth: only stdin may be read. ffmpeg already refuses the obvious tricks
         // (absolute paths in `concat`, `file://` in playlists), this also covers what it might not.
         command.args([
@@ -60,8 +62,6 @@ impl Decoder {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        // Decodes ahead into the frame buffer, the audio clock goes first.
-        process::lower_priority(child.id());
 
         let writer = stream.map(|mut stream| {
             // `stdin` is piped exactly when there is a stream, so `take` returns `Some`.

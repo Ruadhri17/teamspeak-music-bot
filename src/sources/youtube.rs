@@ -251,12 +251,8 @@ async fn lookup(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let child = Command::from(cmd).spawn().map_err(YoutubeError::Spawn)?;
-    if let Some(pid) = child.id() {
-        process::lower_priority(pid);
-    }
     // Stopped when the lookup is dropped: on timeout or when its task is aborted.
-    let mut child = TermOnDrop::new(child);
+    let mut child = TermOnDrop::new(Command::from(cmd).spawn().map_err(YoutubeError::Spawn)?);
 
     let output = tokio::time::timeout(LOOKUP_TIMEOUT, child.output())
         .await
@@ -307,6 +303,8 @@ struct YtDlp {
 /// Options shared by every `yt-dlp` run. Callers add their own options, then `--` and the target.
 fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
     let mut command = std::process::Command::new(&config.yt_dlp_path);
+    // Lookups and streams alike, `yt-dlp` and its `deno` run behind the audio clock.
+    process::lower_priority(&mut command);
     command.args(["--ignore-config", "--no-warnings"]);
     let preferred = clients == Clients::Preferred && !config.player_clients.is_empty();
     if preferred {
@@ -479,7 +477,6 @@ impl Stream {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        process::lower_priority(child.id());
         stop.watch(&child, Signal::TERM);
         let first_byte = watch_start(&child);
 
