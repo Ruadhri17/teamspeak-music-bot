@@ -12,8 +12,15 @@ pub const LATE: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Default)]
 pub struct AudioMetrics {
-    /// How long each frame sent since the last report took to encode.
+    /// How long each frame sent since the last report took to encode. Emptied by
+    /// `report` but kept with its memory: it grows in the 20 ms tick, only once.
     encode: Vec<Duration>,
+    counts: Counts,
+}
+
+/// What `report` sums up besides the encoding times, started over each interval.
+#[derive(Debug, Default)]
+struct Counts {
     late: u64,
     max_late: Duration,
     underruns: u64,
@@ -31,9 +38,9 @@ pub struct Report {
 impl AudioMetrics {
     pub fn tick(&mut self, late: Duration) {
         if late > LATE {
-            self.late += 1;
+            self.counts.late += 1;
         }
-        self.max_late = self.max_late.max(late);
+        self.counts.max_late = self.counts.max_late.max(late);
     }
 
     /// A frame went out, `encode` is how long its volume and Opus took.
@@ -43,49 +50,58 @@ impl AudioMetrics {
 
     /// The buffer was empty while a stream that has not ended was playing.
     pub fn underrun(&mut self) {
-        self.underruns += 1;
+        self.counts.underruns += 1;
     }
 
     /// The clock was so late that it started over.
     pub fn resync(&mut self) {
-        self.resyncs += 1;
+        self.counts.resyncs += 1;
     }
 
     /// The summary since the last report, which starts counting again.
     /// `None` when no frame went out and nothing went wrong, and for a healthy interval
-    /// unless `healthy` asks for it: it would only be logged at `debug`, and sorting the
-    /// encoding times of a long interval takes a few milliseconds of the audio loop.
+    /// unless `healthy` asks for it: it would only be logged at `debug`.
     pub fn report(&mut self, healthy: bool) -> Option<Report> {
-        let metrics = std::mem::take(self);
-        if metrics.encode.is_empty() && metrics.underruns == 0 && metrics.resyncs == 0 {
-            return None;
-        }
-        let trouble = metrics.underruns > 0 || metrics.resyncs > 0;
-        if !trouble && !healthy {
-            return None;
-        }
-        let mut encode = metrics.encode;
-        encode.sort_unstable();
-        let percentile = |p: usize| {
-            encode
-                .get((encode.len() * p / 100).min(encode.len().saturating_sub(1)))
-                .copied()
-                .unwrap_or_default()
-        };
-        let line = format!(
-            "audio: {} frames, encoding median {}, p99 {}, max {}, {} underruns, {} late ticks \
-             (max {}), {} clock restarts",
-            encode.len(),
-            millis(percentile(50)),
-            millis(percentile(99)),
-            millis(encode.last().copied().unwrap_or_default()),
-            metrics.underruns,
-            metrics.late,
-            millis(metrics.max_late),
-            metrics.resyncs,
-        );
-        Some(Report { line, trouble })
+        let counts = std::mem::take(&mut self.counts);
+        let report = summary(&mut self.encode, &counts, healthy);
+        self.encode.clear();
+        report
     }
+}
+
+/// The percentiles come from `select_nth_unstable`, linear in the number of frames, where
+/// a sort was not: an hour long interval holds 180 000 of them.
+fn summary(encode: &mut [Duration], counts: &Counts, healthy: bool) -> Option<Report> {
+    if encode.is_empty() && counts.underruns == 0 && counts.resyncs == 0 {
+        return None;
+    }
+    let trouble = counts.underruns > 0 || counts.resyncs > 0;
+    if !trouble && !healthy {
+        return None;
+    }
+    let frames = encode.len();
+    let max = encode.iter().max().copied().unwrap_or_default();
+    let mut percentile = |p: usize| match frames {
+        0 => Duration::ZERO,
+        _ => {
+            *encode
+                .select_nth_unstable((frames * p / 100).min(frames - 1))
+                .1
+        }
+    };
+    let (median, p99) = (percentile(50), percentile(99));
+    let line = format!(
+        "audio: {frames} frames, encoding median {}, p99 {}, max {}, {} underruns, {} late \
+         ticks (max {}), {} clock restarts",
+        millis(median),
+        millis(p99),
+        millis(max),
+        counts.underruns,
+        counts.late,
+        millis(counts.max_late),
+        counts.resyncs,
+    );
+    Some(Report { line, trouble })
 }
 
 fn millis(duration: Duration) -> String {
