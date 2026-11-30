@@ -56,7 +56,7 @@ pub async fn run(
 /// carry a password.
 fn proxy_line(proxy: Option<&Proxy>, is_set: impl Fn(&str) -> bool) -> String {
     if let Some(proxy) = proxy {
-        return proxy.redacted();
+        return proxy.redacted().to_owned();
     }
     let inherited: Vec<&str> = INHERITED_PROXY_VARIABLES
         .into_iter()

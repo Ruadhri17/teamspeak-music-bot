@@ -2502,6 +2502,7 @@ dependencies = [
  "futures",
  "humantime",
  "humantime-serde",
+ "percent-encoding",
  "rustix",
  "secrecy",
  "serde",

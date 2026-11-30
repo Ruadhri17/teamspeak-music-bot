@@ -4,7 +4,8 @@
 
 use std::{fmt, sync::Arc};
 
-use secrecy::ExposeSecret;
+use percent_encoding::percent_decode_str;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use url::Url;
 
@@ -16,11 +17,22 @@ const SCHEMES: [&str; 6] = ["socks5h", "socks5", "socks4a", "socks4", "http", "h
 pub(super) const INVALID: &str = "must be a proxy URL like socks5h://127.0.0.1:1080, \
      with socks5h, socks5, socks4a, socks4, http or https";
 
-/// Checked while parsing: a scheme `yt-dlp` knows, a host, nothing after it.
-/// Clones share the value, a lookup and a stream each take one.
+/// Checked and taken apart once, while parsing: a scheme `yt-dlp` knows, a host, nothing
+/// after it. Clones share the value, a lookup and a stream each take one.
 #[derive(Deserialize, Clone)]
 #[serde(try_from = "Secret")]
-pub struct Proxy(Arc<Secret>);
+pub struct Proxy(Arc<Parts>);
+
+struct Parts {
+    url: Secret,
+    /// Scheme, host and port, see `redacted`.
+    redacted: String,
+    /// See `reaches_ffmpeg`.
+    http: bool,
+    /// What `redact` replaces besides the whole URL: `user:password` and the password,
+    /// as written and decoded. Empty without a password.
+    masks: Vec<SecretString>,
+}
 
 impl TryFrom<Secret> for Proxy {
     type Error = &'static str;
@@ -28,42 +40,55 @@ impl TryFrom<Secret> for Proxy {
     fn try_from(secret: Secret) -> Result<Self, Self::Error> {
         let url = Url::parse(secret.expose_secret()).map_err(|_| INVALID)?;
         let valid = SCHEMES.contains(&url.scheme())
-            && url.host_str().is_some_and(|host| !host.is_empty())
             && matches!(url.path(), "" | "/")
             && url.query().is_none()
             && url.fragment().is_none();
-        if valid {
-            Ok(Self(Arc::new(secret)))
-        } else {
-            Err(INVALID)
-        }
+        let Some(host) = url.host_str().filter(|host| valid && !host.is_empty()) else {
+            return Err(INVALID);
+        };
+        let redacted = match url.port() {
+            Some(port) => format!("{}://{host}:{port}", url.scheme()),
+            None => format!("{}://{host}", url.scheme()),
+        };
+        let masks = match url.password() {
+            Some(password) => [
+                format!("{}:{password}", url.username()),
+                password.to_owned(),
+                percent_decode_str(password)
+                    .decode_utf8_lossy()
+                    .into_owned(),
+            ]
+            .into_iter()
+            .filter(|mask| !mask.is_empty())
+            .map(SecretString::from)
+            .collect(),
+            None => Vec::new(),
+        };
+        Ok(Self(Arc::new(Parts {
+            http: url.scheme() == "http",
+            url: secret,
+            redacted,
+            masks,
+        })))
     }
 }
 
 impl Proxy {
     /// The whole URL, for the environment of `yt-dlp` only.
     pub fn expose(&self) -> &str {
-        self.0.expose_secret()
+        self.0.url.expose_secret()
     }
 
     /// Scheme, host and port, without the user name and password, for the log.
-    pub fn redacted(&self) -> String {
-        // Parsed before, see `try_from`.
-        let Ok(url) = Url::parse(self.expose()) else {
-            return "[REDACTED]".to_owned();
-        };
-        let host = url.host_str().unwrap_or_default();
-        match url.port() {
-            Some(port) => format!("{}://{host}:{port}", url.scheme()),
-            None => format!("{}://{host}", url.scheme()),
-        }
+    pub fn redacted(&self) -> &str {
+        &self.0.redacted
     }
 
     /// Whether ffmpeg goes through it too. `yt-dlp` hands live streams to ffmpeg, which
     /// reads the proxy from `http_proxy` only for an `http://` URL and connects directly
     /// to any other, past the proxy.
     pub fn reaches_ffmpeg(&self) -> bool {
-        Url::parse(self.expose()).is_ok_and(|url| url.scheme() == "http")
+        self.0.http
     }
 
     /// `text` with the URL, its user name and password and the password alone replaced,
@@ -72,44 +97,12 @@ impl Proxy {
     /// part of it. `yt-dlp` does not print them today, this keeps it that way if a
     /// version starts to.
     pub fn redact(&self, text: &str) -> String {
-        let mut text = text.replace(self.expose(), &self.redacted());
-        let Ok(url) = Url::parse(self.expose()) else {
-            return text;
-        };
-        if let Some(password) = url.password() {
-            let credentials = format!("{}:{password}", url.username());
-            for secret in [credentials, password.to_owned(), percent_decode(password)] {
-                if !secret.is_empty() {
-                    text = text.replace(&secret, "[REDACTED]");
-                }
-            }
+        let mut text = text.replace(self.expose(), self.redacted());
+        for mask in &self.0.masks {
+            text = text.replace(mask.expose_secret(), "[REDACTED]");
         }
         text
     }
-}
-
-/// `%40` back to `@` and so on, the way a URL writes special characters.
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = bytes
-            .get(i + 1..i + 3)
-            .and_then(|pair| std::str::from_utf8(pair).ok())
-            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
-        match (bytes[i], hex) {
-            (b'%', Some(byte)) => {
-                decoded.push(byte);
-                i += 3;
-            }
-            (byte, _) => {
-                decoded.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Only the parts that are not secret.
