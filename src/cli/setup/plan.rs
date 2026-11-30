@@ -1,7 +1,7 @@
 //! The decisions of `tsmusic setup` without any I/O: where things go, what each program needs,
 //! the commands of each package manager and the files setup writes.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, fmt};
 
 /// The bot binary.
 pub const BIN: &str = "/usr/local/bin/tsmusic";
@@ -162,6 +162,40 @@ impl Version {
     /// Built from the main branch by CI, not a release, see `MAIN_BUILD_TAG`.
     pub fn is_main_build(&self) -> bool {
         self.0.pre.as_str().starts_with("main.")
+    }
+}
+
+/// As written, with its build metadata: `0.4.1-main.214+g1a2b3c4`.
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// A version `tsmusic update` may install: the tag of its release and its version.
+#[derive(Debug, Clone)]
+pub struct Candidate {
+    pub tag: String,
+    pub version: Version,
+}
+
+impl Candidate {
+    /// A release, from its tag `v0.3.0`. `None` for a tag that is no version.
+    pub fn release(tag: String) -> Option<Self> {
+        let version = Version::parse(tag.strip_prefix('v')?)?;
+        Some(Self { tag, version })
+    }
+
+    /// The newest build of main, with the version of its `VERSION` file.
+    pub fn main_build(version: Version) -> Self {
+        Self {
+            tag: MAIN_BUILD_TAG.to_owned(),
+            version,
+        }
+    }
+
+    pub fn is_main_build(&self) -> bool {
+        self.tag == MAIN_BUILD_TAG
     }
 }
 

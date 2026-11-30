@@ -287,3 +287,16 @@ fn update_installs_only_what_is_newer_unless_told() {
         UpdateAction::Install
     );
 }
+
+#[test]
+fn a_candidate_is_parsed_once_from_its_tag() {
+    let release = Candidate::release("v0.4.0".to_owned()).unwrap();
+    assert_eq!(release.version, version("0.4.0"));
+    assert!(!release.is_main_build());
+    assert!(Candidate::release("0.4.0".to_owned()).is_none());
+    assert!(Candidate::release("vnext".to_owned()).is_none());
+    let main = Candidate::main_build(version("0.4.1-main.214+g1a2b3c4"));
+    assert_eq!(main.tag, "main-build");
+    assert!(main.is_main_build());
+    assert_eq!(main.version.to_string(), "0.4.1-main.214+g1a2b3c4");
+}
