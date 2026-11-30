@@ -176,3 +176,18 @@ fn each_line_is_mapped_before_the_tail_is_cut() {
     assert!(mapped.ends_with(&"y".repeat(2040)), "{mapped}");
     assert!(mapped.len() <= 2048);
 }
+
+#[test]
+fn a_line_too_long_is_left_out_whole() {
+    let text = format!("start\n{}hunter2-very-secret\nend\n", "x".repeat(10_000));
+    let mut seen = Vec::new();
+    let tail = read_tail_with(&mut text.as_bytes(), |line| {
+        seen.push(line.len());
+        line.to_owned()
+    });
+    assert_eq!(
+        tail,
+        "start\n[a line too long for the log was left out]\nend"
+    );
+    assert!(seen.iter().all(|len| *len < 100), "{seen:?}");
+}
