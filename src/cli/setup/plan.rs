@@ -148,55 +148,30 @@ pub fn bot_download(tag: &str, arch: &str) -> Option<Download> {
 }
 
 /// A version of the bot: `0.3.0`, `0.3.0-rc.1`, or a build of main like
-/// `0.4.1-main.214+g1a2b3c4`. Compares like semver: a pre-release comes before its release,
-/// and the build metadata after `+` (the commit) does not count.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Version {
-    numbers: [u64; 3],
-    pre: Option<String>,
-}
+/// `0.4.1-main.214+g1a2b3c4`. Compares by semver precedence: a pre-release comes before
+/// its release, its parts compare number by number (`main.9` before `main.10`), and the
+/// build metadata after `+` (the commit) does not count.
+#[derive(Debug, Clone)]
+pub struct Version(semver::Version);
 
 impl Version {
     pub fn parse(text: &str) -> Option<Self> {
-        let (text, build) = match text.split_once('+') {
-            Some((text, build)) => (text, Some(build)),
-            None => (text, None),
-        };
-        let (release, pre) = match text.split_once('-') {
-            Some((release, pre)) => (release, Some(pre)),
-            None => (text, None),
-        };
-        let mut parts = release.split('.');
-        let mut numbers = [0; 3];
-        for number in &mut numbers {
-            let part = parts.next()?;
-            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            *number = part.parse().ok()?;
-        }
-        let valid =
-            parts.next().is_none() && pre.is_none_or(identifiers) && build.is_none_or(identifiers);
-        valid.then(|| Self {
-            numbers,
-            pre: pre.map(str::to_owned),
-        })
+        semver::Version::parse(text).ok().map(Self)
     }
 
     /// Built from the main branch by CI, not a release, see `MAIN_BUILD_TAG`.
     pub fn is_main_build(&self) -> bool {
-        self.pre
-            .as_deref()
-            .is_some_and(|pre| pre.starts_with("main."))
+        self.0.pre.as_str().starts_with("main.")
     }
 }
 
-/// Dot-separated parts of letters, digits and `-`, none of them empty.
-fn identifiers(text: &str) -> bool {
-    text.split('.').all(|part| {
-        !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    })
+impl PartialEq for Version {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
 }
+
+impl Eq for Version {}
 
 impl PartialOrd for Version {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
@@ -206,37 +181,7 @@ impl PartialOrd for Version {
 
 impl Ord for Version {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.numbers
-            .cmp(&other.numbers)
-            .then_with(|| match (&self.pre, &other.pre) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(a), Some(b)) => compare_pre(a, b),
-            })
-    }
-}
-
-/// Part by part like semver: numbers as numbers (`main.9` before `main.10`), a number before
-/// text, text by its bytes, and a list that runs out first comes first.
-fn compare_pre(a: &str, b: &str) -> Ordering {
-    let number = |part: &str| part.parse::<u64>().ok();
-    let (mut a, mut b) = (a.split('.'), b.split('.'));
-    loop {
-        let order = match (a.next(), b.next()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(x), Some(y)) => match (number(x), number(y)) {
-                (Some(x), Some(y)) => x.cmp(&y),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => x.cmp(y),
-            },
-        };
-        if order != Ordering::Equal {
-            return order;
-        }
+        self.0.cmp_precedence(&other.0)
     }
 }
 
@@ -265,11 +210,6 @@ pub fn update_action(
     } else {
         UpdateAction::Install
     }
-}
-
-/// `--channel` left out: a build of main stays on main, any other build takes releases.
-pub fn default_channel_is_main(running: &Version) -> bool {
-    running.is_main_build()
 }
 
 /// The `deno` build for `std::env::consts::ARCH`, also the name of the bot's build.

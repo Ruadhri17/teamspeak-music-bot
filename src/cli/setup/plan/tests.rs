@@ -287,10 +287,3 @@ fn update_installs_only_what_is_newer_unless_told() {
         UpdateAction::Install
     );
 }
-
-#[test]
-fn a_build_of_main_updates_from_main() {
-    assert!(default_channel_is_main(&version("0.4.1-main.214+g1a2b3c4")));
-    assert!(!default_channel_is_main(&version("0.4.0")));
-    assert!(!default_channel_is_main(&version("0.5.0-rc.1")));
-}

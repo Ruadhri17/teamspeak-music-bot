@@ -2505,6 +2505,7 @@ dependencies = [
  "percent-encoding",
  "rustix",
  "secrecy",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
