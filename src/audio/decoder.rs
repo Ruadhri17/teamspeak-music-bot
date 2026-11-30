@@ -62,7 +62,7 @@ impl Decoder {
 
         let writer = stream.map(|mut stream| {
             // `stdin` is piped exactly when there is a stream, so `take` returns `Some`.
-            let mut stdin = child.stdin.take().unwrap();
+            let mut stdin = child.stdin.take().expect("stdin is piped for a stream");
             // Written on a separate thread, otherwise the stdin and stdout pipes can deadlock.
             std::thread::spawn(move || {
                 match io::copy(&mut stream, &mut stdin) {
@@ -75,10 +75,10 @@ impl Decoder {
         });
 
         // Read on its own thread, a full stderr pipe would block ffmpeg.
-        let mut stderr = child.stderr.take().unwrap();
+        let mut stderr = child.stderr.take().expect("stderr is piped");
         let stderr = std::thread::spawn(move || read_tail(&mut stderr));
 
-        let stdout = child.stdout.take().unwrap();
+        let stdout = child.stdout.take().expect("stdout is piped");
 
         Ok(Self {
             child,
