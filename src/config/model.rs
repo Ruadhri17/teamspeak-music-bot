@@ -80,14 +80,14 @@ pub struct AudioConfig {
 
 impl Default for AudioConfig {
     fn default() -> Self {
-        // Constants within the limits of each type, so `unwrap` cannot fail.
+        // Checked when compiling: a value out of its limits fails the build, not the bot.
         Self {
-            bitrate: Bitrate::new(96).unwrap(),
-            complexity: Complexity::new(10).unwrap(),
+            bitrate: const { Bitrate::new(96).unwrap() },
+            complexity: const { Complexity::new(10).unwrap() },
             start_buffer: Duration::from_secs(3),
             max_buffer: Duration::from_secs(15),
-            default_volume: Volume::new(50).unwrap(),
-            max_volume: Volume::new(100).unwrap(),
+            default_volume: const { Volume::new(50).unwrap() },
+            max_volume: const { Volume::new(100).unwrap() },
             pause_release_after: Duration::from_secs(5 * 60),
         }
     }
@@ -254,8 +254,8 @@ impl Default for QueueConfig {
     fn default() -> Self {
         Self {
             max_len: None,
-            // Not zero, so `unwrap` cannot fail.
-            show_page_size: NonZeroUsize::new(15).unwrap(),
+            // Checked when compiling, like the defaults of `AudioConfig`.
+            show_page_size: const { NonZeroUsize::new(15).unwrap() },
         }
     }
 }
@@ -299,8 +299,8 @@ impl Default for SourcesConfig {
     fn default() -> Self {
         Self {
             default: SourceKind::default(),
-            max_playlist_len: NonZeroUsize::new(500).unwrap(),
-            max_parallel_lookups: NonZeroUsize::new(2).unwrap(),
+            max_playlist_len: const { NonZeroUsize::new(500).unwrap() },
+            max_parallel_lookups: const { NonZeroUsize::new(2).unwrap() },
             tidal: TidalConfig::default(),
             youtube: YoutubeConfig::default(),
             local: LocalConfig::default(),

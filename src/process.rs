@@ -205,7 +205,8 @@ impl Drop for TermOnDrop {
         if let Ok(Some(_)) = child.try_wait() {
             return;
         }
-        if let Some(pid) = child.id().and_then(|id| Pid::from_raw(id as i32)) {
+        let pid = child.id().and_then(|id| i32::try_from(id).ok());
+        if let Some(pid) = pid.and_then(Pid::from_raw) {
             let _ = kill_process(pid, Signal::TERM);
         }
         match tokio::runtime::Handle::try_current() {
