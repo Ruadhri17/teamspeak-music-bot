@@ -22,16 +22,22 @@ pub struct OpusEncoder {
 impl OpusEncoder {
     /// Opus state carries over between frames, `reset` starts it fresh.
     pub fn new(bitrate: Bitrate, complexity: Complexity) -> audiopus::Result<Self> {
-        let mut encoder = Encoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)?;
-        // The config is in kb/s, Opus wants b/s. `Bitrate::MAX` (192) * 1000 fits in `i32`.
-        encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(
-            bitrate.get() as i32 * 1000,
-        ))?;
-        encoder.set_complexity(complexity.get())?;
-        Ok(Self {
+        let encoder = Encoder::new(SampleRate::Hz48000, Channels::Stereo, Application::Audio)?;
+        let mut encoder = Self {
             encoder,
             output: [0; MAX_PACKET],
-        })
+        };
+        encoder.configure(bitrate, complexity)?;
+        Ok(encoder)
+    }
+
+    /// Takes effect from the next frame, the state of the stream stays.
+    pub fn configure(&mut self, bitrate: Bitrate, complexity: Complexity) -> audiopus::Result<()> {
+        // The config is in kb/s, Opus wants b/s. `Bitrate::MAX` (192) * 1000 fits in `i32`.
+        self.encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(
+            bitrate.get() as i32 * 1000,
+        ))?;
+        self.encoder.set_complexity(complexity.get())
     }
 
     /// Encodes one 20 ms frame into one Opus packet of variable length. The packet lives

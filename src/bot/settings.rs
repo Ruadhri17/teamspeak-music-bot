@@ -1,0 +1,100 @@
+//! `!bot config list|get|reload` and SIGHUP: showing the running config and reading the
+//! file again. A reload takes the keys that apply live and keeps the ones that need a
+//! restart, see `config::keys`.
+
+use std::sync::Arc;
+
+use super::Bot;
+use crate::{
+    chat,
+    config::{
+        Config,
+        keys::{self, Lookup},
+    },
+};
+
+impl Bot {
+    /// The running config. A cheap clone, the config itself is shared.
+    pub(super) fn config(&self) -> Arc<Config> {
+        Arc::clone(&self.config.borrow())
+    }
+
+    /// Reads the file again. The answer says what changed, a broken file changes nothing
+    /// and gives `Err` with the reason.
+    pub(super) fn reload(&mut self) -> Result<String, String> {
+        let not_reloaded = |reason: String| {
+            format!("the config was not reloaded, the bot keeps the running one: {reason}")
+        };
+        let new = self
+            .location
+            .load()
+            .map_err(|err| not_reloaded(format!("{:#}", anyhow::Error::from(err))))?;
+        let reloaded =
+            keys::reload(&self.config(), new).map_err(|err| not_reloaded(err.to_string()))?;
+        if reloaded.live.is_empty() && reloaded.restart.is_empty() {
+            return Ok("config reloaded, nothing changed".to_string());
+        }
+        let sounds_changed = reloaded
+            .live
+            .iter()
+            .any(|key| key.ends_with(".sound") || key.starts_with("sources.youtube."));
+        self.apply_config(reloaded.config, sounds_changed);
+
+        let mut text = "config reloaded".to_string();
+        if !reloaded.live.is_empty() {
+            text += &format!(", applied: {}", reloaded.live.join(", "));
+        }
+        if !reloaded.restart.is_empty() {
+            text += &format!(", after a restart: {}", reloaded.restart.join(", "));
+        }
+        Ok(text)
+    }
+
+    /// Makes `config` the running one: the parts of the bot get it now, the client, the
+    /// audio launcher and the log through the channel. `sounds` = the sounds of events or
+    /// how they are found changed, so they are prepared again.
+    pub(super) fn apply_config(&mut self, config: Config, sounds: bool) {
+        let config = Arc::new(config);
+        self.player.apply_config(&config);
+        self.events.apply_config(&config.events);
+        self.config.send_replace(Arc::clone(&config));
+        if sounds {
+            self.sound_lookups.abort_all();
+            self.sounds.clear();
+            self.prepare_sounds();
+        }
+    }
+
+    /// `!bot config get <key>`.
+    pub(super) fn config_get(&self, key: &str) -> String {
+        match keys::get(&self.config(), key) {
+            Ok(Some(value)) => chat::escape(&format!("{key} = {value}")).into_owned(),
+            Ok(None) => chat::escape(&format!("{key} is not set")).into_owned(),
+            Err(Lookup::Section) => {
+                chat::escape(&format!("{key} is a section, see !bot config list {key}"))
+                    .into_owned()
+            }
+            Err(Lookup::Unknown | Lookup::Value) => {
+                chat::escape(&format!("there is no key {key}")).into_owned()
+            }
+        }
+    }
+
+    /// `!bot config list [section]`.
+    pub(super) fn config_list(&self, section: Option<&str>) -> String {
+        let section = section.unwrap_or_default();
+        match keys::list(&self.config(), section) {
+            Ok(lines) => {
+                let lines = lines.iter().map(|line| chat::escape(line).into_owned());
+                chat::message(lines, None)
+            }
+            Err(Lookup::Value) => chat::escape(&format!(
+                "{section} is a key, see !bot config get {section}"
+            ))
+            .into_owned(),
+            Err(Lookup::Unknown | Lookup::Section) => {
+                chat::escape(&format!("there is no section {section}")).into_owned()
+            }
+        }
+    }
+}

@@ -100,7 +100,7 @@ pub struct Player {
     done_rx: mpsc::Receiver<Ended>,
     /// What happened since the bot last took them, in order.
     notices: Vec<Notice>,
-    /// For opening a track right before it plays. Shared with the bot's lookups.
+    /// For opening a track right before it plays, from the running config.
     sources: Arc<SourcesConfig>,
     /// `set_volume` above this is refused.
     max_volume: Volume,
@@ -110,7 +110,6 @@ impl Player {
     pub fn new(
         control: watch::Sender<AudioControl>,
         launcher: Box<dyn Launcher>,
-        sources: Arc<SourcesConfig>,
         config: &Config,
     ) -> Self {
         let (done_tx, done_rx) = mpsc::channel(8);
@@ -127,9 +126,18 @@ impl Player {
             done_tx,
             done_rx,
             notices: Vec::new(),
-            sources,
+            sources: Arc::new(config.sources.clone()),
             max_volume: config.audio.max_volume,
         }
+    }
+
+    /// A reloaded config: the next track opens with its sources, a full queue and the
+    /// highest volume follow its limits. Songs already queued stay, also above a lower
+    /// `queue.max_len`, and the volume stays as it is.
+    pub fn apply_config(&mut self, config: &Config) {
+        self.sources = Arc::new(config.sources.clone());
+        self.max_volume = config.audio.max_volume;
+        self.queue.set_max_len(config.queue.max_len);
     }
 
     /// The next track that ended, for the bot's `select!`. Pass it to `finished`.

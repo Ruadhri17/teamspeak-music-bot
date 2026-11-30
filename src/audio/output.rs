@@ -32,6 +32,11 @@ impl Output {
         self.encoder.encode(pcm)
     }
 
+    /// A reloaded `audio.bitrate` or `audio.complexity`, heard from the next frame.
+    pub fn configure(&mut self, bitrate: Bitrate, complexity: Complexity) -> audiopus::Result<()> {
+        self.encoder.configure(bitrate, complexity)
+    }
+
     /// Call after the end-of-speech packet: listeners start a fresh decoder for the next
     /// packet, so the encoder starts fresh too.
     pub fn reset(&mut self) -> audiopus::Result<()> {

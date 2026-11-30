@@ -21,13 +21,14 @@ mod template;
 use std::{
     path::Path,
     process::{Command as Process, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::Context;
 use clap::Parser;
 
-use bot::Bot;
+use bot::{Bot, BotChannels};
 use cli::{Cli, Command};
 use config::{Config, ConfigLocation, LogLevel};
 use player::AudioLauncher;
@@ -183,7 +184,7 @@ fn program_versions(programs: &[Program]) -> anyhow::Result<Vec<(&'static str, S
 
 async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::Result<()> {
     let mut config = location.load()?;
-    logging::init(log_level, config.logging.level);
+    let log = logging::init(log_level, config.logging.level);
     info!(
         "tsmusic {}, using config file {}",
         cli::VERSION,
@@ -207,6 +208,10 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
 
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
+    // `systemctl reload tsmusic`. Without a handler SIGHUP would end the bot.
+    let mut sighup = signal(SignalKind::hangup())?;
+    // One waiting reload is enough, a second SIGHUP before it ran reads the same file.
+    let (reload_tx, reload_rx) = mpsc::channel(1);
 
     let (events_tx, events_rx) = mpsc::channel(64);
     // Unbounded: the client never waits and nothing is lost, see `ClientEvent`.
@@ -216,6 +221,8 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     let (frames_tx, frames_rx) = mpsc::channel(audio::frames_in(config.audio.max_buffer));
 
     let (control_tx, control_rx) = watch::channel(AudioControl::default());
+    let (config_tx, config_rx) = watch::channel(Arc::new(config.clone()));
+    tokio::spawn(logging::follow(config_rx.clone(), log, log_level));
 
     let channels = ClientChannels {
         events: events_tx,
@@ -223,26 +230,37 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         requests: requests_rx,
         frames: frames_rx,
         control: control_rx,
+        config: config_rx.clone(),
     };
     let client = Client::new(&config, &secrets.teamspeak, channels, shutdown.clone())?;
     let mut client = tokio::spawn(client.run());
-    let launcher = Box::new(AudioLauncher::new(&config, frames_tx));
+    let launcher = Box::new(AudioLauncher::new(config_rx, frames_tx));
     let bot = Bot::new(
-        events_rx,
-        client_events_rx,
-        requests_tx,
-        control_tx,
+        BotChannels {
+            teamspeak_events: events_rx,
+            client_events: client_events_rx,
+            teamspeak_requests: requests_tx,
+            control: control_tx,
+            config: config_tx,
+            reload_requests: reload_rx,
+        },
         launcher,
-        &config,
+        location.clone(),
     );
     // Stops by itself once the client exits and the events channel closes.
     let mut bot = tokio::spawn(bot.run());
 
-    tokio::select! {
-        _ = sigint.recv() => info!("SIGINT received, shutting down"),
-        _ = sigterm.recv() => info!("SIGTERM received, shutting down"),
-        result = &mut client => return Ok(result??),
-        result = &mut bot => {
+    loop {
+        tokio::select! {
+            _ = sighup.recv() => {
+                info!("SIGHUP received, reloading the config");
+                let _ = reload_tx.try_send(());
+                continue;
+            }
+            _ = sigint.recv() => info!("SIGINT received, shutting down"),
+            _ = sigterm.recv() => info!("SIGTERM received, shutting down"),
+            result = &mut client => return Ok(result??),
+            result = &mut bot => {
             result?;
             // A failed client closes the events channel, which stops the bot too, and
             // this branch may win the race. The client's error is the one that explains it.
@@ -252,7 +270,9 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
             // Otherwise the bot panicked while the client runs, which would leave it
             // connected but deaf. Exiting with an error lets systemd restart it.
             anyhow::bail!("the bot stopped while the TeamSpeak client was still running");
+            }
         }
+        break;
     }
 
     shutdown.cancel();

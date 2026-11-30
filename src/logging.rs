@@ -1,15 +1,17 @@
 //! Logging with `tracing`: written to stderr, colors only when stderr is a terminal.
 //!
-//! Level priority: `--log-level`, then `RUST_LOG`, then `logging.level` from the config.
+//! Level priority: `--log-level`, then `RUST_LOG`, then `logging.level` from the config,
+//! which `follow` applies again after every reload.
 
-use std::io::IsTerminal;
+use std::{io::IsTerminal, sync::Arc};
 
-use tracing::{level_filters::LevelFilter, warn};
+use tokio::sync::watch;
+use tracing::{info, level_filters::LevelFilter, warn};
 use tracing_subscriber::{
     EnvFilter, Registry, fmt, layer::SubscriberExt, reload, util::SubscriberInitExt,
 };
 
-use crate::config::LogLevel;
+use crate::config::{Config, LogLevel};
 
 /// Handle for changing the log filter at runtime. Cheap to clone and `Send`.
 pub type LogHandle = reload::Handle<EnvFilter, Registry>;
@@ -52,6 +54,36 @@ pub fn init(cli_level: Option<LogLevel>, config_level: LogLevel) -> LogHandle {
     }
 
     handle
+}
+
+/// Follows `logging.level` of the running config until the bot stops. `--log-level` and
+/// `RUST_LOG` still win over it, as at the start.
+pub async fn follow(
+    mut config: watch::Receiver<Arc<Config>>,
+    handle: LogHandle,
+    cli_level: Option<LogLevel>,
+) {
+    let mut level = config.borrow_and_update().logging.level;
+    while config.changed().await.is_ok() {
+        let new = config.borrow_and_update().logging.level;
+        if new == level {
+            continue;
+        }
+        level = new;
+        let rust_log = std::env::var("RUST_LOG").ok();
+        let overridden = cli_level.is_some()
+            || rust_log
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty() && !is_invalid(value));
+        if overridden {
+            info!("logging.level is now {level:?}, --log-level or RUST_LOG still decide");
+            continue;
+        }
+        match handle.reload(build_filter(cli_level, rust_log.as_deref(), level)) {
+            Ok(()) => info!("logging.level is now {level:?}"),
+            Err(err) => warn!("cannot change the log level: {err}"),
+        }
+    }
 }
 
 /// Picks the filter by priority. `rust_log` is the value of `RUST_LOG`,

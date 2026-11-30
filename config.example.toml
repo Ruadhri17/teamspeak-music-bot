@@ -2,9 +2,9 @@
 #
 # Every field is optional: a missing one gets its default value (as shown below).
 # An unknown key (e.g. a typo) is a startup error.
-# [live]    = meant to take effect without a restart, through `!bot config set` and reloading,
-#             which do not exist yet: for now every change needs a restart
-# [restart] = always requires a bot restart
+# [live]    = takes effect when the file is reloaded: `!bot config reload` (admins) or
+#             `systemctl reload tsmusic`, no restart needed
+# [restart] = a reload keeps the running value, it takes effect after a restart
 # (not implemented yet) = accepted and checked, but the bot does not use it yet
 # Durations are written as text: "30s", "1m", "10m", "1h 30m".
 # Secrets do NOT belong in this file: keep them in secrets.toml.

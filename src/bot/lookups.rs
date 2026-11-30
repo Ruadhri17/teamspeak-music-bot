@@ -31,7 +31,7 @@ impl Bot {
     /// The lookup waits for a free slot first, so a burst of commands starts at most
     /// `sources.max_parallel_lookups` processes. A waiting lookup is only a sleeping task.
     pub(super) fn add(&mut self, query: QueryType, source: Option<SourceKind>, reply_to: ReplyTo) {
-        let sources = Arc::clone(&self.sources);
+        let sources = self.config().sources.clone();
         let slots = Arc::clone(&self.lookup_slots);
         let task = self
             .lookups
@@ -107,7 +107,7 @@ impl Bot {
 /// service of a link, else `sources.default`: the default is for search phrases, a link
 /// says where it is from.
 async fn resolve(
-    sources: Arc<SourcesConfig>,
+    sources: SourcesConfig,
     query: QueryType,
     source: Option<SourceKind>,
 ) -> Result<Found, String> {

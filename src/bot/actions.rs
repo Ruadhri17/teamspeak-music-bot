@@ -48,7 +48,7 @@ impl Bot {
                     self.sounds.insert(trigger, track);
                 }
                 Some(Sound::Link(url)) => {
-                    let youtube = self.sources.youtube.clone();
+                    let youtube = self.config().sources.youtube.clone();
                     self.sound_lookups
                         .spawn(async move { (trigger, find_sound(youtube, url).await) });
                 }
@@ -105,7 +105,7 @@ impl Bot {
         }
         if let Some(volume) = self.events.event(trigger).set_volume {
             let volume = match volume {
-                EventVolume::Default => self.default_volume,
+                EventVolume::Default => self.config().audio.default_volume,
                 EventVolume::Set(volume) => volume,
             };
             // Validation keeps it within `audio.max_volume`, the only reason to refuse it.
@@ -157,12 +157,13 @@ impl Bot {
     /// The actions after the sound: move, description, nickname.
     pub(super) fn run_rest(&mut self, trigger: Trigger) {
         let event = self.events.event(trigger);
+        let config = self.config();
         let description = event
             .description
             .as_ref()
-            .map(|text| self.fill(trigger, text, &self.default_description, false));
+            .map(|text| self.fill(trigger, text, &config.teamspeak.description, false));
         let nickname = event.nickname.as_ref().map(|text| {
-            let name = self.fill(trigger, text, &self.default_nickname, false);
+            let name = self.fill(trigger, text, &config.teamspeak.nickname, false);
             chat::shorten(&name, MAX_NICKNAME_CHARS).into_owned()
         });
         let requests = [

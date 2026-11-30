@@ -3,7 +3,7 @@
 
 use std::num::NonZeroUsize;
 
-use tracing::debug;
+use tracing::{debug, info, warn};
 
 use super::Bot;
 use crate::{
@@ -39,6 +39,17 @@ impl Bot {
 
     /// Runs a command and returns the chat reply, if any.
     fn execute(&mut self, command: Command, reply_to: ReplyTo, author: &Author) -> Option<String> {
+        let config_command = matches!(
+            command,
+            Command::ConfigList { .. }
+                | Command::ConfigGet { .. }
+                | Command::ConfigSet { .. }
+                | Command::ConfigReload
+        );
+        // The settings show paths and the like, not for everyone in the channel.
+        if config_command && reply_to == ReplyTo::Channel {
+            return Some("send !bot config to me in a private message".to_string());
+        }
         match command {
             // Links carry their own type, so the flags only matter for a phrase.
             Command::Add {
@@ -101,12 +112,27 @@ impl Bot {
                 });
                 None
             }
-            // Listed one by one, so a new command does not compile until it is handled.
-            // TODO: `!bot config` belongs to the config handler.
-            Command::ConfigList { .. }
-            | Command::ConfigGet { .. }
-            | Command::ConfigSet { .. }
-            | Command::ConfigReload => Some("!bot config is not supported yet".to_string()),
+            Command::ConfigList { section } => Some(self.config_list(section.as_deref())),
+            Command::ConfigGet { key } => Some(self.config_get(&key)),
+            // TODO: `set` writes one key to the file, then reloads.
+            Command::ConfigSet { .. } => Some(
+                "!bot config set is not supported yet, edit the config file and use \
+                 !bot config reload"
+                    .to_string(),
+            ),
+            Command::ConfigReload => {
+                let text = match self.reload() {
+                    Ok(result) => {
+                        info!("!bot config reload by {}: {result}", author.name);
+                        result
+                    }
+                    Err(reason) => {
+                        warn!("!bot config reload by {}: {reason}", author.name);
+                        reason
+                    }
+                };
+                Some(chat::escape(&text).into_owned())
+            }
         }
     }
 
@@ -127,7 +153,10 @@ impl Bot {
     /// bytes: a title in Korean or with emoji takes 3-4 bytes a character, and a page that
     /// did not fit would hide its last entries, which no other page shows.
     fn queue_show(&self, page: NonZeroUsize) -> String {
-        let Some(page) = self.player.queue_page(page, self.page_size) else {
+        let Some(page) = self
+            .player
+            .queue_page(page, self.config().queue.show_page_size)
+        else {
             return "no such page, the queue is shorter".to_string();
         };
         let current = self.player.current();
