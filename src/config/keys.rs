@@ -129,7 +129,8 @@ pub struct Reload {
     pub restart: Vec<String>,
 }
 
-/// `new`, read from the file, with the keys that need a restart taken from `old`.
+/// `new`, read from the file, with the keys that need a restart taken from `old`, and the
+/// values that do not come from the file, the proxy of `secrets.toml`, kept from `old`.
 pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
     let old_tree = tree(old);
     let mut new_tree = tree(&new);
@@ -153,7 +154,7 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
             Apply::Restart => restart.insert(key),
         };
     }
-    let config = if restart.is_empty() {
+    let mut config: Config = if restart.is_empty() {
         new
     } else {
         for key in &restart {
@@ -161,6 +162,8 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
         }
         Value::Table(new_tree).try_into()?
     };
+    // Not in the TOML tree, so not compared above, and lost when it is built again.
+    config.sources.youtube.proxy = old.sources.youtube.proxy.clone();
     Ok(Reload {
         config,
         live: live.into_iter().collect(),

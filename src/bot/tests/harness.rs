@@ -96,7 +96,9 @@ impl Harness {
         edit(&mut config, dir.path());
         let location = ConfigLocation::new(dir.path().join("config.toml")).unwrap();
         fs::write(location.file_path(), toml::to_string(&config).unwrap()).unwrap();
-        let config = location.load().unwrap();
+        let proxy = config.sources.youtube.proxy.take();
+        let mut config = location.load().unwrap();
+        config.sources.youtube.proxy = proxy;
 
         let (events_tx, events_rx) = mpsc::channel(8);
         let (client_events_tx, client_events_rx) = mpsc::unbounded_channel();

@@ -1,5 +1,6 @@
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
+use secrecy::SecretString;
 use url::Url;
 
 use super::harness::{Harness, author, reply};
@@ -7,6 +8,7 @@ use crate::{
     config::{Config, Sound},
     events::Trigger,
     permissions::Role,
+    secrets::{Proxy, Secret},
     sources::{Location, TrackRef},
     teamspeak::ReplyTo,
 };
@@ -301,4 +303,23 @@ async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
     let answer = h.outbox().remove(0).1;
     assert!(answer.contains("did not answer"), "{answer}");
     assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn the_proxy_stays_after_a_reload() {
+    let url = SecretString::from("socks5h://127.0.0.1:1080");
+    let proxy = Proxy::try_from(Secret::try_from(url).unwrap()).unwrap();
+    let mut h = Harness::with_config(|config| config.sources.youtube.proxy = Some(proxy.clone()));
+    write(&h, |config| {
+        config.queue.show_page_size = 5.try_into().unwrap();
+        config.sources.max_parallel_lookups = 7.try_into().unwrap();
+    });
+    assert_eq!(
+        Some(reload(&mut h).await),
+        reply(
+            "config reloaded, applied: queue.show_page_size, after a restart: \
+             sources.max_parallel_lookups"
+        )
+    );
+    assert_eq!(running(&h).sources.youtube.proxy, Some(proxy));
 }
