@@ -219,7 +219,7 @@ impl Client {
                     self.send_frame();
                 }
                 _ = metrics.tick() => {
-                    match self.metrics.report() {
+                    match self.metrics.report(tracing::enabled!(tracing::Level::DEBUG)) {
                         Some(report) if report.trouble => warn!("{}", report.line),
                         Some(report) => debug!("{}", report.line),
                         None => {}
