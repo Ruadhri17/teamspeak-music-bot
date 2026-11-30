@@ -11,7 +11,7 @@
 
 use std::{
     io,
-    os::fd::OwnedFd,
+    os::{fd::OwnedFd, unix::process::CommandExt},
     process::Output,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     thread,
@@ -22,7 +22,7 @@ use rustix::process::{
     Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal, setpriority_process,
 };
 use tokio::{io::AsyncReadExt, process::Child};
-use tracing::{debug, warn};
+use tracing::warn;
 
 /// How long a process gets to exit after SIGTERM.
 pub const STOP_GRACE: Duration = if cfg!(test) {
@@ -39,20 +39,18 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 /// when a song opens.
 pub const HELPER_NICENESS: i32 = 19;
 
-/// Lowers the CPU priority of a child to `HELPER_NICENESS`. Processes and threads it starts
-/// later inherit it, like the `deno` of `yt-dlp`. Call right after spawning, while the
-/// child cannot have been reaped yet: `yt-dlp` starts `deno` and ffmpeg its threads only
-/// later, once they read their input. Only logged on failure, the child then runs at the
-/// normal priority.
-pub fn lower_priority(pid: u32) {
-    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
-        return;
-    };
-    if let Err(err) = setpriority_process(Some(pid), HELPER_NICENESS) {
-        debug!(
-            "cannot lower the priority of process {}: {err}",
-            pid.as_raw_nonzero()
-        );
+/// Makes `command` start its program at `HELPER_NICENESS`. The priority is set in the
+/// child before the program runs, so none of its threads or processes, like the `deno`
+/// of `yt-dlp`, ever runs at the normal priority.
+pub fn lower_priority(command: &mut std::process::Command) {
+    // SAFETY: the closure runs in the child between fork and exec, where only
+    // async-signal-safe calls are allowed. It makes one system call and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            // A failure leaves the normal priority, not worth failing the start for.
+            let _ = setpriority_process(None, HELPER_NICENESS);
+            Ok(())
+        });
     }
 }
 
@@ -309,18 +307,15 @@ while :; do sleep 0.05; done"#;
     }
 
     #[test]
-    fn a_lowered_child_passes_its_priority_on() {
-        let child = Command::new("sh")
-            .args(["-c", "sleep 0.3; nice"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        lower_priority(child.id());
-        let output = child.wait_with_output().unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout).trim(),
-            HELPER_NICENESS.to_string()
-        );
+    fn a_lowered_child_runs_at_the_lowest_priority_from_its_start() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "nice; sh -c nice"])
+            .stdout(Stdio::piped());
+        lower_priority(&mut command);
+        let output = command.output().unwrap();
+        let expected = format!("{HELPER_NICENESS}\n{HELPER_NICENESS}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected);
     }
 
     #[test]
