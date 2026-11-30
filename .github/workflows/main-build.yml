@@ -1,0 +1,103 @@
+# Publishes every push to main as the pre-release main-build, see docs/release.md.
+#
+# One pre-release, replaced each time: the newest build of main for
+# `tsmusic update --channel main` and `TSMUSIC_CHANNEL=main` in install.sh. It holds the
+# same files as a release, built by build.yml, plus VERSION, which update reads before it
+# downloads anything. A pre-release never becomes releases/latest.
+#
+# The version is the next patch version with the number of commits on main and the commit,
+# e.g. 0.4.1-main.214+g1a2b3c4 after 0.4.0: newer than the last release, older than the
+# next one, and growing with every push.
+name: Main build
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Only the newest push matters, an older build still running is cancelled.
+concurrency:
+  group: main-build
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  version:
+    name: Version of the build
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # The whole history, for the number of commits.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: version
+        run: |
+          release="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          IFS=. read -r major minor patch <<<"${release%%-*}"
+          version="$major.$minor.$((patch + 1))-main.$(git rev-list --count HEAD)+g$(git rev-parse --short=7 HEAD)"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+  build:
+    needs: [ci, version]
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    name: Publish main-build
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: main-build
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write VERSION and SHA256SUMS
+        working-directory: dist
+        run: |
+          printf '%s\n' "$VERSION" >VERSION
+          sha256sum tsmusic-* THIRD_PARTY_LICENSES.txt VERSION >SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Point the tag at this commit
+        run: |
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+          else
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null
+          fi
+
+      # The binaries go first, SHA256SUMS next and VERSION last: whoever sees the new
+      # VERSION finds the files it describes.
+      - name: Replace the files of the release
+        working-directory: dist
+        run: |
+          notes="The newest build of main, $VERSION from $GITHUB_SHA. Not a release: it is not tested like one. Install it with \`sudo tsmusic update --channel main\`, see docs/install.md."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --prerelease --latest=false --title "Build of main" --notes "$notes"
+          else
+            gh release create "$TAG" --prerelease --latest=false --verify-tag --title "Build of main" --notes "$notes"
+          fi
+          gh release upload "$TAG" tsmusic-* THIRD_PARTY_LICENSES.txt --clobber
+          gh release upload "$TAG" SHA256SUMS --clobber
+          gh release upload "$TAG" VERSION --clobber

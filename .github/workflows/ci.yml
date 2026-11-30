@@ -1,5 +1,5 @@
-# Format, lints, tests and cargo-deny on every push to main and every pull request.
-# The release workflow runs it as well before it builds anything.
+# Format, lints, tests and cargo-deny on every pull request, and on every push to main
+# through main-build.yml, which runs it before it builds anything, like release.yml.
 # Once a week only cargo-deny runs, new advisories come without code changes.
 #
 # Actions are pinned to a commit, a moved tag cannot change what runs here.
@@ -7,8 +7,6 @@
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
   schedule:
