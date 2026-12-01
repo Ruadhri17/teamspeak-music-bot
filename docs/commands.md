@@ -101,7 +101,7 @@ YouTube links:
 - A video opened from a playlist (`watch?v=...&list=...`) adds **only that video**, so you don't get a whole playlist by accident. To add the playlist, open it and copy the link of the playlist page.
 - YouTube **mixes** (playlists starting with `RD`, made by YouTube while you listen) are not supported. Add a single video or a regular playlist instead.
 - One playlist link adds at most **500** songs by default (the bot administrator may change the limit). The rest of the playlist is left out.
-- Live streams play until you skip them with `!song next`. Streams that have not started yet cannot be played.
+- Live streams play until you skip them with `!song next`. Scheduled streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
@@ -140,7 +140,9 @@ Both commands do the same thing: they skip the current song, including one that 
 
 ### `!song current`
 
-Replies with the title of the song that is playing now, with `(paused)` after it when it is paused, or `nothing is playing`.
+Replies with the name of the song that is playing now, with `(paused)` after it when it is paused, or `nothing is playing`.
+
+Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. Songs added by a search phrase or from a playlist always show the title, YouTube does not name the artist there. `!queue show` shows the same names.
 
 ## `!queue` - the queue
 
