@@ -65,10 +65,7 @@ pub async fn follow(
 ) {
     // Neither changes while the bot runs.
     let rust_log = std::env::var("RUST_LOG").ok();
-    let overridden = cli_level.is_some()
-        || rust_log
-            .as_deref()
-            .is_some_and(|value| !value.trim().is_empty() && !is_invalid(value));
+    let overridden = cli_level.is_some() || rust_log_filter(rust_log.as_deref()).is_some();
     let mut level = config.borrow_and_update().logging.level;
     while config.changed().await.is_ok() {
         let new = config.borrow_and_update().logging.level;
@@ -94,16 +91,17 @@ pub fn build_filter(
     rust_log: Option<&str>,
     config_level: LogLevel,
 ) -> EnvFilter {
-    if let Some(level) = cli_level {
-        return level_filter(level);
-    }
-    if let Some(filter) = rust_log
+    cli_level
+        .map(level_filter)
+        .or_else(|| rust_log_filter(rust_log))
+        .unwrap_or_else(|| level_filter(config_level))
+}
+
+/// The filter of `RUST_LOG` when it is set and valid, the one rule for all three uses.
+fn rust_log_filter(rust_log: Option<&str>) -> Option<EnvFilter> {
+    rust_log
         .filter(|value| !value.trim().is_empty())
         .and_then(|value| EnvFilter::try_new(value).ok())
-    {
-        return filter;
-    }
-    level_filter(config_level)
 }
 
 /// `level` for everything, but no more than `warn` for `QUIET_CRATES`.

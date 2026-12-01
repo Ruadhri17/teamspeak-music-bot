@@ -52,26 +52,7 @@ impl Runner {
             self.shown.push(args.join(" "));
             return Ok(());
         }
-        self.output(args).map(drop)
-    }
-
-    /// Runs `args`, waits and returns what it printed. Also in a dry run, only for commands
-    /// that change nothing.
-    pub fn output(&mut self, args: &[&str]) -> anyhow::Result<String> {
-        let output = Command::new(args[0])
-            .args(&args[1..])
-            .env("DEBIAN_FRONTEND", "noninteractive")
-            .stdin(Stdio::null())
-            .output()
-            .with_context(|| format!("cannot start {}", args[0]))?;
-        if output.status.success() {
-            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
-        }
-        let text = String::from_utf8_lossy(&output.stderr).into_owned()
-            + &String::from_utf8_lossy(&output.stdout);
-        let lines: Vec<&str> = text.lines().collect();
-        let tail = lines[lines.len().saturating_sub(OUTPUT_TAIL_LINES)..].join("\n");
-        bail!("`{}` failed ({}):\n{tail}", args.join(" "), output.status)
+        output(args).map(drop)
     }
 
     /// Installs `contents` as `dest` with `mode` and the owner `user:group`.
@@ -120,9 +101,7 @@ impl Runner {
     /// Downloads `url` to `dest` over HTTPS only.
     fn fetch(&mut self, url: &str, dest: &Path) -> anyhow::Result<()> {
         let dest = dest.display().to_string();
-        self.run(&[
-            "curl", "-fsSL", "--proto", "=https", "--retry", "2", "-o", &dest, url,
-        ])
+        self.run(&[&CURL[..], &["-fsSL", "-o", &dest, url]].concat())
     }
 
     /// A path in the work directory, which is created on first use. A dry run creates
@@ -243,8 +222,7 @@ pub fn install_packages(
     packages: &[Package],
 ) -> anyhow::Result<()> {
     for command in manager.install_commands(packages) {
-        let args: Vec<&str> = command.iter().map(String::as_str).collect();
-        runner.run(&args)?;
+        runner.run(&command)?;
     }
     Ok(())
 }
@@ -257,6 +235,28 @@ pub fn install_binary(runner: &mut Runner) -> anyhow::Result<bool> {
     }
     install_file(runner, &current, plan::BIN, "0755", ("root", "root"))?;
     Ok(true)
+}
+
+/// `curl` over HTTPS only, with two retries, the start of every download.
+pub const CURL: [&str; 5] = ["curl", "--proto", "=https", "--retry", "2"];
+
+/// Runs `args`, waits and returns what it printed. Also in a dry run, only for commands
+/// that change nothing, so it is not a step of `Runner`.
+pub fn output(args: &[&str]) -> anyhow::Result<String> {
+    let output = Command::new(args[0])
+        .args(&args[1..])
+        .env("DEBIAN_FRONTEND", "noninteractive")
+        .stdin(Stdio::null())
+        .output()
+        .with_context(|| format!("cannot start {}", args[0]))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+    }
+    let text = String::from_utf8_lossy(&output.stderr).into_owned()
+        + &String::from_utf8_lossy(&output.stdout);
+    let lines: Vec<&str> = text.lines().collect();
+    let tail = lines[lines.len().saturating_sub(OUTPUT_TAIL_LINES)..].join("\n");
+    bail!("`{}` failed ({}):\n{tail}", args.join(" "), output.status)
 }
 
 #[cfg(test)]

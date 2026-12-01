@@ -255,25 +255,30 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         tokio::select! {
             _ = sighup.recv() => {
                 info!("SIGHUP received, reloading the config");
+                // A reload already waiting reads the same file, a second one adds nothing.
                 let _ = reload_tx.try_send(());
-                continue;
             }
-            _ = sigint.recv() => info!("SIGINT received, shutting down"),
-            _ = sigterm.recv() => info!("SIGTERM received, shutting down"),
+            _ = sigint.recv() => {
+                info!("SIGINT received, shutting down");
+                break;
+            }
+            _ = sigterm.recv() => {
+                info!("SIGTERM received, shutting down");
+                break;
+            }
             result = &mut client => return Ok(result??),
             result = &mut bot => {
-            result?;
-            // A failed client closes the events channel, which stops the bot too, and
-            // this branch may win the race. The client's error is the one that explains it.
-            if let Ok(client) = tokio::time::timeout(Duration::from_secs(1), &mut client).await {
-                return Ok(client??);
-            }
-            // Otherwise the bot panicked while the client runs, which would leave it
-            // connected but deaf. Exiting with an error lets systemd restart it.
-            anyhow::bail!("the bot stopped while the TeamSpeak client was still running");
+                result?;
+                // A failed client closes the events channel, which stops the bot too, and
+                // this branch may win the race. The client's error is the one that explains it.
+                if let Ok(client) = tokio::time::timeout(Duration::from_secs(1), &mut client).await {
+                    return Ok(client??);
+                }
+                // Otherwise the bot panicked while the client runs, which would leave it
+                // connected but deaf. Exiting with an error lets systemd restart it.
+                anyhow::bail!("the bot stopped while the TeamSpeak client was still running");
             }
         }
-        break;
     }
 
     shutdown.cancel();
