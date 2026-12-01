@@ -16,7 +16,7 @@ use crate::{
     },
     events::{Trigger, event_in},
     process::TermOnDrop,
-    teamspeak::{ReplyTo, TeamspeakRequest},
+    teamspeak::ReplyTo,
 };
 
 impl Bot {
@@ -80,10 +80,7 @@ impl Bot {
             }
         };
         if let Some(to) = reply_to {
-            self.outbox.push(TeamspeakRequest::SendMessage {
-                to,
-                text: chat::escape(&text).into_owned(),
-            });
+            self.say(to, chat::escape(&text).into_owned());
         }
     }
 
@@ -94,14 +91,14 @@ impl Bot {
             return Ok("config reloaded, nothing changed".to_string());
         }
         self.apply_config(reloaded.config);
-        let mut text = "config reloaded".to_string();
+        let mut parts = vec!["config reloaded".to_string()];
         if !reloaded.live.is_empty() {
-            text += &format!(", applied: {}", reloaded.live.join(", "));
+            parts.push(format!("applied: {}", reloaded.live.join(", ")));
         }
         if !reloaded.restart.is_empty() {
-            text += &format!(", after a restart: {}", reloaded.restart.join(", "));
+            parts.push(format!("after a restart: {}", reloaded.restart.join(", ")));
         }
-        Ok(text)
+        Ok(parts.join(", "))
     }
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
@@ -141,10 +138,7 @@ impl Bot {
     pub(super) fn config_list(&self, section: Option<&str>) -> String {
         let section = section.unwrap_or_default();
         let text = match keys::list(&self.config(), section) {
-            Ok(lines) => {
-                let lines = lines.iter().map(|line| chat::escape(line).into_owned());
-                return chat::message(lines, None);
-            }
+            Ok(lines) => return chat::message(lines.iter().map(|line| chat::escape(line)), None),
             Err(Lookup::Value) => format!("{section} is a key, see !bot config get {section}"),
             Err(Lookup::Unknown | Lookup::Section) => format!("there is no section {section}"),
         };

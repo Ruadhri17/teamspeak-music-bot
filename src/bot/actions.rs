@@ -157,7 +157,7 @@ impl Bot {
 
     /// `true` when the sound started, its end runs the rest.
     fn play_event_sound(&mut self, trigger: Trigger) -> bool {
-        let Some(sound) = self.sounds.get(&trigger).cloned() else {
+        let Some(sound) = self.sounds.get(&trigger) else {
             warn!(
                 "the {} sound is not ready (its link is still looked up or failed), skipped",
                 trigger.name()
@@ -169,6 +169,7 @@ impl Bot {
             debug!("{} sound skipped, a track is paused", trigger.name());
             return false;
         }
+        let sound = sound.clone();
         // An earlier event's sound is stopped by this one, its rest is dropped.
         self.waiting = None;
         match self.player.play_sound(sound) {
@@ -210,9 +211,10 @@ impl Bot {
     /// The song comes from outside the bot, in a chat message it is escaped.
     fn fill(&self, trigger: Trigger, text: &Template, default: &str, chat_message: bool) -> String {
         // Validation allows `{song}` and `{source}` only in `on_song_start`.
-        let track = (trigger == Trigger::SongStart)
-            .then(|| self.player.current())
-            .flatten()
+        let track = self
+            .player
+            .current()
+            .filter(|_| trigger == Trigger::SongStart)
             .map(|current| current.track);
         text.render(|placeholder| match placeholder {
             Placeholder::Song => {

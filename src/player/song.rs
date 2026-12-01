@@ -112,7 +112,7 @@ impl Player {
     /// Starts the queue when nothing plays. For the bot, after the sound of an event that
     /// the queue waited for.
     pub fn start_queue(&mut self) {
-        if let State::Idle = self.state {
+        if matches!(self.state, State::Idle) {
             self.play_next();
         }
     }
@@ -129,7 +129,7 @@ impl Player {
 
     /// Stops the sound of an event, a track keeps playing.
     pub fn stop_sound(&mut self) {
-        if matches!(&self.state, State::Playing(playback) if playback.kind == Kind::Sound) {
+        if self.state.playing(Kind::Sound).is_some() {
             self.stop_current();
         }
     }
@@ -175,8 +175,7 @@ impl Player {
             end_frame,
         }: Ended,
     ) {
-        if let State::Playing(playback) = &self.state
-            && playback.kind == Kind::Sound
+        if let Some(playback) = self.state.playing(Kind::Sound)
             && playback.id == id
         {
             if let Some(reason) = &failure {
@@ -192,9 +191,9 @@ impl Player {
         }
         // Heard to its end already, there is no end left to wait for.
         let played = self.played_early.take_if(|early| *early == id).is_some();
-        if let (Some(playback), Some(reason)) = (self.state.playback(), failure)
-            && playback.id == id
-        {
+        let current = self.state.playback().filter(|playback| playback.id == id);
+        let is_current = current.is_some();
+        if let (Some(playback), Some(reason)) = (current, failure) {
             self.notices.push(Notice::CouldNotPlay {
                 title: playback.track.title.clone(),
                 reason,
@@ -203,11 +202,7 @@ impl Player {
         // Without its end in the buffer nothing would ever report the rest as heard, so it
         // is dropped and the queue moves on at once.
         if !end_frame {
-            if self
-                .state
-                .playback()
-                .is_some_and(|playback| playback.id == id)
-            {
+            if is_current {
                 let playing = matches!(self.state, State::Playing(_));
                 self.drop_buffered();
                 self.state = State::Idle;
@@ -246,8 +241,7 @@ impl Player {
     /// and the next track is heard, and a current track that is heard already must not wait
     /// for its end in `finished`.
     pub fn played(&mut self, heard: u64) {
-        if let State::Playing(playback) = &self.state
-            && playback.kind == Kind::Sound
+        if let Some(playback) = self.state.playing(Kind::Sound)
             && playback.id.0 <= heard
         {
             self.state = State::Idle;

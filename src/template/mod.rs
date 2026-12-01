@@ -69,8 +69,8 @@ impl Template {
     }
 
     /// The text with each placeholder replaced by `value`.
-    pub fn render<'a>(&self, value: impl Fn(Placeholder) -> Cow<'a, str>) -> String {
-        let mut text = String::new();
+    pub fn render<'a>(&self, mut value: impl FnMut(Placeholder) -> Cow<'a, str>) -> String {
+        let mut text = String::with_capacity(self.text.len());
         for part in &self.parts {
             match part {
                 Part::Text(literal) => text.push_str(literal),

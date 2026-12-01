@@ -52,4 +52,12 @@ impl State {
             State::Playing(playback) | State::Paused(playback) => Some(playback),
         }
     }
+
+    /// What plays now when it is of `kind`, not paused.
+    pub(super) fn playing(&self, kind: Kind) -> Option<&Playback> {
+        match self {
+            State::Playing(playback) if playback.kind == kind => Some(playback),
+            _ => None,
+        }
+    }
 }
