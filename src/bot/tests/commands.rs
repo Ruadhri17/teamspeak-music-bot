@@ -242,25 +242,6 @@ async fn queue_show_fits_long_titles_into_one_message() {
     assert!(text.lines().all(|line| line.chars().count() < 70), "{text}");
 }
 
-#[tokio::test]
-async fn album_and_playlist_search_say_they_are_not_supported_yet() {
-    let mut h = Harness::new();
-    for text in [
-        "!song add --album abba gold",
-        "!song add --playlist summer hits",
-    ] {
-        assert_eq!(
-            h.send(text),
-            reply(
-                "searching for albums and playlists is not supported yet, add a playlist link instead"
-            ),
-            "{text}"
-        );
-    }
-    assert!(h.is_idle());
-    assert!(h.bot.lookups.is_empty());
-}
-
 async fn full_page_of(h: &mut Harness, title: impl Fn(usize) -> String) {
     let names: Vec<String> = (0..16).map(|i| format!("{}.mp3", title(i))).collect();
     for name in &names {

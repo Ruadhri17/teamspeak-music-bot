@@ -17,7 +17,7 @@ use crate::{
     process::Stopper,
     secrets::{Proxy, Secret},
     sources::{
-        Location, Playlist, QueryType, TrackRef,
+        Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         youtube::{
             Clients, InvalidId, LinkError, PlaylistId, VideoId, YoutubeError, YoutubeLink, open,
             open_with, parse_link, parse_output, resolve, resolve_with, yt_dlp_command,
@@ -429,10 +429,15 @@ fn error_messages_do_not_leak_details() {
 #[ignore = "runs yt-dlp and needs the network"]
 async fn real_search_finds_a_video() {
     let query = QueryType::Phrase("daft punk get lucky".to_owned());
-    let tracks = resolve(&config(Path::new("yt-dlp")), &query, LIMIT)
-        .await
-        .unwrap()
-        .tracks;
+    let tracks = resolve(
+        &config(Path::new("yt-dlp")),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap()
+    .tracks;
     assert_eq!(tracks.len(), 1);
     assert!(matches!(tracks[0].location, Location::Youtube(_)));
     assert!(!tracks[0].title.is_empty());
@@ -442,10 +447,15 @@ async fn real_search_finds_a_video() {
 #[ignore = "runs yt-dlp and needs the network"]
 async fn real_link_gives_its_video() {
     let url = Url::parse("https://youtu.be/5NV6Rdv1a3I").unwrap();
-    let tracks = resolve(&config(Path::new("yt-dlp")), &QueryType::Link(url), LIMIT)
-        .await
-        .unwrap()
-        .tracks;
+    let tracks = resolve(
+        &config(Path::new("yt-dlp")),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap()
+    .tracks;
     assert_eq!(tracks.len(), 1);
     assert_eq!(
         tracks[0].location,
@@ -455,14 +465,55 @@ async fn real_link_gives_its_video() {
 
 #[tokio::test]
 #[ignore = "runs yt-dlp and needs the network"]
+async fn real_album_search_gives_the_album_with_its_artist() {
+    let query = QueryType::Phrase("daft punk random access memories".to_owned());
+    let found = resolve(
+        &config(Path::new("yt-dlp")),
+        &query,
+        SearchKind::Album,
+        LIMIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.playlist.unwrap().title, "Random Access Memories");
+    assert_eq!(found.tracks.len(), 13);
+    assert_eq!(
+        found.tracks[0].display_name(),
+        "Daft Punk - Give Life Back to Music"
+    );
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_playlist_search_gives_a_playlist() {
+    let query = QueryType::Phrase("chill evening".to_owned());
+    let found = resolve(
+        &config(Path::new("yt-dlp")),
+        &query,
+        SearchKind::Playlist,
+        LIMIT,
+    )
+    .await
+    .unwrap();
+    assert!(found.playlist.is_some());
+    assert!(found.tracks.len() > 1, "{:?}", found.tracks);
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
 async fn real_playlist_gives_its_videos() {
     let url =
         Url::parse("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
             .unwrap();
-    let tracks = resolve(&config(Path::new("yt-dlp")), &QueryType::Link(url), LIMIT)
-        .await
-        .unwrap()
-        .tracks;
+    let tracks = resolve(
+        &config(Path::new("yt-dlp")),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap()
+    .tracks;
     assert!(tracks.len() > 1, "{}", tracks.len());
     assert!(tracks.iter().all(|track| !track.title.is_empty()));
 }
@@ -470,7 +521,13 @@ async fn real_playlist_gives_its_videos() {
 #[tokio::test]
 async fn missing_yt_dlp_is_a_spawn_error() {
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&config(Path::new("/nonexistent/yt-dlp")), &query, LIMIT).await;
+    let result = resolve(
+        &config(Path::new("/nonexistent/yt-dlp")),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await;
     assert!(matches!(result, Err(YoutubeError::Spawn(_))), "{result:?}");
 }
 
@@ -643,7 +700,10 @@ JSON"#
     );
     let (dir, path) = fake_yt_dlp(&logged(&script));
     let query = QueryType::Phrase("get lucky".to_owned());
-    let tracks = resolve(&config(&path), &query, LIMIT).await.unwrap().tracks;
+    let tracks = resolve(&config(&path), &query, SearchKind::Track, LIMIT)
+        .await
+        .unwrap()
+        .tracks;
     assert_eq!(tracks, [track("5NV6Rdv1a3I", "Daft Punk - Get Lucky")]);
 
     let runs = runs(&dir);
@@ -661,7 +721,7 @@ async fn lookup_without_player_clients_is_not_retried() {
         ..config(&path)
     };
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&config, &query, LIMIT).await;
+    let result = resolve(&config, &query, SearchKind::Track, LIMIT).await;
     assert!(
         matches!(result, Err(YoutubeError::Failed { .. })),
         "{result:?}"
@@ -673,7 +733,7 @@ async fn lookup_without_player_clients_is_not_retried() {
 async fn bad_output_is_not_retried() {
     let (dir, path) = fake_yt_dlp(&logged("printf 'not json'"));
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&config(&path), &query, LIMIT).await;
+    let result = resolve(&config(&path), &query, SearchKind::Track, LIMIT).await;
     assert!(matches!(result, Err(YoutubeError::Json(_))), "{result:?}");
     assert_eq!(runs(&dir).len(), 1);
 }
@@ -723,7 +783,14 @@ fn open_with_uses_the_given_clients() {
 async fn resolve_with_tries_only_once() {
     let (dir, path) = fake_yt_dlp(&logged("exit 1"));
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve_with(&config(&path), &query, LIMIT, Clients::Preferred).await;
+    let result = resolve_with(
+        &config(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Preferred,
+    )
+    .await;
     assert!(
         matches!(result, Err(YoutubeError::Failed { .. })),
         "{result:?}"
@@ -740,9 +807,15 @@ JSON"#
     );
     let (dir, path) = fake_yt_dlp(&logged(&script));
     let query = QueryType::Phrase("get lucky".to_owned());
-    resolve_with(&config(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap();
+    resolve_with(
+        &config(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap();
     assert!(!runs(&dir)[0].contains("--extractor-args"));
 }
 
@@ -763,7 +836,9 @@ JSON"#
 async fn phrase_gives_only_the_first_result() {
     let (_dir, path) = fake_yt_dlp(&playlist_script());
     let query = QueryType::Phrase("daft punk".to_owned());
-    let found = resolve(&config(&path), &query, LIMIT).await.unwrap();
+    let found = resolve(&config(&path), &query, SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
     assert_eq!(found.tracks, [track("5NV6Rdv1a3I", "first")]);
     assert_eq!(found.playlist, None);
 }
@@ -774,9 +849,14 @@ async fn playlist_link_gives_every_video() {
     let url =
         Url::parse("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
             .unwrap();
-    let found = resolve(&config(&path), &QueryType::Link(url), LIMIT)
-        .await
-        .unwrap();
+    let found = resolve(
+        &config(&path),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         found.tracks,
         [
@@ -799,9 +879,14 @@ async fn playlist_link_asks_only_for_the_limit() {
         Url::parse("https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI")
             .unwrap();
     let limit = NonZeroUsize::new(25).unwrap();
-    resolve(&config(&path), &QueryType::Link(url), limit)
-        .await
-        .unwrap();
+    resolve(
+        &config(&path),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        limit,
+    )
+    .await
+    .unwrap();
     assert!(runs(&dir)[0].contains("--playlist-items 1:25 --"));
 }
 
@@ -809,13 +894,23 @@ async fn playlist_link_asks_only_for_the_limit() {
 async fn video_link_and_phrase_ask_for_no_limit() {
     let (dir, path) = fake_yt_dlp(&logged(&playlist_script()));
     let url = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I&list=PLxyz").unwrap();
-    let found = resolve(&config(&path), &QueryType::Link(url), LIMIT)
-        .await
-        .unwrap();
+    let found = resolve(
+        &config(&path),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap();
     assert_eq!(found.playlist, None);
-    resolve(&config(&path), &QueryType::Phrase("x".to_owned()), LIMIT)
-        .await
-        .unwrap();
+    resolve(
+        &config(&path),
+        &QueryType::Phrase("x".to_owned()),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap();
     assert!(
         runs(&dir)
             .iter()
@@ -827,7 +922,9 @@ async fn video_link_and_phrase_ask_for_no_limit() {
 async fn lookup_skips_unavailable_videos() {
     let (dir, path) = fake_yt_dlp(&logged(&playlist_script()));
     let query = QueryType::Phrase("x".to_owned());
-    resolve(&config(&path), &query, LIMIT).await.unwrap();
+    resolve(&config(&path), &query, SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
     assert!(runs(&dir)[0].contains("--compat-options no-youtube-unavailable-videos"));
 }
 
@@ -837,7 +934,7 @@ const AGE_GATE: &str = "echo 'ERROR: [youtube] Tq92D6wQ1mg: Sign in to confirm y
 async fn age_restricted_lookup_is_not_retried() {
     let (dir, path) = fake_yt_dlp(&logged(AGE_GATE));
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&config(&path), &query, LIMIT).await;
+    let result = resolve(&config(&path), &query, SearchKind::Track, LIMIT).await;
     assert!(
         matches!(result, Err(YoutubeError::AgeRestricted)),
         "{result:?}"
@@ -862,7 +959,14 @@ async fn every_age_gate_reason_is_recognised() {
     ] {
         let (_dir, path) = fake_yt_dlp(&format!("echo 'ERROR: {reason}' >&2; exit 1"));
         let query = QueryType::Phrase("x".to_owned());
-        let result = resolve_with(&config(&path), &query, LIMIT, Clients::Default).await;
+        let result = resolve_with(
+            &config(&path),
+            &query,
+            SearchKind::Track,
+            LIMIT,
+            Clients::Default,
+        )
+        .await;
         assert!(
             matches!(result, Err(YoutubeError::AgeRestricted)),
             "{reason}: {result:?}"
@@ -875,7 +979,14 @@ async fn other_failures_stay_failed() {
     let (_dir, path) =
         fake_yt_dlp("echo 'ERROR: [youtube] x: This video is unavailable' >&2; exit 1");
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve_with(&config(&path), &query, LIMIT, Clients::Default).await;
+    let result = resolve_with(
+        &config(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await;
     assert!(
         matches!(result, Err(YoutubeError::Failed { .. })),
         "{result:?}"
@@ -894,7 +1005,13 @@ fn age_restricted_message_is_safe_for_the_chat() {
 #[ignore = "runs yt-dlp and needs the network"]
 async fn real_age_restricted_video_is_recognised() {
     let url = Url::parse("https://www.youtube.com/watch?v=Tq92D6wQ1mg").unwrap();
-    let result = resolve(&config(Path::new("yt-dlp")), &QueryType::Link(url), LIMIT).await;
+    let result = resolve(
+        &config(Path::new("yt-dlp")),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await;
     assert!(
         matches!(result, Err(YoutubeError::AgeRestricted)),
         "{result:?}"
@@ -995,7 +1112,9 @@ async fn without_player_clients_the_first_lookup_has_cookies() {
         ..with_cookies(&path, &cookies)
     };
     let query = QueryType::Phrase("get lucky".to_owned());
-    resolve(&config, &query, LIMIT).await.unwrap();
+    resolve(&config, &query, SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
     assert!(runs(&dir)[0].contains("--cookies"));
 }
 
@@ -1007,6 +1126,7 @@ async fn the_copy_is_removed_after_the_lookup() {
     resolve_with(
         &with_cookies(&path, &cookies),
         &query,
+        SearchKind::Track,
         LIMIT,
         Clients::Default,
     )
@@ -1051,6 +1171,7 @@ async fn an_unprotected_cookie_file_is_left_out() {
     resolve_with(
         &with_cookies(&path, &cookies),
         &query,
+        SearchKind::Track,
         LIMIT,
         Clients::Default,
     )
@@ -1063,9 +1184,15 @@ async fn an_unprotected_cookie_file_is_left_out() {
 async fn without_a_cookie_file_no_cookies_are_passed() {
     let (dir, path) = fake_yt_dlp(&reading_cookies(&video_script()));
     let query = QueryType::Phrase("get lucky".to_owned());
-    resolve_with(&config(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap();
+    resolve_with(
+        &config(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap();
     assert!(!runs(&dir)[0].contains("--cookies"));
 }
 
@@ -1170,9 +1297,15 @@ async fn yt_dlp_sees_the_proxy() {
         video_script()
     ));
     let query = QueryType::Phrase("get lucky".to_owned());
-    resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap();
+    resolve_with(
+        &with_proxy(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap();
     let seen = fs::read_to_string(dir.path().join("proxy")).unwrap();
     assert_eq!(seen.trim(), PROXY);
 }
@@ -1181,9 +1314,15 @@ async fn yt_dlp_sees_the_proxy() {
 async fn a_failed_lookup_keeps_the_password_out_of_its_output() {
     let (_dir, path) = fake_yt_dlp(r#"echo "ERROR: cannot reach $all_proxy" >&2; exit 1"#);
     let query = QueryType::Phrase("get lucky".to_owned());
-    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap_err();
+    let err = resolve_with(
+        &with_proxy(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap_err();
     let YoutubeError::Failed { stderr, .. } = err else {
         panic!("expected a failure: {err:?}");
     };
@@ -1251,9 +1390,15 @@ fn printing(json: &str) -> String {
 async fn a_live_stream_is_refused_when_the_proxy_does_not_reach_ffmpeg() {
     let (_dir, path) = fake_yt_dlp(&printing(LIVE_JSON));
     let query = QueryType::Phrase("lofi radio".to_owned());
-    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap_err();
+    let err = resolve_with(
+        &with_proxy(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, YoutubeError::LiveThroughProxy), "{err:?}");
     assert_eq!(
         err.to_string(),
@@ -1261,14 +1406,20 @@ async fn a_live_stream_is_refused_when_the_proxy_does_not_reach_ffmpeg() {
     );
     let http = with_proxy_url(&path, "http://127.0.0.1:8080");
     assert!(
-        resolve_with(&http, &query, LIMIT, Clients::Default)
+        resolve_with(&http, &query, SearchKind::Track, LIMIT, Clients::Default)
             .await
             .is_ok()
     );
     assert!(
-        resolve_with(&config(&path), &query, LIMIT, Clients::Default)
-            .await
-            .is_ok()
+        resolve_with(
+            &config(&path),
+            &query,
+            SearchKind::Track,
+            LIMIT,
+            Clients::Default
+        )
+        .await
+        .is_ok()
     );
 }
 
@@ -1279,18 +1430,30 @@ async fn a_playlist_leaves_its_live_streams_out_behind_such_a_proxy() {
         Url::parse("https://www.youtube.com/playlist?list=PLx0sYbCqOb8TBPRdmBHs5Iftvv9TPboYG")
             .unwrap();
     let query = QueryType::Link(link);
-    let found = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap();
+    let found = resolve_with(
+        &with_proxy(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap();
     let titles: Vec<&str> = found
         .tracks
         .iter()
         .map(|track| track.title.as_str())
         .collect();
     assert_eq!(titles, ["Get Lucky"]);
-    let found = resolve_with(&config(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap();
+    let found = resolve_with(
+        &config(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap();
     assert_eq!(found.tracks.len(), 2);
 }
 
@@ -1378,9 +1541,15 @@ async fn a_playlist_of_live_and_upcoming_streams_gives_the_first_refusal() {
         ]}"#,
     ));
     let query = QueryType::Phrase("radio".to_owned());
-    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
-        .await
-        .unwrap_err();
+    let err = resolve_with(
+        &with_proxy(&path),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+        Clients::Default,
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(err, YoutubeError::LiveThroughProxy), "{err:?}");
 }
 
@@ -1395,8 +1564,174 @@ async fn an_upcoming_video_is_not_retried() {
             "echo 'ERROR: [youtube] jfKfPfyJRdk: {reason}' >&2; exit 1"
         )));
         let query = QueryType::Phrase("x".to_owned());
-        let result = resolve(&config(&path), &query, LIMIT).await;
+        let result = resolve(&config(&path), &query, SearchKind::Track, LIMIT).await;
         assert!(matches!(result, Err(YoutubeError::Upcoming)), "{result:?}");
         assert_eq!(runs(&dir).len(), 1, "{reason}");
+    }
+}
+
+const ALBUM_SEARCH_JSON: &str = r#"{"_type": "playlist", "id": "random access memories", "entries": [
+    {"_type": "url", "id": "UCNfwT9xv00lNZ7P6J6YhjrQ", "title": null},
+    {"_type": "url", "id": "MPREb_K8q/WMWVqXGi", "title": null},
+    {"_type": "url", "id": "MPREb_K8qWMWVqXGi", "title": null}
+]}"#;
+
+const ALBUM_JSON: &str = r#"{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c",
+    "title": "Album - Random Access Memories", "playlist_count": 13, "entries": [
+    {"id": "zKSsP2084nU", "title": "Give Life Back to Music", "channel": "Daft Punk"},
+    {"id": "_vOcbrUsmjM", "title": "The Game of Love", "channel": " "}
+]}"#;
+
+const PLAYLIST_SEARCH_JSON: &str = r#"{"_type": "playlist", "id": "chill evening", "entries": [
+    {"_type": "url", "id": "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "title": "Mix"},
+    {"_type": "url", "id": "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP", "title": "Evening"}
+]}"#;
+
+const PLAYLIST_JSON: &str = r#"{"_type": "playlist", "id": "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP",
+    "title": "Album - Evening Chill", "playlist_count": 40, "entries": [
+    {"id": "5NV6Rdv1a3I", "title": "Get Lucky", "channel": "Daft Punk"}
+]}"#;
+
+fn answering(search: &str, list: &str) -> String {
+    logged(&format!(
+        r#"for arg; do target=$arg; done
+case $target in
+    *search*|*results*) cat <<'JSON'
+{search}
+JSON
+    ;;
+    *) cat <<'JSON'
+{list}
+JSON
+    ;;
+esac"#
+    ))
+}
+
+async fn search(path: &Path, phrase: &str, kind: SearchKind) -> Result<Found, YoutubeError> {
+    let query = QueryType::Phrase(phrase.to_owned());
+    resolve(&config(path), &query, kind, LIMIT).await
+}
+
+#[tokio::test]
+async fn an_album_search_opens_the_first_album_found() {
+    let (dir, path) = fake_yt_dlp(&answering(ALBUM_SEARCH_JSON, ALBUM_JSON));
+    let found = search(&path, "random access memories", SearchKind::Album)
+        .await
+        .unwrap();
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(
+        runs[0].contains(
+            "--playlist-items 1:5 -- https://music.youtube.com/search?q=random+access+memories#albums"
+        ),
+        "{}",
+        runs[0]
+    );
+    assert!(
+        runs[1].contains(
+            "--playlist-items 1:100 -- https://music.youtube.com/browse/MPREb_K8qWMWVqXGi"
+        ),
+        "{}",
+        runs[1]
+    );
+    assert_eq!(
+        found.playlist,
+        Some(Playlist {
+            title: "Random Access Memories".to_owned(),
+            total: Some(13),
+        })
+    );
+    let names: Vec<String> = found
+        .tracks
+        .iter()
+        .map(|track| track.display_name().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        ["Daft Punk - Give Life Back to Music", "The Game of Love"]
+    );
+}
+
+#[tokio::test]
+async fn a_playlist_search_skips_mixes() {
+    let (dir, path) = fake_yt_dlp(&answering(PLAYLIST_SEARCH_JSON, PLAYLIST_JSON));
+    let found = search(&path, "chill evening", SearchKind::Playlist)
+        .await
+        .unwrap();
+    let runs = runs(&dir);
+    assert!(
+        runs[0].contains(
+            "-- https://www.youtube.com/results?search_query=chill+evening&sp=EgIQAw%3D%3D"
+        ),
+        "{}",
+        runs[0]
+    );
+    assert!(
+        runs[1].ends_with(
+            "-- https://www.youtube.com/playlist?list=PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP"
+        ),
+        "{}",
+        runs[1]
+    );
+    assert_eq!(found.playlist.unwrap().title, "Album - Evening Chill");
+    assert_eq!(found.tracks, [track("5NV6Rdv1a3I", "Get Lucky")]);
+}
+
+#[tokio::test]
+async fn a_search_without_a_usable_result_finds_nothing() {
+    for (json, kind) in [
+        (r#"{"_type": "playlist", "entries": []}"#, SearchKind::Album),
+        (PLAYLIST_SEARCH_JSON, SearchKind::Album),
+        (
+            r#"{"_type": "playlist", "entries": [{"id": "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs"}, {"id": "PL/x"}]}"#,
+            SearchKind::Playlist,
+        ),
+    ] {
+        let (dir, path) = fake_yt_dlp(&answering(json, ALBUM_JSON));
+        let result = search(&path, "x", kind).await;
+        assert!(matches!(result, Err(YoutubeError::NoResults)), "{result:?}");
+        assert_eq!(runs(&dir).len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_link_ignores_the_search_kind() {
+    let (dir, path) = fake_yt_dlp(&answering(ALBUM_SEARCH_JSON, PLAYLIST_JSON));
+    let url =
+        Url::parse("https://www.youtube.com/playlist?list=PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP")
+            .unwrap();
+    let found = resolve(
+        &config(&path),
+        &QueryType::Link(url),
+        SearchKind::Album,
+        LIMIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(runs(&dir).len(), 1);
+    assert_eq!(found.tracks.len(), 1);
+}
+
+#[test]
+fn an_album_playlist_title_gives_the_album_name() {
+    for (title, name) in [
+        ("Album - Discovery", "Discovery"),
+        ("EP - Alive 1997", "Alive 1997"),
+        ("Single - One More Time", "One More Time"),
+        ("Homework", "Homework"),
+    ] {
+        let json = format!(
+            r#"{{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c", "title": "{title}",
+            "entries": [{{"id": "5NV6Rdv1a3I", "title": "Get Lucky"}}]}}"#
+        );
+        assert_eq!(
+            parse_output(json.as_bytes())
+                .unwrap()
+                .playlist
+                .unwrap()
+                .title,
+            name
+        );
     }
 }

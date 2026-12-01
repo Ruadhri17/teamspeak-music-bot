@@ -10,7 +10,7 @@ use crate::{
     chat,
     commands::Command,
     permissions::{self, Role},
-    sources::{QueryType, SearchKind, TrackRef},
+    sources::TrackRef,
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
 };
 
@@ -44,22 +44,17 @@ impl Bot {
             return Some("send !bot config to me in a private message".to_string());
         }
         match command {
-            // Links carry their own type, so the flags only matter for a phrase.
             Command::Add {
-                query: QueryType::Phrase(_),
-                kind: SearchKind::Album | SearchKind::Playlist,
-                ..
-            } => Some(
-                "searching for albums and playlists is not supported yet, add a playlist link instead"
-                    .to_string(),
-            ),
-            Command::Add { query, source, .. } => {
+                query,
+                kind,
+                source,
+            } => {
                 // Refused at once: after the lookup it would be refused anyway, and a lookup
                 // can be a yt-dlp run of several seconds of CPU on a small server.
                 if let Some(full) = self.player.queue_full() {
                     return Some(full.to_string());
                 }
-                self.add(query, source, reply_to);
+                self.add(query, kind, source, reply_to);
                 None
             }
             Command::Pause => {

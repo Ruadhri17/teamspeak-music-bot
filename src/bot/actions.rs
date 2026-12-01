@@ -25,7 +25,7 @@ use crate::{
     chat,
     config::{EventVolume, Sound, YoutubeConfig},
     events::{Action, Trigger},
-    sources::{Location, QueryType, TrackRef, youtube},
+    sources::{Location, QueryType, SearchKind, TrackRef, youtube},
     teamspeak::{ReplyTo, TeamspeakRequest},
     template::{Placeholder, Template},
 };
@@ -277,9 +277,14 @@ impl Bot {
 
 /// One video from a link. A playlist gives its first video.
 async fn find_sound(youtube: &YoutubeConfig, url: Url) -> Result<TrackRef, String> {
-    let found = youtube::resolve(youtube, &QueryType::Link(url), NonZeroUsize::MIN)
-        .await
-        .map_err(|err| err.to_string())?;
+    let found = youtube::resolve(
+        youtube,
+        &QueryType::Link(url),
+        SearchKind::Track,
+        NonZeroUsize::MIN,
+    )
+    .await
+    .map_err(|err| err.to_string())?;
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first video plays");
     }
