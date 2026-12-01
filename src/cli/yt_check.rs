@@ -17,7 +17,7 @@ use crate::{
     process::Stopper,
     secrets::{Proxy, Secrets},
     sources::{
-        Location, QueryType, parse_query,
+        Location, QueryType, SearchKind, parse_query,
         youtube::{self, Clients, VideoId},
     },
 };
@@ -146,7 +146,14 @@ async fn check_path(
     let youtube = config.sources.youtube.clone();
     let start = Instant::now();
     // Only the first video is played, so a playlist is not listed further.
-    let found = youtube::resolve_with(&youtube, query, NonZeroUsize::MIN, clients).await?;
+    let found = youtube::resolve_with(
+        &youtube,
+        query,
+        SearchKind::Track,
+        NonZeroUsize::MIN,
+        clients,
+    )
+    .await?;
     if let Some(playlist) = &found.playlist {
         let total = playlist
             .total

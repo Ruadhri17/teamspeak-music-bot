@@ -11,7 +11,7 @@ use crate::{
     chat,
     config::{SourceKind, SourcesConfig},
     player::Enqueued,
-    sources::{Found, QueryType, link_source, local, music_dir, youtube},
+    sources::{Found, QueryType, SearchKind, link_source, local, music_dir, youtube},
     teamspeak::ReplyTo,
 };
 
@@ -30,7 +30,13 @@ impl Bot {
     /// `!song add`. Starts the lookup, `lookup_done` queues the track in the order of the commands.
     /// The lookup waits for a free slot first, so a burst of commands starts at most
     /// `sources.max_parallel_lookups` processes. A waiting lookup is only a sleeping task.
-    pub(super) fn add(&mut self, query: QueryType, source: Option<SourceKind>, reply_to: ReplyTo) {
+    pub(super) fn add(
+        &mut self,
+        query: QueryType,
+        kind: SearchKind,
+        source: Option<SourceKind>,
+        reply_to: ReplyTo,
+    ) {
         // The config of now, shared, also while the lookup waits for its slot.
         let config = self.config();
         let slots = Arc::clone(&self.lookup_slots);
@@ -39,7 +45,7 @@ impl Bot {
             .spawn(async move {
                 // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                resolve(&config.sources, query, source).await
+                resolve(&config.sources, query, kind, source).await
             })
             .id();
         self.pending.push_back(Pending {
@@ -101,12 +107,13 @@ impl Bot {
     }
 }
 
-/// Turns a query into a track. The source is the one given with `--source`, else the
-/// service of a link, else `sources.default`: the default is for search phrases, a link
-/// says where it is from.
+/// Turns a query into a track, or the tracks of an album or a playlist. The source is the
+/// one given with `--source`, else the service of a link, else `sources.default`: the
+/// default is for search phrases, a link says where it is from.
 async fn resolve(
     sources: &SourcesConfig,
     query: QueryType,
+    kind: SearchKind,
     source: Option<SourceKind>,
 ) -> Result<Found, String> {
     let link = match &query {
@@ -117,10 +124,16 @@ async fn resolve(
         SourceKind::Tidal | SourceKind::Spotify | SourceKind::Soundcloud => {
             Err("this source is not supported yet".to_string())
         }
-        SourceKind::Youtube => youtube::resolve(&sources.youtube, &query, sources.max_playlist_len)
-            .await
-            .map_err(|err| err.to_string()),
+        SourceKind::Youtube => {
+            youtube::resolve(&sources.youtube, &query, kind, sources.max_playlist_len)
+                .await
+                .map_err(|err| err.to_string())
+        }
         SourceKind::Local => match query {
+            // TODO: an album is a subdirectory of `music_dir`.
+            QueryType::Phrase(_) if kind != SearchKind::Track => {
+                Err("the local source has no albums or playlists yet".to_string())
+            }
             QueryType::Phrase(path) => {
                 let track =
                     local::resolve(music_dir(sources)?, &path).map_err(|err| err.to_string())?;

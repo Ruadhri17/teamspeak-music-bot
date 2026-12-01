@@ -23,11 +23,27 @@ use crate::{
     config::YoutubeConfig,
     process::{self, Stopper, TermOnDrop},
     secrets::Proxy,
-    sources::{Found, Location, Playlist, QueryType, TrackRef, cookies::CookieCopy},
+    sources::{Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy},
 };
 
 const YT_VIDEO_URL: &str = "https://www.youtube.com/watch?v=";
 const YT_PLAYLIST_URL: &str = "https://www.youtube.com/playlist?list=";
+const YT_SEARCH_URL: &str = "https://www.youtube.com/results";
+/// The `sp` of a YouTube search that finds only playlists.
+const YT_PLAYLISTS_FILTER: &str = "EgIQAw==";
+const YTM_SEARCH_URL: &str = "https://music.youtube.com/search";
+const YTM_BROWSE_URL: &str = "https://music.youtube.com/browse/";
+/// How many results of an album or playlist search are read, the first usable one wins.
+const SEARCH_RESULTS: NonZeroUsize = NonZeroUsize::new(5).expect("not zero");
+/// The start of the ID of an album on YouTube Music, it opens as the album's playlist.
+const ALBUM_BROWSE_ID: &str = "MPREb_";
+/// The start of the ID of the playlist YouTube makes for an album. Its entries are the
+/// tracks, each from the channel of its artist.
+const ALBUM_PLAYLIST_ID: &str = "OLAK5uy_";
+/// The start of the ID of a mix, a playlist YouTube makes for each viewer.
+const MIX_ID: &str = "RD";
+/// What YouTube puts before the name in the title of an album playlist.
+const ALBUM_TITLE_PREFIXES: [&str; 3] = ["Album - ", "EP - ", "Single - "];
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// The first with the preferred clients, the rest with the `yt-dlp` defaults.
 const OPEN_ATTEMPTS: u32 = 3;
@@ -151,7 +167,7 @@ pub fn parse_link(url: &Url) -> Result<YoutubeLink, LinkError> {
         (_, Some("shorts" | "embed" | "live"), Some(id)) => Cow::Borrowed(id),
         (_, Some("playlist"), _) => {
             let id = query_value(url, "list").ok_or(LinkError::NoPlaylist)?;
-            if id.starts_with("RD") {
+            if id.starts_with(MIX_ID) {
                 return Err(LinkError::MixNotSupported);
             }
             return Ok(YoutubeLink::Playlist(id.parse()?));
@@ -190,35 +206,47 @@ pub enum YoutubeError {
     Upcoming,
 }
 
-/// Finds the track or the playlist, first with `player_clients`, then with the `yt-dlp`
-/// defaults if that fails. A playlist gives at most `max_playlist_len` tracks.
+/// Finds the track, the album or the playlist, first with `player_clients`, then with the
+/// `yt-dlp` defaults if that fails. A playlist or an album gives at most
+/// `max_playlist_len` tracks. `kind` matters only for a phrase, a link says what it is.
 pub async fn resolve(
     config: &YoutubeConfig,
     query: &QueryType,
+    kind: SearchKind,
     max_playlist_len: NonZeroUsize,
 ) -> Result<Found, YoutubeError> {
-    match resolve_with(config, query, max_playlist_len, Clients::Preferred).await {
+    match resolve_with(config, query, kind, max_playlist_len, Clients::Preferred).await {
         Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
             warn!("yt-dlp lookup failed with the preferred clients, retrying with its defaults");
-            resolve_with(config, query, max_playlist_len, Clients::Default).await
+            resolve_with(config, query, kind, max_playlist_len, Clients::Default).await
         }
         result => result,
     }
 }
 
 /// One lookup with the given clients, no retry. For `yt-check`, which tests each path on its own.
+/// An album or a playlist phrase takes two `yt-dlp` runs: the search, then the list it found.
 pub async fn resolve_with(
     config: &YoutubeConfig,
     query: &QueryType,
+    kind: SearchKind,
     max_playlist_len: NonZeroUsize,
     clients: Clients,
 ) -> Result<Found, YoutubeError> {
-    let (target, limit) = match query {
-        QueryType::Link(url) => match parse_link(url)? {
+    let (target, limit) = match (query, kind) {
+        (QueryType::Link(url), _) => match parse_link(url)? {
             YoutubeLink::Video(video_id) => (video_id.url(), None),
             YoutubeLink::Playlist(playlist_id) => (playlist_id.url(), Some(max_playlist_len)),
         },
-        QueryType::Phrase(phrase) => (format!("ytsearch1:{phrase}"), None),
+        (QueryType::Phrase(phrase), SearchKind::Track) => (format!("ytsearch1:{phrase}"), None),
+        (QueryType::Phrase(phrase), SearchKind::Album) => {
+            let found = search_list(config, phrase, ListSearch::Album, clients).await?;
+            (found, Some(max_playlist_len))
+        }
+        (QueryType::Phrase(phrase), SearchKind::Playlist) => {
+            let found = search_list(config, phrase, ListSearch::Playlist, clients).await?;
+            (found, Some(max_playlist_len))
+        }
     };
     let json = lookup(config, &target, limit, clients).await?;
     let live = match &config.proxy {
@@ -226,14 +254,73 @@ pub async fn resolve_with(
         _ => Live::Allowed,
     };
     let mut found = parse(&json, live)?;
-    // Only a playlist link has a limit, and it keeps its playlist even with one video.
+    // Only a list has a limit, and it keeps its playlist even with one video.
     if limit.is_none() {
         found.playlist = None;
-    }
-    if matches!(query, QueryType::Phrase(_)) {
         found.tracks.truncate(1);
     }
     Ok(found)
+}
+
+/// What `search_list` looks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ListSearch {
+    Album,
+    Playlist,
+}
+
+/// The URL of the first album or playlist a search for `phrase` finds. Mixes are skipped,
+/// see `LinkError::MixNotSupported`.
+async fn search_list(
+    config: &YoutubeConfig,
+    phrase: &str,
+    kind: ListSearch,
+    clients: Clients,
+) -> Result<String, YoutubeError> {
+    let search = search_url(phrase, kind);
+    let json = lookup(config, search.as_str(), Some(SEARCH_RESULTS), clients).await?;
+    let results: SearchResults = serde_json::from_slice(&json).map_err(YoutubeError::Json)?;
+    results
+        .entries
+        .iter()
+        .find_map(|result| list_url(&result.id, kind))
+        .ok_or(YoutubeError::NoResults)
+}
+
+/// A YouTube search for playlists, or a YouTube Music search for albums.
+fn search_url(phrase: &str, kind: ListSearch) -> Url {
+    match kind {
+        ListSearch::Album => {
+            let mut url = Url::parse_with_params(YTM_SEARCH_URL, [("q", phrase)])
+                .expect("a valid constant URL");
+            url.set_fragment(Some("albums"));
+            url
+        }
+        ListSearch::Playlist => Url::parse_with_params(
+            YT_SEARCH_URL,
+            [("search_query", phrase), ("sp", YT_PLAYLISTS_FILTER)],
+        )
+        .expect("a valid constant URL"),
+    }
+}
+
+/// The URL to open for the ID of a search result, `None` for an ID of another kind. The ID
+/// is checked like any other, the output of `yt-dlp` is not trusted.
+fn list_url(id: &str, kind: ListSearch) -> Option<String> {
+    match kind {
+        ListSearch::Album => (id.starts_with(ALBUM_BROWSE_ID) && is_id(id, 2..=64))
+            .then(|| format!("{YTM_BROWSE_URL}{id}")),
+        ListSearch::Playlist if id.starts_with(MIX_ID) => None,
+        ListSearch::Playlist => id.parse::<PlaylistId>().ok().map(|id| id.url()),
+    }
+}
+
+/// The name of an album from the title of its playlist.
+fn album_name(title: &str) -> &str {
+    ALBUM_TITLE_PREFIXES
+        .iter()
+        .find_map(|prefix| title.strip_prefix(prefix))
+        .unwrap_or(title)
 }
 
 /// One `yt-dlp` run that prints JSON about `target`, a playlist cut to `limit` entries.
@@ -409,6 +496,8 @@ enum Output {
     /// A playlist, or a `ytsearch1:` search that is empty when nothing was found.
     Playlist {
         #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
         title: Option<String>,
         /// The whole playlist, `entries` holds at most the requested part of it.
         #[serde(default)]
@@ -432,6 +521,29 @@ struct Entry {
     /// The performers of `track`.
     #[serde(default)]
     artists: Option<Vec<String>>,
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+/// The results of an album or playlist search, see `search_list`.
+#[derive(Deserialize)]
+struct SearchResults {
+    #[serde(default)]
+    entries: Vec<SearchResult>,
+}
+
+#[derive(Deserialize)]
+struct SearchResult {
+    id: String,
+}
+
+/// Where the entries of a playlist come from, see `Entry::into_track`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum List {
+    /// A video, a search, or a playlist anyone made.
+    Other,
+    /// The playlist YouTube makes for an album.
+    Album,
 }
 
 /// `live_status` of `yt-dlp`, only the values the bot acts on.
@@ -465,13 +577,15 @@ impl Entry {
     }
 
     /// The artist and the track when YouTube gives both, otherwise the whole title. The
-    /// channel is never taken as the artist, it may be a label or a lyrics channel.
-    fn into_track(self) -> Result<TrackRef, InvalidId> {
+    /// channel is the artist only in an album, elsewhere it may be a label or a lyrics
+    /// channel.
+    fn into_track(self, list: List) -> Result<TrackRef, InvalidId> {
         let Entry {
             id,
             title,
             track,
             artists,
+            channel,
             ..
         } = self;
         let artist = artists
@@ -482,6 +596,9 @@ impl Entry {
             .join(", ");
         let (title, artist) = match track {
             Some(track) if !track.trim().is_empty() && !artist.is_empty() => (track, Some(artist)),
+            _ if list == List::Album => {
+                (title, channel.filter(|channel| !channel.trim().is_empty()))
+            }
             _ => (title, None),
         };
         Ok(TrackRef {
@@ -499,20 +616,30 @@ pub(super) fn parse_output(json: &[u8]) -> Result<Found, YoutubeError> {
 }
 
 /// The id is checked again, the output of `yt-dlp` is not trusted.
-/// A playlist shape always gives `playlist`, `resolve_with` drops it for a search.
+/// A playlist shape always gives `playlist`, `resolve_with` drops it for a track search.
 /// Streams that have not started, and with `Live::Refused` live streams, are left out of a
 /// playlist and refused as a video. A playlist of only those gives the refusal of the first.
 fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
     let found = match serde_json::from_slice(json).map_err(YoutubeError::Json)? {
         Output::Video(entry) => match entry.refusal(live) {
             Some(refusal) => return Err(refusal),
-            None => Found::track(entry.into_track()?),
+            None => Found::track(entry.into_track(List::Other)?),
         },
         Output::Playlist {
+            id,
             title,
             playlist_count,
             entries,
         } => {
+            let list = match id {
+                Some(id) if id.starts_with(ALBUM_PLAYLIST_ID) => List::Album,
+                _ => List::Other,
+            };
+            let title = title.unwrap_or_default();
+            let title = match list {
+                List::Album => album_name(&title).to_owned(),
+                List::Other => title,
+            };
             let all = entries.len();
             let mut first_refusal = None;
             let mut tracks = Vec::with_capacity(all);
@@ -521,7 +648,7 @@ fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
                     Some(refusal) => {
                         first_refusal.get_or_insert(refusal);
                     }
-                    None => tracks.push(entry.into_track()?),
+                    None => tracks.push(entry.into_track(list)?),
                 }
             }
             if let Some(refusal) = first_refusal {
@@ -536,7 +663,7 @@ fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
             Found {
                 tracks,
                 playlist: Some(Playlist {
-                    title: title.unwrap_or_default(),
+                    title,
                     total: playlist_count,
                 }),
             }

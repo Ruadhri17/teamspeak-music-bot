@@ -231,6 +231,22 @@ async fn an_explicit_source_wins_over_the_link() {
 }
 
 #[tokio::test]
+async fn the_local_source_has_no_albums_or_playlists() {
+    let mut h = local_by_default();
+    for text in [
+        "!song add --album abba gold",
+        "!song add --playlist summer hits",
+    ] {
+        assert_eq!(
+            h.add_outbox(text).await,
+            on_channel("the local source has no albums or playlists yet"),
+            "{text}"
+        );
+    }
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
 async fn a_link_from_an_unknown_service_goes_to_the_default_source() {
     let mut h = local_by_default();
     let outbox = h.add_outbox("!song add https://example.com/song").await;
@@ -238,4 +254,26 @@ async fn a_link_from_an_unknown_service_goes_to_the_default_source() {
         outbox,
         on_channel("the local source takes a path, not a link")
     );
+}
+
+const ALBUM: &str = r#"
+for arg; do target=$arg; done
+case $target in
+    *search*) printf '{"_type": "playlist", "entries": [{"id": "MPREb_K8qWMWVqXGi"}]}' ;;
+    *) printf '{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c", "title": "Album - Discovery", "entries": [{"id": "aaaaaaaaaaa", "title": "One More Time", "channel": "Daft Punk"}, {"id": "bbbbbbbbbbb", "title": "Aerodynamic", "channel": "Daft Punk"}]}' ;;
+esac
+"#;
+
+#[tokio::test]
+async fn an_album_search_adds_the_album() {
+    let mut h = Harness::with_yt_dlp(ALBUM);
+    assert_eq!(
+        h.add_outbox("!song add --album discovery").await,
+        on_channel("added 2 songs from Discovery")
+    );
+    assert_eq!(
+        h.send("!song current").as_deref(),
+        Some("Daft Punk - One More Time")
+    );
+    assert_eq!(h.queued().len(), 1);
 }
