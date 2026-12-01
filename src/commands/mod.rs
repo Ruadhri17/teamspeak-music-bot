@@ -72,7 +72,7 @@ const CONFIG_HELP: &str = "\
 Available commands:
 !bot config list [section] - show the settings
 !bot config get <section.key> - show one setting
-!bot config set <section.key> <value> - change a setting (not available yet)
+!bot config set <section.key> <value> - change a setting and save it
 !bot config reload - read the config file again";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

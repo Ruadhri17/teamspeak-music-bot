@@ -4,7 +4,7 @@
 use std::{
     fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -65,6 +65,12 @@ pub fn read_private(path: &Path) -> Result<Option<String>, FileError> {
 /// Writes `contents` atomically with mode `0600`. Missing parent directories are created
 /// with mode `0700`, existing ones are left as they are.
 pub fn write_private(path: &Path, contents: &str) -> Result<(), FileError> {
+    write_atomic(path, contents, 0o600)
+}
+
+/// Writes `contents` atomically with `mode`: a temp file in the same directory, renamed over
+/// `path`. Missing parent directories are created with mode `0700`.
+pub fn write_atomic(path: &Path, contents: &str, mode: u32) -> Result<(), FileError> {
     let write_error = |source| FileError::Write {
         path: path.to_path_buf(),
         source,
@@ -99,7 +105,7 @@ pub fn write_private(path: &Path, contents: &str) -> Result<(), FileError> {
         Err(err) => return Err(write_error(err)),
     }
 
-    let result = write_temp(&temp, contents).and_then(|()| fs::rename(&temp, path));
+    let result = write_temp(&temp, contents, mode).and_then(|()| fs::rename(&temp, path));
     if result.is_err() {
         // Best effort cleanup, the original error is the one worth reporting.
         let _ = fs::remove_file(&temp);
@@ -112,13 +118,15 @@ pub fn write_private(path: &Path, contents: &str) -> Result<(), FileError> {
         .map_err(write_error)
 }
 
-/// Created with `0600` from the start, so the contents are never readable by others.
-fn write_temp(path: &Path, contents: &str) -> io::Result<()> {
+/// Created with `mode` from the start, the contents are never more readable than `mode`.
+/// The mode is set again after the umask, which may have taken bits away.
+fn write_temp(path: &Path, contents: &str, mode: u32) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(mode)
         .open(path)?;
+    file.set_permissions(fs::Permissions::from_mode(mode))?;
     file.write_all(contents.as_bytes())?;
     file.sync_all()
 }

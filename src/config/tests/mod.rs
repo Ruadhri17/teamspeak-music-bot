@@ -1,3 +1,4 @@
+mod edit;
 mod keys;
 mod location;
 mod model;

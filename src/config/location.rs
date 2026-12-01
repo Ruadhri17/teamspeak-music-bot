@@ -6,7 +6,32 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Config, ConfigError, ConfigResult, Sound, Trigger, validate::validate};
+use super::{
+    Config, ConfigError, ConfigResult, Sound, Trigger, edit,
+    keys::{self, Change},
+    validate::validate,
+};
+use crate::secrets::file::{FileError, write_atomic};
+
+/// The mode of a config file the bot writes: the owner and its group read it.
+const CONFIG_MODE: u32 = 0o640;
+
+/// Why `!bot config set` changed nothing. Shown on the chat to an admin.
+#[derive(Debug, thiserror::Error)]
+pub enum SetError {
+    #[error("there is no key {0}")]
+    Unknown(String),
+    #[error("{0} is a section, set one of its keys")]
+    Section(String),
+    #[error(
+        "{0} names a file or a program, change it in the config file and use !bot config reload"
+    )]
+    FileOnly(String),
+    #[error("{key} cannot be set: {reason}")]
+    Edit { key: String, reason: String },
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+}
 
 /// Commented template written by `tsmusic init`. Path is relative to this source file.
 pub const TEMPLATE: &str = include_str!("../../config.example.toml");
@@ -75,7 +100,57 @@ impl ConfigLocation {
 
     /// Reads, parses and validates the file. Resolves relative paths.
     pub fn load(&self) -> ConfigResult<Config> {
-        let content = fs::read(&self.file_path).map_err(|source| match source.kind() {
+        self.parse(&self.read()?)
+    }
+
+    /// `!bot config set`: the file read again with `key` set to `value` and checked like a
+    /// load, the new text for `save` and its config. `key` may be one level inside a value,
+    /// like `events.on_idle.move_to.channel`. Keys of `Change::FileOnly` are refused. When
+    /// no reading of `value` (see `edit::values`) fits, the error is the first that is not
+    /// a type mismatch.
+    pub fn set(&self, key: &str, value: &str) -> Result<(String, Config), SetError> {
+        match keys::find(key) {
+            Some((found, _)) if found.change == Change::FileOnly => {
+                return Err(SetError::FileOnly(key.to_owned()));
+            }
+            // `toml_edit` leaves a table inside an inline table out of the file.
+            Some((_, name)) if key[name.len()..].matches('.').count() > 1 => {
+                return Err(SetError::Unknown(key.to_owned()));
+            }
+            Some(_) => {}
+            None if keys::is_section(key) => return Err(SetError::Section(key.to_owned())),
+            None => return Err(SetError::Unknown(key.to_owned())),
+        }
+        let text = self.read()?;
+        let mut errors = Vec::new();
+        for candidate in edit::values(value) {
+            let edited = edit::set(&text, key, candidate).map_err(|reason| SetError::Edit {
+                key: key.to_owned(),
+                reason,
+            })?;
+            match self.parse(&edited) {
+                Ok(config) => return Ok((edited, config)),
+                Err(err) => errors.push(err),
+            }
+        }
+        let shown = errors
+            .iter()
+            .position(|err| !is_type_mismatch(err))
+            .unwrap_or(0);
+        Err(errors
+            .into_iter()
+            .nth(shown)
+            .expect("values gives at least the text")
+            .into())
+    }
+
+    /// Writes `text`, from `set`, over the file atomically with mode `0640`.
+    pub fn save(&self, text: &str) -> Result<(), FileError> {
+        write_atomic(&self.file_path, text, CONFIG_MODE)
+    }
+
+    fn read(&self) -> ConfigResult<String> {
+        fs::read_to_string(&self.file_path).map_err(|source| match source.kind() {
             io::ErrorKind::NotFound => ConfigError::NotFound {
                 path: self.file_path.clone(),
             },
@@ -83,13 +158,15 @@ impl ConfigLocation {
                 path: self.file_path.clone(),
                 source,
             },
-        })?;
+        })
+    }
 
-        let mut config: Config =
-            toml::from_slice(&content).map_err(|source| ConfigError::Parse {
-                path: self.file_path.clone(),
-                source,
-            })?;
+    /// Parses and validates `content`, resolves relative paths.
+    fn parse(&self, content: &str) -> ConfigResult<Config> {
+        let mut config: Config = toml::from_str(content).map_err(|source| ConfigError::Parse {
+            path: self.file_path.clone(),
+            source,
+        })?;
 
         validate(&config).map_err(|source| ConfigError::Invalid {
             path: self.file_path.clone(),
@@ -137,11 +214,9 @@ impl ConfigLocation {
             self.resolve(path);
         }
     }
+}
 
-    // TODO:
-    // - `set(&self, key, value)`: read the file from disk, change one key with `toml_edit`,
-    //   validate the whole config, write it atomically with the helper of `secrets::file`
-    //   generalised for the file mode (one atomic write in the bot, not two).
-    // - `reload(&self, current)` (SIGHUP, `!bot config reload`): `load` + diff against `current`,
-    //   keep the old config on error.
+/// A value of another type than the key takes, like a number for a name.
+fn is_type_mismatch(err: &ConfigError) -> bool {
+    matches!(err, ConfigError::Parse { source, .. } if source.message().starts_with("invalid type"))
 }
