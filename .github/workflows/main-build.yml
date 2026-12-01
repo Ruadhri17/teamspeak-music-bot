@@ -69,12 +69,27 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       TAG: main-build
     steps:
+      # A run that waited while main moved on publishes nothing: the run of the newer
+      # commit does. GitHub also refuses the tag on an older commit when the workflow
+      # files changed since then (HTTP 403, the token may not touch workflows).
+      - name: Check that this is still the newest commit
+        id: newest
+        run: |
+          head="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "publish=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "main is at $head now, its own run publishes"
+          fi
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.newest.outputs.publish == 'true'
         with:
           path: dist
           merge-multiple: true
 
       - name: Write VERSION and SHA256SUMS
+        if: steps.newest.outputs.publish == 'true'
         working-directory: dist
         run: |
           printf '%s\n' "$VERSION" >VERSION
@@ -82,6 +97,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Point the tag at this commit
+        if: steps.newest.outputs.publish == 'true'
         run: |
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
@@ -92,6 +108,7 @@ jobs:
       # The binaries go first, SHA256SUMS next and VERSION last: whoever sees the new
       # VERSION finds the files it describes.
       - name: Replace the files of the release
+        if: steps.newest.outputs.publish == 'true'
         working-directory: dist
         run: |
           notes="The newest build of main, $VERSION from $GITHUB_SHA. Not a release: it is not tested like one. Install it with \`sudo tsmusic update --channel main\`, see docs/install.md."
