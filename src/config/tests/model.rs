@@ -225,6 +225,7 @@ fn sound_takes_a_file_or_a_link() {
             "/srv/sounds/bye.ogg",
             Sound::File("/srv/sounds/bye.ogg".into()),
         ),
+        (" goodbye.wav ", Sound::File("goodbye.wav".into())),
         (
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             Sound::Link(

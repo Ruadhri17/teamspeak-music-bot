@@ -134,12 +134,10 @@ impl Secrets {
         toml::from_str(text).map_err(|err| {
             let line = file::error_line(text, &err);
             // Only our own messages are shown, other `toml` messages may quote the value.
-            let location = match [EMPTY, proxy::INVALID]
-                .into_iter()
-                .find(|own| err.message() == *own)
-            {
-                Some(own) => format!("{line}: {own}"),
-                None => line,
+            let location = if [EMPTY, proxy::INVALID].contains(&err.message()) {
+                format!("{line}: {}", err.message())
+            } else {
+                line
             };
             SecretsError::Parse {
                 path: path.to_path_buf(),

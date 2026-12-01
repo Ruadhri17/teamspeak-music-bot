@@ -115,7 +115,7 @@ pub fn parse_query(query: &str) -> QueryType {
         Ok(url) => Some(url).filter(|url| matches!(url.scheme(), "http" | "https")),
         Err(url::ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{query}"))
             .ok()
-            .filter(|url| url.host_str().is_some_and(is_known_host)),
+            .filter(|url| link_source(url).is_some()),
         Err(_) => None,
     };
     match url {
@@ -140,11 +140,6 @@ pub fn link_source(url: &Url) -> Option<SourceKind> {
     url.host_str()
         .filter(|host| youtube::HOSTS.contains(host))
         .map(|_| SourceKind::Youtube)
-}
-
-/// Hosts accepted in a link typed without `https://`.
-fn is_known_host(host: &str) -> bool {
-    youtube::HOSTS.contains(&host)
 }
 
 #[cfg(test)]

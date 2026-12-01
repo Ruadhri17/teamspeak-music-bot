@@ -318,3 +318,13 @@ fn the_proxy_of_the_secrets_stays_after_a_reload() {
         old.sources.youtube.proxy
     );
 }
+
+#[test]
+fn a_restart_key_keeps_its_value_at_any_depth() {
+    let mut new = full();
+    new.paths.state_dir = "/elsewhere".into();
+    new.audio.max_buffer = std::time::Duration::from_secs(20);
+    let reloaded = reload(&full(), new).unwrap();
+    assert_eq!(reloaded.restart, ["audio.max_buffer", "paths.state_dir"]);
+    assert_eq!(reloaded.config, full());
+}

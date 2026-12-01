@@ -77,10 +77,7 @@ pub fn check(command: &Command, role: Role, in_bot_channel: bool) -> Result<(), 
         Role::Admin => Ok(()),
         Role::Blocked => Err(Denied::Blocked),
         Role::User => match command {
-            Command::ConfigList { .. }
-            | Command::ConfigGet { .. }
-            | Command::ConfigSet { .. }
-            | Command::ConfigReload => Err(Denied::AdminOnly),
+            _ if command.is_config() => Err(Denied::AdminOnly),
             Command::Help(_) | Command::Ping | Command::Summon => Ok(()),
             _ if in_bot_channel => Ok(()),
             _ => Err(Denied::OtherChannel),

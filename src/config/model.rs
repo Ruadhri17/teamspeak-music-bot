@@ -172,7 +172,8 @@ pub enum Sound {
 
 impl From<String> for Sound {
     fn from(text: String) -> Self {
-        match parse_query(text.trim()) {
+        let text = text.trim();
+        match parse_query(text) {
             QueryType::Link(url) => Sound::Link(url),
             QueryType::Phrase(_) => Sound::File(text.into()),
         }

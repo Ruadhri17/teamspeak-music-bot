@@ -257,12 +257,9 @@ fn value_at<'a>(table: &'a Table, key: &str) -> Option<&'a Value> {
 
 /// Sets `key` in `to` as it is in `from`, or removes it when `from` does not have it.
 fn copy_value(from: &Table, to: &mut Table, key: &str) {
-    let parts: Vec<&str> = key.split('.').collect();
-    let Some((last, path)) = parts.split_last() else {
-        return;
-    };
+    let (path, last) = key.rsplit_once('.').unwrap_or(("", key));
     let mut table = to;
-    for part in path {
+    for part in path.split('.').filter(|part| !part.is_empty()) {
         let entry = table
             .entry(part.to_string())
             .or_insert_with(|| Value::Table(Table::new()));
@@ -276,7 +273,7 @@ fn copy_value(from: &Table, to: &mut Table, key: &str) {
             table.insert(last.to_string(), value.clone());
         }
         None => {
-            table.remove(*last);
+            table.remove(last);
         }
     }
 }
