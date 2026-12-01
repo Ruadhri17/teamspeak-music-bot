@@ -25,9 +25,9 @@ pub enum TeamspeakRequest {
     },
     /// `move_to` of an event.
     Move(Destination),
-    /// From an event, later also from `!bot config set`. Empty clears the description.
+    /// From an event or a change of the config. Empty clears the description.
     SetDescription(String),
-    /// From an event, later also from `!bot config set`.
+    /// From an event or a change of the config.
     SetNickname(String),
 }
 
