@@ -305,6 +305,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
     let old = TrackRef {
         location: Location::File(h.dir.path().join("bye.wav")),
         title: "old".into(),
+        artist: None,
     };
     h.bot
         .sound_lookups

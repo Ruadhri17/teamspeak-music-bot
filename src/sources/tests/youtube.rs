@@ -264,6 +264,7 @@ fn track(id: &str, title: &str) -> TrackRef {
     TrackRef {
         location: Location::Youtube(id.parse().unwrap()),
         title: title.to_owned(),
+        artist: None,
     }
 }
 
@@ -1291,4 +1292,111 @@ async fn a_playlist_leaves_its_live_streams_out_behind_such_a_proxy() {
         .await
         .unwrap();
     assert_eq!(found.tracks.len(), 2);
+}
+
+fn parsed(json: &str) -> TrackRef {
+    parse_output(json.as_bytes()).unwrap().tracks.remove(0)
+}
+
+#[test]
+fn a_music_track_has_its_artist_and_its_name() {
+    let track = parsed(
+        r#"{"_type": "video", "id": "wd9_QCH8Eq4", "title": "Don't Start Now",
+            "track": "Don't Start Now", "artists": ["Dua Lipa"], "channel": "Dua Lipa - Topic"}"#,
+    );
+    assert_eq!(track.title, "Don't Start Now");
+    assert_eq!(track.artist.as_deref(), Some("Dua Lipa"));
+    assert_eq!(track.display_name(), "Dua Lipa - Don't Start Now");
+}
+
+#[test]
+fn several_artists_are_joined() {
+    let track = parsed(
+        r#"{"_type": "video", "id": "wd9_QCH8Eq4", "title": "Levitating (feat. DaBaby)",
+            "track": "Levitating", "artists": ["Dua Lipa", "DaBaby"]}"#,
+    );
+    assert_eq!(track.display_name(), "Dua Lipa, DaBaby - Levitating");
+}
+
+#[test]
+fn a_video_without_a_track_keeps_its_title() {
+    for json in [
+        r#"{"_type": "video", "id": "oygrmJFKYZY", "title": "Dua Lipa - Don't Start Now (Official Music Video)", "channel": "Dua Lipa"}"#,
+        r#"{"_type": "video", "id": "oygrmJFKYZY", "title": "Dua Lipa - Don't Start Now (Official Music Video)", "artists": ["Dua Lipa"]}"#,
+        r#"{"_type": "video", "id": "oygrmJFKYZY", "title": "Dua Lipa - Don't Start Now (Official Music Video)", "track": "Don't Start Now", "artists": [" "]}"#,
+        r#"{"_type": "video", "id": "oygrmJFKYZY", "title": "Dua Lipa - Don't Start Now (Official Music Video)", "track": " ", "artists": ["Dua Lipa"]}"#,
+        r#"{"_type": "video", "id": "oygrmJFKYZY", "title": "Dua Lipa - Don't Start Now (Official Music Video)", "track": null, "artists": null, "channel": null}"#,
+    ] {
+        let track = parsed(json);
+        assert_eq!(track.artist, None, "{json}");
+        assert_eq!(
+            track.display_name(),
+            "Dua Lipa - Don't Start Now (Official Music Video)",
+            "{json}"
+        );
+    }
+}
+
+const UPCOMING_JSON: &str =
+    r#"{"_type": "video", "id": "jfKfPfyJRdk", "title": "Launch", "live_status": "is_upcoming"}"#;
+
+#[test]
+fn a_stream_that_has_not_started_is_refused() {
+    let err = parse_output(UPCOMING_JSON.as_bytes()).unwrap_err();
+    assert!(matches!(err, YoutubeError::Upcoming), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "this stream or premiere has not started yet"
+    );
+}
+
+#[test]
+fn streams_that_have_not_started_are_left_out_of_a_playlist() {
+    let found = parse_output(
+        br#"{"_type": "playlist", "title": "Mix", "entries": [
+            {"id": "jfKfPfyJRdk", "title": "Launch", "live_status": "is_upcoming"},
+            {"id": "5NV6Rdv1a3I", "title": "Get Lucky", "live_status": null}
+        ]}"#,
+    )
+    .unwrap();
+    assert_eq!(found.tracks, [track("5NV6Rdv1a3I", "Get Lucky")]);
+    let err = parse_output(
+        br#"{"_type": "playlist", "title": "Mix", "entries": [
+            {"id": "jfKfPfyJRdk", "title": "Launch", "live_status": "is_upcoming"}
+        ]}"#,
+    )
+    .unwrap_err();
+    assert!(matches!(err, YoutubeError::Upcoming), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_playlist_of_live_and_upcoming_streams_gives_the_first_refusal() {
+    let (_dir, path) = fake_yt_dlp(&printing(
+        r#"{"_type": "playlist", "title": "Mix", "entries": [
+            {"id": "jfKfPfyJRdk", "title": "Radio", "live_status": "is_live"},
+            {"id": "5NV6Rdv1a3I", "title": "Launch", "live_status": "is_upcoming"}
+        ]}"#,
+    ));
+    let query = QueryType::Phrase("radio".to_owned());
+    let err = resolve_with(&with_proxy(&path), &query, LIMIT, Clients::Default)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, YoutubeError::LiveThroughProxy), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_upcoming_video_is_not_retried() {
+    for reason in [
+        "This live event will begin in 3 hours.",
+        "Premieres in 2 days",
+        "Premiere will begin shortly",
+    ] {
+        let (dir, path) = fake_yt_dlp(&logged(&format!(
+            "echo 'ERROR: [youtube] jfKfPfyJRdk: {reason}' >&2; exit 1"
+        )));
+        let query = QueryType::Phrase("x".to_owned());
+        let result = resolve(&config(&path), &query, LIMIT).await;
+        assert!(matches!(result, Err(YoutubeError::Upcoming)), "{result:?}");
+        assert_eq!(runs(&dir).len(), 1, "{reason}");
+    }
 }

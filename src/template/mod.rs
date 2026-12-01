@@ -17,6 +17,10 @@ use serde::{Deserialize, Serialize};
 pub enum Placeholder {
     /// The song that started, as `!song current` shows it.
     Song,
+    /// The performers of the song, empty when the source does not know them.
+    Artist,
+    /// The name of the track alone when the artist is known, otherwise the whole title.
+    Track,
     /// Where the song comes from, e.g. `YouTube`.
     Source,
     /// The value of the same field in `[teamspeak]` (`nickname` or `description`).
@@ -24,12 +28,20 @@ pub enum Placeholder {
 }
 
 impl Placeholder {
-    const ALL: [Placeholder; 3] = [Placeholder::Song, Placeholder::Source, Placeholder::Default];
+    const ALL: [Placeholder; 5] = [
+        Placeholder::Song,
+        Placeholder::Artist,
+        Placeholder::Track,
+        Placeholder::Source,
+        Placeholder::Default,
+    ];
 
     /// The name between the braces.
     pub fn name(self) -> &'static str {
         match self {
             Placeholder::Song => "song",
+            Placeholder::Artist => "artist",
+            Placeholder::Track => "track",
             Placeholder::Source => "source",
             Placeholder::Default => "default",
         }
@@ -51,7 +63,10 @@ pub struct Template {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("unknown placeholder {{{0}}}, the known ones are {{song}}, {{source}} and {{default}}")]
+#[error(
+    "unknown placeholder {{{0}}}, the known ones are {{song}}, {{artist}}, {{track}}, \
+     {{source}} and {{default}}"
+)]
 pub struct UnknownPlaceholder(String);
 
 impl Template {

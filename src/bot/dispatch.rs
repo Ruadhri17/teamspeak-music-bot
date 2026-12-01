@@ -130,9 +130,9 @@ impl Bot {
         match self.player.current() {
             None => "nothing is playing".to_string(),
             Some(current) if current.paused => {
-                format!("{} (paused)", chat::escape(current.track.display_name()))
+                format!("{} (paused)", chat::escape(&current.track.display_name()))
             }
-            Some(current) => chat::escape(current.track.display_name()).into_owned(),
+            Some(current) => chat::escape(&current.track.display_name()).into_owned(),
         }
     }
 
@@ -157,7 +157,7 @@ impl Bot {
         let share = chat::line_budget(count, footer.as_deref());
         let line = |prefix: String, track: &TrackRef| {
             let room = share.saturating_sub(prefix.len());
-            prefix + &chat::fit(track.display_name(), QUEUE_TITLE_LEN, room)
+            prefix + &chat::fit(&track.display_name(), QUEUE_TITLE_LEN, room)
         };
 
         let mut lines = Vec::new();

@@ -185,6 +185,9 @@ pub enum YoutubeError {
     /// `yt-dlp` hands live streams to ffmpeg, which takes only an `http://` proxy.
     #[error("live streams cannot play through the proxy")]
     LiveThroughProxy,
+    /// A scheduled live stream or premiere, it has no audio until it starts.
+    #[error("this stream or premiere has not started yet")]
+    Upcoming,
 }
 
 /// Finds the track or the playlist, first with `player_clients`, then with the `yt-dlp`
@@ -269,9 +272,9 @@ async fn lookup(
             String::from_utf8_lossy(&output.stderr).trim(),
         );
         // A recognised reason is in the error itself, the full output only helps with debugging.
-        if is_age_restricted(&stderr) {
+        if let Some(known) = recognised(&stderr) {
             debug!("yt-dlp lookup failed with {}: {stderr}", output.status);
-            return Err(YoutubeError::AgeRestricted);
+            return Err(known);
         }
         warn!("yt-dlp lookup failed with {}: {stderr}", output.status);
         return Err(YoutubeError::Failed {
@@ -288,6 +291,30 @@ fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
         Some(proxy) => proxy.redact(stderr),
         None => stderr.to_owned(),
     }
+}
+
+/// A reason in the error output of a lookup that the chat can be told as it is.
+fn recognised(stderr: &str) -> Option<YoutubeError> {
+    if is_age_restricted(stderr) {
+        Some(YoutubeError::AgeRestricted)
+    } else if is_upcoming(stderr) {
+        Some(YoutubeError::Upcoming)
+    } else {
+        None
+    }
+}
+
+/// The reasons YouTube gives for a single video that has not started, `yt-dlp` passes
+/// them on as an error. The entries of a playlist say it in `live_status` instead.
+fn is_upcoming(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    [
+        "live event will begin",
+        "premieres in",
+        "premiere will begin",
+    ]
+    .iter()
+    .any(|reason| stderr.contains(reason))
 }
 
 /// The reasons `yt-dlp` gives for an age gate, the same ones it looks for itself (`_is_agegated`).
@@ -395,9 +422,29 @@ enum Output {
 struct Entry {
     id: String,
     title: String,
-    /// `is_live` for a stream that runs now, also in the entries of a playlist.
+    /// Also in the entries of a playlist, `None` there for most videos.
     #[serde(default)]
-    live_status: Option<String>,
+    live_status: Option<LiveStatus>,
+    /// The name of the track, for music YouTube knows as such. Only for a single video,
+    /// the entries of a playlist or a search do not have it.
+    #[serde(default)]
+    track: Option<String>,
+    /// The performers of `track`.
+    #[serde(default)]
+    artists: Option<Vec<String>>,
+}
+
+/// `live_status` of `yt-dlp`, only the values the bot acts on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LiveStatus {
+    /// A stream that runs now.
+    IsLive,
+    /// A scheduled stream or premiere that has not started.
+    IsUpcoming,
+    /// `not_live`, `was_live`, `post_live` and any later value.
+    #[serde(other)]
+    Other,
 }
 
 /// Whether live streams may be found, see `Proxy::reaches_ffmpeg`.
@@ -408,14 +455,39 @@ enum Live {
 }
 
 impl Entry {
-    fn is_live(&self) -> bool {
-        self.live_status.as_deref() == Some("is_live")
+    /// Why the entry cannot be played, `None` when it can.
+    fn refusal(&self, live: Live) -> Option<YoutubeError> {
+        match self.live_status? {
+            LiveStatus::IsUpcoming => Some(YoutubeError::Upcoming),
+            LiveStatus::IsLive if live == Live::Refused => Some(YoutubeError::LiveThroughProxy),
+            LiveStatus::IsLive | LiveStatus::Other => None,
+        }
     }
 
+    /// The artist and the track when YouTube gives both, otherwise the whole title. The
+    /// channel is never taken as the artist, it may be a label or a lyrics channel.
     fn into_track(self) -> Result<TrackRef, InvalidId> {
+        let Entry {
+            id,
+            title,
+            track,
+            artists,
+            ..
+        } = self;
+        let artist = artists
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|artist| !artist.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let (title, artist) = match track {
+            Some(track) if !track.trim().is_empty() && !artist.is_empty() => (track, Some(artist)),
+            _ => (title, None),
+        };
         Ok(TrackRef {
-            location: Location::Youtube(self.id.parse()?),
-            title: self.title,
+            location: Location::Youtube(id.parse()?),
+            title,
+            artist,
         })
     }
 }
@@ -428,30 +500,36 @@ pub(super) fn parse_output(json: &[u8]) -> Result<Found, YoutubeError> {
 
 /// The id is checked again, the output of `yt-dlp` is not trusted.
 /// A playlist shape always gives `playlist`, `resolve_with` drops it for a search.
-/// With `Live::Refused` live streams are left out of a playlist and refused as a video.
-// TODO: reject upcoming streams (`live_status` "is_upcoming"), they cannot be played yet.
+/// Streams that have not started, and with `Live::Refused` live streams, are left out of a
+/// playlist and refused as a video. A playlist of only those gives the refusal of the first.
 fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
-    let refused = |entry: &Entry| live == Live::Refused && entry.is_live();
     let found = match serde_json::from_slice(json).map_err(YoutubeError::Json)? {
-        Output::Video(entry) if refused(&entry) => return Err(YoutubeError::LiveThroughProxy),
-        Output::Video(entry) => Found::track(entry.into_track()?),
+        Output::Video(entry) => match entry.refusal(live) {
+            Some(refusal) => return Err(refusal),
+            None => Found::track(entry.into_track()?),
+        },
         Output::Playlist {
             title,
             playlist_count,
             entries,
         } => {
             let all = entries.len();
-            let tracks = entries
-                .into_iter()
-                .filter(|entry| !refused(entry))
-                .map(Entry::into_track)
-                .collect::<Result<Vec<_>, _>>()?;
-            if tracks.is_empty() && all > 0 {
-                return Err(YoutubeError::LiveThroughProxy);
+            let mut first_refusal = None;
+            let mut tracks = Vec::with_capacity(all);
+            for entry in entries {
+                match entry.refusal(live) {
+                    Some(refusal) => {
+                        first_refusal.get_or_insert(refusal);
+                    }
+                    None => tracks.push(entry.into_track()?),
+                }
             }
-            if tracks.len() < all {
+            if let Some(refusal) = first_refusal {
+                if tracks.is_empty() {
+                    return Err(refusal);
+                }
                 debug!(
-                    "{} live streams left out, they cannot play through the proxy",
+                    "{} streams left out: not started yet, or live through a proxy",
                     all - tracks.len()
                 );
             }

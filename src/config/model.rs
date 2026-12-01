@@ -106,8 +106,8 @@ pub struct EventsConfig {
     pub on_alone: Event,
     /// Someone is in the bot's channel and nothing plays, after `delay`.
     pub on_party: Event,
-    /// A song from the queue started. Its texts may use `{song}` and `{source}`. It cannot
-    /// have a `sound`, the song already plays.
+    /// A song from the queue started. Its texts may use `{song}`, `{artist}`, `{track}` and
+    /// `{source}`. It cannot have a `sound`, the song already plays.
     pub on_song_start: Event,
 }
 

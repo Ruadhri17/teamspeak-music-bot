@@ -13,7 +13,10 @@ mod soundcloud;
 mod spotify;
 pub mod youtube;
 
-use std::path::{Path, PathBuf};
+use std::{
+    borrow::Cow,
+    path::{Path, PathBuf},
+};
 
 use url::Url;
 use youtube::VideoId;
@@ -24,15 +27,21 @@ use crate::config::{SourceKind, SourcesConfig};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackRef {
     pub location: Location,
-    /// Shown in `!queue show` and `!song current`.
+    /// The name of the track alone when `artist` is known, otherwise the whole title as
+    /// the source gives it, which often holds the artist too.
     pub title: String,
+    /// The performers, joined with `, `, when the source knows them.
+    pub artist: Option<String>,
 }
 
 impl TrackRef {
     /// How the song is shown: `!song current`, `!queue show` and `{song}` in events.
-    // TODO: `artist - title` for sources that know the artist (Spotify, Tidal, SoundCloud).
-    pub fn display_name(&self) -> &str {
-        &self.title
+    /// `artist - title` when the artist is known, otherwise the title.
+    pub fn display_name(&self) -> Cow<'_, str> {
+        match &self.artist {
+            Some(artist) => Cow::Owned(format!("{artist} - {}", self.title)),
+            None => Cow::Borrowed(&self.title),
+        }
     }
 }
 
