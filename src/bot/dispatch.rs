@@ -125,7 +125,7 @@ impl Bot {
     }
 
     /// `!song current`. Always replies (informational command).
-    // TODO: artist, source and position in time, once sources give that.
+    // TODO: source and position in time, once sources give that.
     fn current(&self) -> String {
         match self.player.current() {
             None => "nothing is playing".to_string(),
