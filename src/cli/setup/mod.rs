@@ -56,20 +56,18 @@ pub fn run(options: Options) -> anyhow::Result<()> {
         bail!("setup asks questions and needs a terminal, use --yes to take the defaults");
     }
     intro(" tsmusic setup ")?;
-    let result = steps(options);
-    match &result {
-        Ok(()) => {}
-        Err(err) if is_cancel(err) => outro_cancel("Cancelled, nothing else was changed.")?,
-        Err(err) => outro_cancel(format!("Setup failed: {err:#}"))?,
-    }
-    // The error is already on the screen.
-    result.or_else(|err| {
-        if is_cancel(&err) {
+    match steps(options) {
+        Ok(()) => Ok(()),
+        Err(err) if is_cancel(&err) => {
+            outro_cancel("Cancelled, nothing else was changed.")?;
             Ok(())
-        } else {
+        }
+        Err(err) => {
+            outro_cancel(format!("Setup failed: {err:#}"))?;
+            // The error is already on the screen.
             bail!("setup failed")
         }
-    })
+    }
 }
 
 fn steps(options: Options) -> anyhow::Result<()> {
@@ -323,14 +321,10 @@ fn set_up_service(runner: &mut Runner, update: bool) -> anyhow::Result<bool> {
             },
         )?;
     }
-    let mut binary_changed = false;
-    step(
+    let binary_changed = step(
         runner,
         format!("Installing the binary as {}", plan::BIN),
-        |runner| {
-            binary_changed = system::install_binary(runner)?;
-            Ok(())
-        },
+        system::install_binary,
     )?;
     step(runner, format!("Writing {}", plan::UNIT_FILE), |runner| {
         runner.write_file(
@@ -377,16 +371,16 @@ fn finish(service: bool, restarted: bool, dry_run: bool) -> anyhow::Result<()> {
 }
 
 /// Runs one step with a spinner, the dry-run commands are listed under it.
-fn step(
+fn step<T>(
     runner: &mut Runner,
     title: impl Display,
-    action: impl FnOnce(&mut Runner) -> anyhow::Result<()>,
-) -> anyhow::Result<()> {
+    action: impl FnOnce(&mut Runner) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let title = title.to_string();
     let progress = spinner();
     progress.start(&title);
     match action(runner) {
-        Ok(()) => {
+        Ok(result) => {
             // Cleared and logged, so the title stays also where no spinner is drawn.
             progress.clear();
             log::step(&title)?;
@@ -400,7 +394,7 @@ fn step(
                         .join("\n"),
                 )?;
             }
-            Ok(())
+            Ok(result)
         }
         Err(err) => {
             progress.clear();

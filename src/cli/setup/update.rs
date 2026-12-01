@@ -24,13 +24,22 @@ use super::{
     step,
     system::{self, Runner},
 };
-use crate::cli::{Channel, VERSION};
+use crate::cli::VERSION;
 
 /// How long the restarted service gets before it must be running.
 const START_GRACE: Duration = Duration::from_secs(5);
 
 /// Clap exits with 2 on an unknown subcommand: a release older than `check-config`.
 const USAGE_ERROR: i32 = 2;
+
+/// Where `tsmusic update` takes the new version from.
+#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// The latest release.
+    Release,
+    /// The newest build of the main branch.
+    Main,
+}
 
 /// The flags of `tsmusic update`, as the command line takes them.
 #[derive(clap::Args, Debug, Clone)]
@@ -81,16 +90,13 @@ fn steps(options: &Options) -> anyhow::Result<()> {
         (Some(version), _) => plan::release_tag(version)
             .and_then(Candidate::release)
             .with_context(|| format!("{version:?} is not a version, e.g. 0.3.0"))?,
-        (None, Some(Channel::Release)) => latest_release(&mut runner)?,
-        (None, Some(Channel::Main)) => main_build(&mut runner)?,
+        (None, Some(Channel::Main)) => main_build()?,
         // A build of main keeps taking builds of main, and a release once one is newer.
-        (None, None) if running.is_main_build() => {
-            newer(main_build(&mut runner), latest_release(&mut runner))?
-        }
-        (None, None) => latest_release(&mut runner)?,
+        (None, None) if running.is_main_build() => newer(main_build(), latest_release())?,
+        (None, Some(Channel::Release) | None) => latest_release()?,
     };
-    let name = &target.version;
-    match plan::update_action(&running, name, options.version.is_some(), options.force) {
+    let version = &target.version;
+    match plan::update_action(&running, version, options.version.is_some(), options.force) {
         UpdateAction::Install => {}
         UpdateAction::UpToDate => {
             log::success(format!("tsmusic {VERSION} is up to date."))?;
@@ -99,7 +105,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
         }
         UpdateAction::RunningIsNewer => {
             let newest = if target.is_main_build() {
-                format!("the build of main ({name})")
+                format!("the build of main ({version})")
             } else {
                 format!("the latest release ({})", target.tag)
             };
@@ -117,32 +123,25 @@ fn steps(options: &Options) -> anyhow::Result<()> {
 
     let download = plan::bot_download(&target.tag, std::env::consts::ARCH)
         .with_context(|| format!("there is no build for {}", std::env::consts::ARCH))?;
-    let mut binary = None;
-    step(
+    let binary = step(
         &mut runner,
-        format!("Downloading tsmusic {name}"),
+        format!("Downloading tsmusic {version}"),
         |runner| {
             let file = runner.download(&download)?;
             fs::set_permissions(&file, fs::Permissions::from_mode(0o755))
                 .context("cannot make the download executable")?;
-            binary = Some(file);
-            Ok(())
+            Ok(file)
         },
     )?;
-    let binary = binary.expect("set by the step");
 
     step(&mut runner, "Checking the new version", |_| {
-        check_version(&binary, name)
+        check_version(&binary, version)
     })?;
     if Path::new(plan::CONFIG_FILE).exists() {
-        let mut checked = true;
-        step(
+        let checked = step(
             &mut runner,
             format!("Checking {} with the new version", plan::CONFIG_FILE),
-            |_| {
-                checked = check_config(&binary)?;
-                Ok(())
-            },
+            |_| check_config(&binary),
         )?;
         if !checked {
             log::warning("This release cannot check the config, watch the log after the update.")?;
@@ -151,7 +150,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
 
     let was_active = system::service_active();
     outro(format!(
-        "tsmusic {VERSION} -> {name}: its setup installs it and restarts the service."
+        "tsmusic {VERSION} -> {version}: its setup installs it and restarts the service."
     ))?;
     // The new binary runs from the work directory, which `runner` removes when dropped.
     let status = Command::new(&binary)
@@ -160,7 +159,7 @@ fn steps(options: &Options) -> anyhow::Result<()> {
         .status()
         .context("cannot start the setup of the new version")?;
     if !status.success() {
-        bail!("the setup of tsmusic {name} failed, see above");
+        bail!("the setup of tsmusic {version} failed, see above");
     }
     if was_active {
         thread::sleep(START_GRACE);
@@ -176,35 +175,29 @@ fn steps(options: &Options) -> anyhow::Result<()> {
 
 /// The tag of the latest release, from where `releases/latest` redirects. No API call, so
 /// no rate limit and no JSON.
-fn latest_tag(runner: &mut Runner) -> anyhow::Result<String> {
+fn latest_tag() -> anyhow::Result<String> {
     let url = plan::latest_release_url();
-    let effective = runner.output(&[
-        "curl",
-        "-fsSIL",
-        "--proto",
-        "=https",
-        "--retry",
-        "2",
-        "-o",
-        "/dev/null",
-        "-w",
-        "%{url_effective}",
-        &url,
-    ])?;
+    let effective = system::output(
+        &[
+            &system::CURL[..],
+            &["-fsSIL", "-o", "/dev/null", "-w", "%{url_effective}", &url],
+        ]
+        .concat(),
+    )?;
     plan::tag_from_release_url(&effective)
         .map(str::to_owned)
         .with_context(|| format!("no release found at {url}"))
 }
 
 /// The latest release.
-fn latest_release(runner: &mut Runner) -> anyhow::Result<Candidate> {
-    let tag = latest_tag(runner)?;
+fn latest_release() -> anyhow::Result<Candidate> {
+    let tag = latest_tag()?;
     Candidate::release(tag).context("the latest release is not a version")
 }
 
 /// The newest build of main.
-fn main_build(runner: &mut Runner) -> anyhow::Result<Candidate> {
-    Ok(Candidate::main_build(main_build_version(runner)?))
+fn main_build() -> anyhow::Result<Candidate> {
+    Ok(Candidate::main_build(main_build_version()?))
 }
 
 /// The newer of the build of main and the latest release. One that cannot be found is
@@ -225,9 +218,9 @@ fn newer(
 }
 
 /// The version of the newest build of main, from the `VERSION` file of its release.
-fn main_build_version(runner: &mut Runner) -> anyhow::Result<Version> {
+fn main_build_version() -> anyhow::Result<Version> {
     let url = plan::main_build_version_url();
-    let text = runner.output(&["curl", "-fsSL", "--proto", "=https", "--retry", "2", &url])?;
+    let text = system::output(&[&system::CURL[..], &["-fsSL", &url]].concat())?;
     Version::parse(text.trim())
         .filter(Version::is_main_build)
         .with_context(|| format!("{url} does not hold a version of a build of main"))

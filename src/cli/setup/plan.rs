@@ -326,31 +326,18 @@ impl PackageManager {
     }
 
     /// The commands that install `packages` without asking. apt refreshes its lists first.
-    pub fn install_commands(self, packages: &[Package]) -> Vec<Vec<String>> {
-        let names = packages
-            .iter()
-            .map(|package| self.package_name(*package).to_owned());
-        let command = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+    pub fn install_commands(self, packages: &[Package]) -> Vec<Vec<&'static str>> {
+        let install = |args: &[&'static str]| {
+            let names = packages.iter().map(|package| self.package_name(*package));
+            args.iter().copied().chain(names).collect()
+        };
         match self {
             PackageManager::Apt => vec![
-                command(&["apt-get", "update", "-q"]),
-                command(&["apt-get", "install", "-y", "-q"])
-                    .into_iter()
-                    .chain(names)
-                    .collect(),
+                vec!["apt-get", "update", "-q"],
+                install(&["apt-get", "install", "-y", "-q"]),
             ],
-            PackageManager::Dnf => vec![
-                command(&["dnf", "install", "-y"])
-                    .into_iter()
-                    .chain(names)
-                    .collect(),
-            ],
-            PackageManager::Pacman => vec![
-                command(&["pacman", "-S", "--needed", "--noconfirm"])
-                    .into_iter()
-                    .chain(names)
-                    .collect(),
-            ],
+            PackageManager::Dnf => vec![install(&["dnf", "install", "-y"])],
+            PackageManager::Pacman => vec![install(&["pacman", "-S", "--needed", "--noconfirm"])],
         }
     }
 }

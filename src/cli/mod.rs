@@ -51,11 +51,9 @@ pub enum Command {
     Run,
 
     /// Check the config file without starting the bot.
-    #[command(name = "check-config")]
     CheckConfig,
 
     /// Check YouTube playback on this machine, without TeamSpeak.
-    #[command(name = "yt-check")]
     YtCheck {
         /// A YouTube link or a search phrase, quotes are optional.
         #[arg(required = true, num_args = 1..)]
@@ -71,15 +69,6 @@ pub enum Command {
 
     /// Update the service to the latest release, with its programs. Run as root.
     Update(setup::update::Options),
-}
-
-/// Where `tsmusic update` takes the new version from.
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Channel {
-    /// The latest release.
-    Release,
-    /// The newest build of the main branch.
-    Main,
 }
 
 /// `tsmusic check-config`: reads and checks the config like `run`, without connecting.
@@ -171,7 +160,7 @@ mod tests {
         assert!(matches!(
             cli.command,
             Command::Update(setup::update::Options {
-                channel: Some(Channel::Main),
+                channel: Some(setup::update::Channel::Main),
                 ..
             })
         ));
