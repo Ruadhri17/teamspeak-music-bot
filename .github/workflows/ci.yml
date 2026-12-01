@@ -15,8 +15,10 @@ on:
 permissions:
   contents: read
 
+# By event too: the weekly run and a push to main share the ref, and a waiting one would
+# replace the other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -65,7 +67,7 @@ jobs:
 
       # The oldest Rust the bot claims to build with, from `rust-version` in Cargo.toml.
       - id: msrv
-        run: echo "version=$(grep -m1 '^rust-version' Cargo.toml | cut -d'"' -f2)" >>"$GITHUB_OUTPUT"
+        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >>"$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
