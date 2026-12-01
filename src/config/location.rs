@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{Config, ConfigError, ConfigResult, Sound, validate::validate};
+use super::{Config, ConfigError, ConfigResult, Sound, Trigger, validate::validate};
 
 /// Commented template written by `tsmusic init`. Path is relative to this source file.
 pub const TEMPLATE: &str = include_str!("../../config.example.toml");
@@ -108,23 +108,16 @@ impl ConfigLocation {
         self.resolve(&mut config.paths.state_dir);
         self.resolve(&mut config.paths.secrets_file);
 
-        let events = &mut config.events;
-        let sounds = [
-            &mut events.on_connect.sound,
-            &mut events.on_idle.sound,
-            &mut events.on_alone.sound,
-            &mut events.on_party.sound,
-            &mut events.on_song_start.sound,
-        ];
-        let sound_files = sounds.into_iter().filter_map(|sound| match sound {
-            Some(Sound::File(path)) => Some(path),
-            _ => None,
-        });
+        for trigger in Trigger::ALL {
+            if let Some(Sound::File(path)) = &mut config.events.event_mut(trigger).sound {
+                self.resolve(path);
+            }
+        }
         let optional = [
             config.sources.local.music_dir.as_mut(),
             config.sources.youtube.cookies_file.as_mut(),
         ];
-        for path in sound_files.chain(optional.into_iter().flatten()) {
+        for path in optional.into_iter().flatten() {
             self.resolve(path);
         }
 

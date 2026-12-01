@@ -2,7 +2,7 @@ use std::{path::PathBuf, time::Duration};
 
 use crate::{
     config::{
-        ChannelRef, Config, Destination, EventVolume, Sound, Volume, validate::validate,
+        ChannelRef, Config, Destination, EventVolume, Sound, Trigger, Volume, validate::validate,
         values::PlayerClient,
     },
     template::Template,
@@ -363,4 +363,14 @@ fn show_page_size_is_at_most_thirty() {
     assert!(validate(&config).is_ok());
     config.queue.show_page_size = std::num::NonZeroUsize::new(31).unwrap();
     assert_eq!(broken_field(&config), "queue.show_page_size");
+}
+
+#[test]
+fn every_event_names_its_own_fields() {
+    for trigger in Trigger::ALL {
+        let mut config = Config::default();
+        config.events.event_mut(trigger).message = Some("  ".parse().unwrap());
+        let err = validate(&config).unwrap_err();
+        assert_eq!(err.field, format!("events.{}.message", trigger.name()));
+    }
 }

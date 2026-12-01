@@ -9,7 +9,7 @@ use crate::{
 
 use super::{
     AudioConfig, ChannelRef, Config, Destination, Event, EventVolume, EventsConfig, Sound,
-    TeamspeakConfig, Volume,
+    TeamspeakConfig, Trigger, Volume,
 };
 
 /// A page of `!queue show` is one chat message, more entries would leave each title only
@@ -110,16 +110,15 @@ fn events(events: &EventsConfig, max_volume: Volume) -> Result<(), ValidationErr
     positive("events.on_idle.delay", events.on_idle.delay)?;
     positive("events.on_alone.delay", events.on_alone.delay)?;
 
-    event(&events.on_connect, fields!("on_connect"), max_volume, false)?;
-    event(&events.on_idle, fields!("on_idle"), max_volume, false)?;
-    event(&events.on_alone, fields!("on_alone"), max_volume, false)?;
-    event(&events.on_party, fields!("on_party"), max_volume, false)?;
-    event(
-        &events.on_song_start,
-        fields!("on_song_start"),
-        max_volume,
-        true,
-    )?;
+    for trigger in Trigger::ALL {
+        let song_start = trigger == Trigger::SongStart;
+        event(
+            events.event(trigger),
+            event_fields(trigger),
+            max_volume,
+            song_start,
+        )?;
+    }
     optional_text(
         "events.on_disconnect.message",
         events.on_disconnect.message.as_deref(),
@@ -134,6 +133,18 @@ struct EventFields {
     move_to: &'static str,
     description: &'static str,
     nickname: &'static str,
+}
+
+/// The fields of `trigger`'s section. A match, so a new event does not build without its
+/// names, a test keeps them equal to `Trigger::name`.
+fn event_fields(trigger: Trigger) -> EventFields {
+    match trigger {
+        Trigger::Connect => fields!("on_connect"),
+        Trigger::Idle => fields!("on_idle"),
+        Trigger::Alone => fields!("on_alone"),
+        Trigger::Party => fields!("on_party"),
+        Trigger::SongStart => fields!("on_song_start"),
+    }
 }
 
 /// `EventFields` of `[events.<name>]`.
