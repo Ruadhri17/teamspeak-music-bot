@@ -1,7 +1,5 @@
 use std::{ops::RangeInclusive, path::Path, time::Duration};
 
-use humantime::format_duration;
-
 use crate::{
     audio::MAX_BUFFER,
     template::{Placeholder, Template},
@@ -9,7 +7,7 @@ use crate::{
 
 use super::{
     AudioConfig, ChannelRef, Config, Destination, Event, EventVolume, EventsConfig, Sound,
-    TeamspeakConfig, Trigger, Volume,
+    TeamspeakConfig, Trigger, Volume, duration::format as format_duration,
 };
 
 /// A page of `!queue show` is one chat message, more entries would leave each title only

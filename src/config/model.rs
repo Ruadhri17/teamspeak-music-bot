@@ -67,14 +67,14 @@ pub struct AudioConfig {
     pub bitrate: Bitrate,
     pub complexity: Complexity,
     /// Gathered before the bot starts speaking, from silence or after the buffer ran dry.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::config::duration")]
     pub start_buffer: Duration,
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::config::duration")]
     pub max_buffer: Duration,
     pub default_volume: Volume,
     pub max_volume: Volume,
     /// Release the stream after being paused this long.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::config::duration")]
     pub pause_release_after: Duration,
 }
 
@@ -205,7 +205,7 @@ pub struct DisconnectEvent {
 #[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Event {
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::config::duration")]
     pub delay: Duration,
     /// Like `!bot volume`, first, so the sound of the event plays with it already.
     pub set_volume: Option<EventVolume>,
@@ -459,7 +459,7 @@ pub struct LoggingConfig {
     pub level: LogLevel,
     /// How often the client sums up its audio statistics, logged at `debug` or at `warn`
     /// when something went wrong, see `teamspeak::metrics`.
-    #[serde(with = "humantime_serde")]
+    #[serde(with = "crate::config::duration")]
     pub metrics_interval: Duration,
 }
 
