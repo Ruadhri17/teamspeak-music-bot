@@ -1,3 +1,4 @@
+mod duration;
 mod edit;
 mod keys;
 mod location;

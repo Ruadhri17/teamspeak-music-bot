@@ -11,7 +11,6 @@ unmaintained = "workspace"
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0150", reason = "audiopus_sys is unmaintained, but tsclientlib depends on audiopus too, so it cannot be replaced alone" },
-    { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained, it only parses durations from config.toml. TODO: replace it" },
     { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 comes through p256 in tsclientlib, elliptic-curve 0.13 does not allow the fixed version. A timing attack would need precise timing of the bot's handshake" },
 ]
 
