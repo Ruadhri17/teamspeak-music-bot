@@ -34,7 +34,7 @@ impl Bot {
         self.reloads.spawn(async move {
             let read = tokio::task::spawn_blocking(move || -> anyhow::Result<Config> {
                 let new = location.load()?;
-                crate::check_cookies(&new)?;
+                crate::deps::check_cookies(&new)?;
                 Ok(new)
             });
             let result = match read.await {

@@ -11,8 +11,8 @@ use std::{
 
 use crate::{
     audio::{Decoder, FRAME_DURATION},
-    check_cookies, check_dependencies,
     config::{Config, ConfigLocation, LogLevel, YoutubeConfig},
+    deps::{check_cookies, check_dependencies},
     logging,
     process::Stopper,
     secrets::{Proxy, Secrets},
