@@ -97,9 +97,10 @@ impl Decoder {
     /// would leave the input behind (a `yt-dlp` process, its copy of the cookies).
     /// Stop the input first (`Stopper`), otherwise this waits for its next read.
     pub fn close(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(writer) = self.writer.take() {
+        let writer = self.writer.take();
+        // `Drop` kills and reaps ffmpeg, then the writer can end.
+        drop(self);
+        if let Some(writer) = writer {
             let _ = writer.join();
         }
     }

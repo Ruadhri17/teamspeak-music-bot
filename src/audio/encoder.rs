@@ -33,10 +33,10 @@ impl OpusEncoder {
 
     /// Takes effect from the next frame, the state of the stream stays.
     pub fn configure(&mut self, bitrate: Bitrate, complexity: Complexity) -> audiopus::Result<()> {
-        // The config is in kb/s, Opus wants b/s. `Bitrate::MAX` (192) * 1000 fits in `i32`.
-        self.encoder.set_bitrate(audiopus::Bitrate::BitsPerSecond(
-            bitrate.get() as i32 * 1000,
-        ))?;
+        // The config is in kb/s, Opus wants b/s.
+        let bits = i32::try_from(bitrate.get() * 1000).expect("Bitrate::MAX in b/s fits in i32");
+        self.encoder
+            .set_bitrate(audiopus::Bitrate::BitsPerSecond(bits))?;
         self.encoder.set_complexity(complexity.get())
     }
 

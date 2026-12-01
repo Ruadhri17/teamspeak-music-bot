@@ -104,13 +104,15 @@ impl Stopper {
     pub fn stop(&self) {
         let mut stopping = self.lock();
         stopping.stopped = true;
-        let gentle: Vec<OwnedFd> = stopping
-            .processes
-            .iter()
-            .filter_map(|(pidfd, signal)| signal_and_keep(pidfd, *signal))
-            .collect();
+        // Taken out: each process is signalled once, a second `stop` finds nothing left.
+        let processes = std::mem::take(&mut stopping.processes);
         drop(stopping);
-        kill_later(gentle);
+        kill_later(
+            processes
+                .into_iter()
+                .filter_map(|(pidfd, signal)| signal_and_keep(pidfd, signal))
+                .collect(),
+        );
     }
 
     pub fn is_stopped(&self) -> bool {
@@ -131,9 +133,8 @@ impl Stopper {
         };
         let mut stopping = self.lock();
         if stopping.stopped {
-            let gentle = signal_and_keep(&pidfd, signal);
             drop(stopping);
-            kill_later(gentle.into_iter().collect());
+            kill_later(signal_and_keep(pidfd, signal).into_iter().collect());
         } else {
             stopping.processes.push((pidfd, signal));
         }
@@ -146,12 +147,11 @@ impl Stopper {
     }
 }
 
-/// Sends `signal`, and returns a copy of the pidfd when the process may survive it.
-fn signal_and_keep(pidfd: &OwnedFd, signal: Signal) -> Option<OwnedFd> {
-    let _ = pidfd_send_signal(pidfd, signal);
-    (signal != Signal::KILL)
-        .then(|| pidfd.try_clone().ok())
-        .flatten()
+/// Sends `signal`, and gives the pidfd back when the process may survive it. A failed
+/// signal means the process is gone already.
+fn signal_and_keep(pidfd: OwnedFd, signal: Signal) -> Option<OwnedFd> {
+    let _ = pidfd_send_signal(&pidfd, signal);
+    (signal != Signal::KILL).then_some(pidfd)
 }
 
 /// SIGKILL after `STOP_GRACE` on a thread of its own, the caller does not wait. A process
@@ -513,6 +513,16 @@ while :; do sleep 0.05; done"#;
         stopper.stop();
         assert_eq!(child.wait().unwrap().code(), Some(0));
         assert!(exists(&script.term_file()));
+    }
+
+    #[test]
+    fn a_second_stop_still_leaves_the_kill_after_the_grace() {
+        let (_script, mut child) = ignoring_term();
+        let stopper = Stopper::new();
+        stopper.watch(&child, Signal::TERM);
+        stopper.stop();
+        stopper.stop();
+        assert!(ended_by(&mut child, Signal::KILL));
     }
 
     #[test]

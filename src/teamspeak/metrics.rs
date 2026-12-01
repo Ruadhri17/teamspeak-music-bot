@@ -80,16 +80,17 @@ fn summary(encode: &mut [Duration], counts: &Counts, healthy: bool) -> Option<Re
         return None;
     }
     let frames = encode.len();
-    let max = encode.iter().max().copied().unwrap_or_default();
-    let mut percentile = |p: usize| match frames {
-        0 => Duration::ZERO,
-        _ => {
+    let (median, p99, max) = if frames == 0 {
+        Default::default()
+    } else {
+        // The share `p` of the frames took at most this long, `at(100)` is the slowest.
+        let mut at = |p: usize| {
             *encode
                 .select_nth_unstable((frames * p / 100).min(frames - 1))
                 .1
-        }
+        };
+        (at(50), at(99), at(100))
     };
-    let (median, p99) = (percentile(50), percentile(99));
     let line = format!(
         "audio: {frames} frames, encoding median {}, p99 {}, max {}, {} underruns, {} late \
          ticks (max {}), {} clock restarts",

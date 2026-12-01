@@ -92,21 +92,14 @@ impl Frames {
     /// Moves frames from the channel into `held` until the start buffer is full or a
     /// stream's end is in. `true` when sending may start.
     fn gather(&mut self, min_stream_id: u64) -> bool {
-        let mut audio = 0;
-        let mut ended = false;
-        for frame in &self.held {
-            match frame {
-                Frame::Audio { .. } => audio += 1,
-                Frame::End { .. } => ended = true,
-            }
-        }
-        while audio < self.start && !ended {
+        let audio = |frames: usize, frame: &Frame| frames + usize::from(!frame.is_end());
+        let mut gathered = self.held.iter().fold(0, audio);
+        let mut ended = self.held.iter().any(Frame::is_end);
+        while gathered < self.start && !ended {
             match self.channel.try_recv() {
                 Ok(frame) if frame.stream() >= min_stream_id => {
-                    match frame {
-                        Frame::Audio { .. } => audio += 1,
-                        Frame::End { .. } => ended = true,
-                    }
+                    gathered = audio(gathered, &frame);
+                    ended = frame.is_end();
                     self.held.push_back(frame);
                 }
                 Ok(_) => {}
