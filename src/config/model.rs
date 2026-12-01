@@ -111,6 +111,65 @@ pub struct EventsConfig {
     pub on_song_start: Event,
 }
 
+impl EventsConfig {
+    /// The event of `trigger`, also in a config that is not running yet.
+    pub fn event(&self, trigger: Trigger) -> &Event {
+        match trigger {
+            Trigger::Connect => &self.on_connect,
+            Trigger::Idle => &self.on_idle,
+            Trigger::Alone => &self.on_alone,
+            Trigger::Party => &self.on_party,
+            Trigger::SongStart => &self.on_song_start,
+        }
+    }
+
+    pub fn event_mut(&mut self, trigger: Trigger) -> &mut Event {
+        match trigger {
+            Trigger::Connect => &mut self.on_connect,
+            Trigger::Idle => &mut self.on_idle,
+            Trigger::Alone => &mut self.on_alone,
+            Trigger::Party => &mut self.on_party,
+            Trigger::SongStart => &mut self.on_song_start,
+        }
+    }
+}
+
+/// What fired an event. Each has its own actions in the config, the conditions differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Trigger {
+    /// The bot connected or reconnected, after `on_connect.delay`.
+    Connect,
+    /// Nothing played for `on_idle.delay`, away from home.
+    Idle,
+    /// Nobody else in the channel for `on_alone.delay`, away from home.
+    Alone,
+    /// Someone is in the channel and nothing plays, after `on_party.delay`.
+    Party,
+    /// A song from the queue started, after `on_song_start.delay`.
+    SongStart,
+}
+
+impl Trigger {
+    pub const ALL: [Trigger; 5] = [
+        Trigger::Connect,
+        Trigger::Idle,
+        Trigger::Alone,
+        Trigger::Party,
+        Trigger::SongStart,
+    ];
+
+    /// The section in the config, `[events.<name>]`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Trigger::Connect => "on_connect",
+            Trigger::Idle => "on_idle",
+            Trigger::Alone => "on_alone",
+            Trigger::Party => "on_party",
+            Trigger::SongStart => "on_song_start",
+        }
+    }
+}
+
 /// Used for a missing `[events.*]` section. A written section has only the actions it lists.
 impl Default for EventsConfig {
     fn default() -> Self {

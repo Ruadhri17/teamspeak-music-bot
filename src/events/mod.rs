@@ -17,41 +17,10 @@ use crate::{
     teamspeak::CurrentChannel,
 };
 
-/// What fired an event. Each has its own actions in the config, the conditions differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Trigger {
-    /// The bot connected or reconnected, after `on_connect.delay`.
-    Connect,
-    /// Nothing played for `on_idle.delay`, away from home.
-    Idle,
-    /// Nobody else in the channel for `on_alone.delay`, away from home.
-    Alone,
-    /// Someone is in the channel and nothing plays, after `on_party.delay`.
-    Party,
-    /// A song from the queue started, after `on_song_start.delay`.
-    SongStart,
-}
+pub use crate::config::Trigger;
 
+/// What an event means for the bot.
 impl Trigger {
-    pub const ALL: [Trigger; 5] = [
-        Trigger::Connect,
-        Trigger::Idle,
-        Trigger::Alone,
-        Trigger::Party,
-        Trigger::SongStart,
-    ];
-
-    /// The section in the config, for the log.
-    pub fn name(self) -> &'static str {
-        match self {
-            Trigger::Connect => "on_connect",
-            Trigger::Idle => "on_idle",
-            Trigger::Alone => "on_alone",
-            Trigger::Party => "on_party",
-            Trigger::SongStart => "on_song_start",
-        }
-    }
-
     /// `on_idle` and `on_alone` usually say goodbye, new music should end them.
     pub fn is_leaving(self) -> bool {
         matches!(self, Trigger::Idle | Trigger::Alone)
@@ -69,17 +38,6 @@ pub enum Action {
     /// The bot is in another channel. Stops the sound of an event and cancels its
     /// remaining actions. Home clears the queue.
     Moved { home: bool },
-}
-
-/// The event of `trigger` in `config`, also in a config that is not running yet.
-pub fn event_in(config: &EventsConfig, trigger: Trigger) -> &Event {
-    match trigger {
-        Trigger::Connect => &config.on_connect,
-        Trigger::Idle => &config.on_idle,
-        Trigger::Alone => &config.on_alone,
-        Trigger::Party => &config.on_party,
-        Trigger::SongStart => &config.on_song_start,
-    }
 }
 
 pub struct Events {
@@ -128,7 +86,7 @@ impl Events {
 
     /// The configured actions of an event.
     pub fn event(&self, trigger: Trigger) -> &Event {
-        event_in(&self.config, trigger)
+        self.config.event(trigger)
     }
 
     /// The client reported the channel: the bot moved, or someone came or left.

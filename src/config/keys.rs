@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use toml::{Table, Value};
 
-use super::Config;
+use super::{Config, Trigger};
 
 /// When a change of a key takes effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub enum Apply {
     Restart,
 }
 
-/// A key of the config file. `*` in a name stands for one of `EVENTS`.
+/// A key of the config file. `*` in a name stands for the section of a `Trigger`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     pub name: &'static str,
@@ -40,16 +40,6 @@ const fn restart(name: &'static str) -> Key {
         apply: Apply::Restart,
     }
 }
-
-/// The events with every action, what `*` in a key stands for. `on_disconnect` has only
-/// its message. A test keeps this in step with `EventsConfig`.
-pub const EVENTS: [&str; 5] = [
-    "on_connect",
-    "on_idle",
-    "on_alone",
-    "on_party",
-    "on_song_start",
-];
 
 /// Every key, in the order of `config.example.toml`. A test keeps both in step.
 pub const KEYS: &[Key] = &[
@@ -106,7 +96,7 @@ fn matched_len(pattern: &str, name: &str) -> Option<usize> {
     for (i, want) in pattern.split('.').enumerate() {
         let part = parts.next()?;
         let matches = if want == "*" {
-            EVENTS.contains(&part)
+            Trigger::ALL.iter().any(|trigger| trigger.name() == part)
         } else {
             want == part
         };

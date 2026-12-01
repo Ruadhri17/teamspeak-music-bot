@@ -2,8 +2,8 @@ use secrecy::SecretString;
 
 use crate::{
     config::{
-        Config,
-        keys::{Apply, EVENTS, KEYS, Lookup, find, get, list, reload},
+        Config, Trigger,
+        keys::{Apply, KEYS, Lookup, find, get, list, reload},
         location::TEMPLATE,
     },
     secrets::{Proxy, Secret},
@@ -193,7 +193,11 @@ fn the_events_match_the_model() {
         .map(String::as_str)
         .collect();
     names.sort_unstable();
-    let mut expected: Vec<&str> = EVENTS.iter().copied().chain(["on_disconnect"]).collect();
+    let mut expected: Vec<&str> = Trigger::ALL
+        .iter()
+        .map(|trigger| trigger.name())
+        .chain(["on_disconnect"])
+        .collect();
     expected.sort_unstable();
     assert_eq!(names, expected);
 }

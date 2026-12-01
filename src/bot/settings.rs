@@ -14,7 +14,7 @@ use crate::{
         Config, Sound,
         keys::{self, Lookup},
     },
-    events::{Trigger, event_in},
+    events::Trigger,
     process::TermOnDrop,
     teamspeak::ReplyTo,
 };
@@ -113,8 +113,8 @@ impl Bot {
         self.config.send_replace(Arc::clone(&config));
         let youtube_changed = old.sources.youtube != config.sources.youtube;
         for trigger in Trigger::ALL {
-            let sound = &event_in(&config.events, trigger).sound;
-            let changed = *sound != event_in(&old.events, trigger).sound;
+            let sound = &config.events.event(trigger).sound;
+            let changed = *sound != old.events.event(trigger).sound;
             let failed_link =
                 matches!(sound, Some(Sound::Link(_))) && !self.sounds.contains_key(&trigger);
             if changed || (youtube_changed && failed_link) {
