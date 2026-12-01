@@ -5,6 +5,8 @@
 # [live]    = takes effect when the file is reloaded: `!bot config reload` (admins) or
 #             `systemctl reload tsmusic`, no restart needed
 # [restart] = a reload keeps the running value, it takes effect after a restart
+# `!bot config set` (admins) changes a key in this file and applies it like a reload. It
+# keeps the comments. Paths to files and programs are changed only here.
 # (not implemented yet) = accepted and checked, but the bot does not use it yet
 # Durations are written as text: "30s", "1m", "10m", "1h 30m".
 # Secrets do NOT belong in this file: keep them in secrets.toml.

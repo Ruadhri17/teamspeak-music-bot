@@ -29,7 +29,7 @@ The script downloads the bot from the latest release, checks its SHA-256 sum and
    | What | Where |
    | --- | --- |
    | User and group | `tsmusic` |
-   | Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml` (existing files are kept) |
+   | Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml` (existing files are kept). The bot may write this folder, for `!bot config set`, after which `config.toml` belongs to `tsmusic` |
    | The bot's own files (identity) | `/var/lib/tsmusic` |
    | The binary | `/usr/local/bin/tsmusic` |
    | The systemd unit | `/etc/systemd/system/tsmusic.service` |
@@ -41,7 +41,7 @@ Then:
 3. Start the bot and enable it at boot: `sudo systemctl enable --now tsmusic`
 4. Follow the log: `journalctl -u tsmusic -f`
 
-Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!bot config reload`. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
+Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!bot config reload`, or change one setting with `!bot config set`, which saves it to the file. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
 
 ## Options
 

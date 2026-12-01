@@ -67,7 +67,7 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 | `!bot ping` | Checks that the bot answers |
 | `!bot config list [section]` | *(admins only, private message)* Lists the bot settings |
 | `!bot config get <key>` | *(admins only, private message)* Shows one setting |
-| `!bot config set <key> <value>` | *(admins only, private message, not available yet)* Changes a bot setting |
+| `!bot config set <key> <value>` | *(admins only, private message)* Changes a bot setting and saves it |
 | `!bot config reload` | *(admins only, private message)* Reloads settings after editing `config.toml` by hand |
 | `!help` | Lists the command families, see [Getting help](#getting-help) |
 
@@ -182,11 +182,13 @@ The bot accepts these commands only from admins, and only in a private message, 
 !bot config list
 !bot config list events.on_idle
 !bot config get events.on_idle.delay
+!bot config set events.on_idle.delay 10m
+!bot config set teamspeak.nickname Music Bot
 !bot config reload
 ```
 
 - `list` shows the settings of the running bot: without a section the sections, with one its keys and the sections inside it. These are the same names as in the bot's `config.toml` file.
 - `get` shows the value of one setting, given as `section.key`.
 - Secrets (passwords, tokens) are not part of these settings. They are kept in a separate, protected file and cannot be viewed or changed from the chat.
-- `set` is not available yet. Edit `config.toml` and use `reload`.
+- `set` changes one setting in `config.toml` and applies it like `reload`. Comments and the layout of the file stay as they were. Write the value as in the file, or just the text: `Music Bot` and `"Music Bot"` are the same, and so are `10m` and `"10m"`. Lists and tables are written as in the file: `["Admin", 6]`, `{ channel = 22 }`. A part of a table can be set on its own: `events.on_idle.move_to.channel 22`. A value the bot would not accept at start is refused, the file stays as it was. The answer says whether the setting applies now or after a restart. Paths to files and programs (the ffmpeg and yt-dlp programs, sounds, the music folder, the cookie and identity files) can only be changed in the file by hand, followed by `reload`. If the bot cannot write the file, the change still applies to the running bot, but the next restart or `reload` brings back the file.
 - `reload` reads `config.toml` again after you have edited it by hand, like `systemctl reload tsmusic` on the server. Settings marked `[live]` in the file apply at once. Settings marked `[restart]`, such as the server address, keep their running value until the bot restarts. The answer lists both. If the file has an error, the bot keeps its current settings and tells you where the error is. The secrets file is not read again, a change there needs a restart.
