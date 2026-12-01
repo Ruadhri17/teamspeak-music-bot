@@ -8,7 +8,7 @@ use std::{num::NonZeroUsize, path::PathBuf, time::Duration};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::values::{Bitrate, Complexity, Volume};
+use super::values::{Bitrate, Complexity, PlayerClient, Volume};
 use crate::{
     secrets::Proxy,
     sources::{QueryType, parse_query},
@@ -341,7 +341,7 @@ pub struct YoutubeConfig {
     pub yt_dlp_path: PathBuf,
     /// YouTube clients tried first. If they fail, `yt-dlp` retries with its own defaults.
     /// Empty = `yt-dlp` always chooses.
-    pub player_clients: Vec<String>,
+    pub player_clients: Vec<PlayerClient>,
     /// Netscape cookies of a YouTube account, for runs with the `yt-dlp` default clients
     /// (the preferred ones do not take cookies). Must be private to the bot's user.
     /// `None` = no account.
@@ -357,7 +357,9 @@ impl Default for YoutubeConfig {
         Self {
             yt_dlp_path: "yt-dlp".into(),
             // Needs no JS challenges, so audio starts in about 2 s instead of about 9 s.
-            player_clients: vec!["visionos".into()],
+            player_clients: vec![
+                PlayerClient::new("visionos".into()).expect("visionos is a valid client name"),
+            ],
             cookies_file: None,
             proxy: None,
         }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Bitrate, Complexity, Volume};
+use crate::config::{Bitrate, Complexity, Volume, values::PlayerClient};
 
 #[derive(Deserialize, Serialize, Debug, PartialEq)]
 struct Field<T> {
@@ -138,4 +138,32 @@ fn values_are_written_as_plain_numbers() {
         value: Volume::new(50).unwrap(),
     };
     assert_eq!(toml::to_string(&field).unwrap(), "value = 50\n");
+}
+
+#[test]
+fn player_clients_are_names_of_a_z_0_9_and_underscore() {
+    for name in ["visionos", "tv_samsung", "web2"] {
+        assert!(PlayerClient::new(name.into()).is_some(), "{name}");
+    }
+    for name in ["", "visionos;po_token=x", "tv,web", "TV", "web embedded"] {
+        assert_eq!(PlayerClient::new(name.into()), None, "{name}");
+    }
+}
+
+#[test]
+fn a_bad_player_client_is_an_error_of_its_line() {
+    let err = parse::<Vec<PlayerClient>>("value = [\"visionos\", \"tv;x\"]").unwrap_err();
+    assert!(
+        err.contains("player client names may only contain a-z, 0-9 and _"),
+        "{err}"
+    );
+    assert!(err.contains("line 1"), "{err}");
+}
+
+#[test]
+fn player_clients_join_and_write_back_as_strings() {
+    let clients: Vec<PlayerClient> = parse("value = [\"visionos\", \"tv_samsung\"]").unwrap();
+    assert_eq!(clients.join(","), "visionos,tv_samsung");
+    let written = toml::to_string(&Field { value: clients }).unwrap();
+    assert_eq!(written.trim(), "value = [\"visionos\", \"tv_samsung\"]");
 }

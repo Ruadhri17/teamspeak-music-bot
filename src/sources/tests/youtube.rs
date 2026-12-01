@@ -610,8 +610,10 @@ fn open_gives_up_after_three_attempts() {
 #[test]
 fn several_player_clients_are_joined() {
     let (dir, path) = fake_yt_dlp(&logged("printf x"));
+    let clients: YoutubeConfig =
+        toml::from_str(r#"player_clients = ["visionos", "tv_samsung"]"#).unwrap();
     let config = YoutubeConfig {
-        player_clients: vec!["visionos".into(), "tv_samsung".into()],
+        player_clients: clients.player_clients,
         ..config(&path)
     };
     open_config(&config).read_to_end(&mut Vec::new()).unwrap();
