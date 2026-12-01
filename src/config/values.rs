@@ -2,6 +2,8 @@
 //!
 //! Checked while serde parses the file (`try_from`), so an error points to its line.
 
+use std::borrow::Borrow;
+
 use serde::{Deserialize, Serialize};
 
 /// Opus bitrate in kb/s, 32-192.
@@ -115,5 +117,42 @@ impl TryFrom<u8> for Volume {
 impl From<Volume> for u8 {
     fn from(volume: Volume) -> Self {
         volume.0
+    }
+}
+
+/// The name of a YouTube client of `yt-dlp`: `a-z`, `0-9` and `_`. The names are joined into
+/// one `--extractor-args` value, where `;` or `=` could add other `yt-dlp` options.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(try_from = "String", into = "String")]
+pub struct PlayerClient(String);
+
+impl PlayerClient {
+    pub fn new(name: String) -> Option<Self> {
+        let valid = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        valid.then_some(Self(name))
+    }
+}
+
+impl TryFrom<String> for PlayerClient {
+    type Error = String;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(name).ok_or_else(|| "player client names may only contain a-z, 0-9 and _".into())
+    }
+}
+
+impl From<PlayerClient> for String {
+    fn from(client: PlayerClient) -> Self {
+        client.0
+    }
+}
+
+/// So a list of clients joins like a list of strings.
+impl Borrow<str> for PlayerClient {
+    fn borrow(&self) -> &str {
+        &self.0
     }
 }
