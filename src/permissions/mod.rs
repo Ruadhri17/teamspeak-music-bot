@@ -53,7 +53,7 @@ fn matches(wanted: &GroupRef, group: &Group) -> bool {
     }
 }
 
-/// Group names compare without case, also outside ASCII (`Właściciel`).
+/// Group names compare without case, also outside ASCII.
 pub fn same_name(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
