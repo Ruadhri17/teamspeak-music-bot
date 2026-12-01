@@ -170,16 +170,9 @@ pub fn in_path(program: &str) -> bool {
 
 /// The version `tool` prints, `None` when it does not run.
 pub fn installed_version(tool: Tool) -> Option<String> {
-    let output = Command::new(tool.name())
-        .arg(tool.version_flag())
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
+    crate::deps::probe(Path::new(tool.name()), tool.version_flag())
+        .ok()?
         .ok()
-        .filter(|output| output.status.success())?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let first_line = stdout.lines().next().unwrap_or_default();
-    Some(crate::version_number(first_line).to_owned())
 }
 
 pub fn is_root() -> bool {

@@ -127,10 +127,10 @@ fn choose_tools(
     .required(false);
     for (tool, version) in installed {
         let hint = match version {
-            Some(version) if *tool == Tool::Ffmpeg && crate::ffmpeg_too_old(version) => {
+            Some(version) if *tool == Tool::Ffmpeg && crate::deps::ffmpeg_too_old(version) => {
                 format!(
                     "{version} installed, too old for local files (needs {}.0), {}",
-                    crate::MIN_FFMPEG_MAJOR,
+                    crate::deps::MIN_FFMPEG_MAJOR,
                     tool.purpose()
                 )
             }
@@ -175,11 +175,11 @@ fn check_tools(chosen: &[Tool]) -> io::Result<()> {
                     tool.name()
                 ))?;
             }
-            Some(version) if tool == Tool::Ffmpeg && crate::ffmpeg_too_old(&version) => {
+            Some(version) if tool == Tool::Ffmpeg && crate::deps::ffmpeg_too_old(&version) => {
                 log::warning(format!(
                     "ffmpeg {version} is too old: local files and the sounds of events need \
                      ffmpeg {}.0 or newer, which the packages of this system do not have.",
-                    crate::MIN_FFMPEG_MAJOR
+                    crate::deps::MIN_FFMPEG_MAJOR
                 ))?;
             }
             _ => {}
