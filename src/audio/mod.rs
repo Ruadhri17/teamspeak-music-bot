@@ -105,6 +105,10 @@ impl Frame {
             Frame::Audio { stream, .. } | Frame::End { stream } => *stream,
         }
     }
+
+    pub fn is_end(&self) -> bool {
+        matches!(self, Frame::End { .. })
+    }
 }
 
 /// Plays `input` on a new thread, pushing PCM frames tagged with `stream` into `frames`

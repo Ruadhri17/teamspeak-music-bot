@@ -166,7 +166,7 @@ impl Client {
                 .map_err(TeamspeakError::Encoder)?,
             talking: false,
             identity_path,
-            applied: Arc::clone(&applied),
+            applied,
             config: running,
             home: None,
             warned_group_names: false,
@@ -418,21 +418,16 @@ impl Client {
             {
                 self.left = Some(leave_reason(extra.reason, invoker.as_ref()));
             }
-        }
-
-        let translated: Vec<TeamspeakEvent> = events
-            .iter()
-            .filter_map(|event| {
-                event::translate(event, bot_id, |invoker| {
-                    author(state, &self.applied.permissions, invoker)
-                })
-            })
-            .collect();
-        if !translated.is_empty() && !self.warned_group_names {
-            self.warned_group_names = true;
-            warn_unseen_group_names(state, &self.applied.permissions);
-        }
-        for event in translated {
+            let translated = event::translate(event, bot_id, |invoker| {
+                author(state, &self.applied.permissions, invoker)
+            });
+            let Some(event) = translated else {
+                continue;
+            };
+            if !self.warned_group_names {
+                self.warned_group_names = true;
+                warn_unseen_group_names(state, &self.applied.permissions);
+            }
             match self.events.try_send(event) {
                 Ok(()) => {}
                 // Without the event, a chat message may carry anything users wrote.
