@@ -27,8 +27,12 @@ pub enum SetError {
         "{0} names a file or a program, change it in the config file and use !bot config reload"
     )]
     FileOnly(String),
-    #[error("{key} cannot be set: {reason}")]
-    Edit { key: String, reason: String },
+    #[error("{key} cannot be set")]
+    Edit {
+        key: String,
+        #[source]
+        source: edit::EditError,
+    },
     #[error(transparent)]
     Config(#[from] ConfigError),
 }
@@ -124,9 +128,9 @@ impl ConfigLocation {
         let text = self.read()?;
         let mut errors = Vec::new();
         for candidate in edit::values(value) {
-            let edited = edit::set(&text, key, candidate).map_err(|reason| SetError::Edit {
+            let edited = edit::set(&text, key, candidate).map_err(|source| SetError::Edit {
                 key: key.to_owned(),
-                reason,
+                source,
             })?;
             match self.parse(&edited) {
                 Ok(config) => return Ok((edited, config)),
