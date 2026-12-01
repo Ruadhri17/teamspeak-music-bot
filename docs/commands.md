@@ -51,8 +51,8 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 | --- | --- |
 | `!song add <link>` | Adds whatever the link points to (a track, an album or a playlist) |
 | `!song add <search phrase>` | Searches for a track and adds the first result |
-| `!song add --album <search phrase>` | *(not available yet)* Searches for an album and adds all its tracks |
-| `!song add --playlist <search phrase>` | *(not available yet)* Searches public playlists and adds all tracks of the first result |
+| `!song add --album <search phrase>` | Searches for an album and adds all its tracks |
+| `!song add --playlist <search phrase>` | Searches public playlists and adds all tracks of the first result |
 | `!song add --source <source> ...` | Uses the given source instead of the default one |
 | `!song stop` / `!song pause` | Pauses the current song; the queue is kept |
 | `!song resume` | Resumes the paused song, or starts the next one in the queue |
@@ -106,7 +106,10 @@ YouTube links:
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
 - By default the bot searches for a **track** (`--track`).
-- Use `--album` or `--playlist` to search for an album or a playlist instead. The whole album or playlist is added. `--playlist` searches **public playlists** only. *Not available yet:* the bot answers that it is not supported; add a playlist link instead.
+- Use `--album` or `--playlist` to search for an album or a playlist instead. The whole album or playlist is added, like a link to it, with the same limit of songs.
+  - `--album` searches the albums of YouTube Music. Its songs are shown as `artist - track`, e.g. `Daft Punk - Give Life Back to Music`.
+  - `--playlist` searches **public playlists** on YouTube. YouTube mixes in the results are skipped.
+  - The local source has no albums or playlists yet.
 - The search uses the **default source** (YouTube, unless changed in the configuration). Use `--source` to pick another one:
 
 | `--source` value | What it plays | Status |
@@ -142,7 +145,7 @@ Both commands do the same thing: they skip the current song, including one that 
 
 Replies with the name of the song that is playing now, with `(paused)` after it when it is paused, or `nothing is playing`.
 
-Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. Songs added by a search phrase or from a playlist always show the title, YouTube does not name the artist there. `!queue show` shows the same names.
+Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. `!queue show` shows the same names.
 
 ## `!queue` - the queue
 
