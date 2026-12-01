@@ -39,15 +39,8 @@ impl Bot {
 
     /// Runs a command and returns the chat reply, if any.
     fn execute(&mut self, command: Command, reply_to: ReplyTo, author: &Author) -> Option<String> {
-        let config_command = matches!(
-            command,
-            Command::ConfigList { .. }
-                | Command::ConfigGet { .. }
-                | Command::ConfigSet { .. }
-                | Command::ConfigReload
-        );
         // The settings show paths and the like, not for everyone in the channel.
-        if config_command && reply_to == ReplyTo::Channel {
+        if command.is_config() && reply_to == ReplyTo::Channel {
             return Some("send !bot config to me in a private message".to_string());
         }
         match command {

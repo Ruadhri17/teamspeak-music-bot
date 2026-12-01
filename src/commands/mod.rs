@@ -326,6 +326,19 @@ fn parse_config(words: &[&str]) -> CommandResult {
     }
 }
 
+impl Command {
+    /// `!bot config` in any form: admins only, in a private message.
+    pub fn is_config(&self) -> bool {
+        matches!(
+            self,
+            Command::ConfigList { .. }
+                | Command::ConfigGet { .. }
+                | Command::ConfigSet { .. }
+                | Command::ConfigReload
+        )
+    }
+}
+
 /// Case insensitive.
 fn source_kind(name: &str) -> Option<SourceKind> {
     match name.to_ascii_lowercase().as_str() {

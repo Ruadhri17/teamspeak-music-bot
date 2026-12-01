@@ -1,8 +1,10 @@
 //! `youtube` source: `yt-dlp` as a process (separate arguments, `--` before the phrase).
 
 use std::{
+    borrow::Cow,
     io::{self, Read},
     num::NonZeroUsize,
+    ops::RangeInclusive,
     process::{Child, ChildStdout, ExitStatus, Stdio},
     str::FromStr,
     sync::mpsc::{self as sync_mpsc, RecvTimeoutError},
@@ -54,15 +56,17 @@ impl FromStr for VideoId {
     type Err = InvalidId;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let valid = s.len() == 11
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(InvalidId)
-        }
+        is_id(s, 11..=11)
+            .then(|| Self(s.to_owned()))
+            .ok_or(InvalidId)
     }
+}
+
+/// `len` characters of [A-Za-z0-9_-], what YouTube puts in its IDs.
+fn is_id(s: &str, len: RangeInclusive<usize>) -> bool {
+    len.contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 impl VideoId {
@@ -79,14 +83,9 @@ impl FromStr for PlaylistId {
     type Err = InvalidId;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let valid = (2..=64).contains(&s.len())
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if valid {
-            Ok(Self(s.to_owned()))
-        } else {
-            Err(InvalidId)
-        }
+        is_id(s, 2..=64)
+            .then(|| Self(s.to_owned()))
+            .ok_or(InvalidId)
     }
 }
 
@@ -126,6 +125,13 @@ pub const HOSTS: &[&str] = &[
     "youtu.be",
 ];
 
+/// The value of `key` in the query of `url`, decoded.
+fn query_value<'a>(url: &'a Url, key: &str) -> Option<Cow<'a, str>> {
+    url.query_pairs()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
+
 /// A link with both a video and a playlist (`watch?v=..&list=..`) gives the video,
 /// a whole playlist is only added on purpose.
 pub fn parse_link(url: &Url) -> Result<YoutubeLink, LinkError> {
@@ -139,20 +145,12 @@ pub fn parse_link(url: &Url) -> Result<YoutubeLink, LinkError> {
         .flatten()
         .filter(|s| !s.is_empty());
 
-    let id: String = match (host, segments.next(), segments.next()) {
-        ("youtu.be", Some(id), _) => id.to_owned(),
-        (_, Some("watch"), _) => url
-            .query_pairs()
-            .find(|(key, _)| key == "v")
-            .map(|(_, value)| value.into_owned())
-            .ok_or(LinkError::NoVideo)?,
-        (_, Some("shorts" | "embed" | "live"), Some(id)) => id.to_owned(),
+    let id: Cow<'_, str> = match (host, segments.next(), segments.next()) {
+        ("youtu.be", Some(id), _) => Cow::Borrowed(id),
+        (_, Some("watch"), _) => query_value(url, "v").ok_or(LinkError::NoVideo)?,
+        (_, Some("shorts" | "embed" | "live"), Some(id)) => Cow::Borrowed(id),
         (_, Some("playlist"), _) => {
-            let id = url
-                .query_pairs()
-                .find(|(key, _)| key == "list")
-                .map(|(_, value)| value.into_owned())
-                .ok_or(LinkError::NoPlaylist)?;
+            let id = query_value(url, "list").ok_or(LinkError::NoPlaylist)?;
             if id.starts_with("RD") {
                 return Err(LinkError::MixNotSupported);
             }
@@ -225,14 +223,12 @@ pub async fn resolve_with(
         _ => Live::Allowed,
     };
     let mut found = parse(&json, live)?;
-    match query {
-        QueryType::Phrase(_) => {
-            found.tracks.truncate(1);
-            found.playlist = None;
-        }
-        // A playlist link always keeps its playlist, even with one video or a short limit.
-        QueryType::Link(_) if limit.is_none() => found.playlist = None,
-        QueryType::Link(_) => {}
+    // Only a playlist link has a limit, and it keeps its playlist even with one video.
+    if limit.is_none() {
+        found.playlist = None;
+    }
+    if matches!(query, QueryType::Phrase(_)) {
+        found.tracks.truncate(1);
     }
     Ok(found)
 }
@@ -597,12 +593,13 @@ impl Read for ChildReader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let n = self.running.stdout.read(buf)?;
-            if n > 0 || buf.is_empty() {
-                if n > 0 {
-                    self.started = true;
-                    // Dropping it tells the watchdog the stream started.
-                    self.running.first_byte = None;
-                }
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            if n > 0 {
+                self.started = true;
+                // Dropping it tells the watchdog the stream started.
+                self.running.first_byte = None;
                 return Ok(n);
             }
             if self.stop.is_stopped() {

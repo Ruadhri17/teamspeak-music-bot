@@ -1,4 +1,4 @@
-use std::{ops::RangeInclusive, path::Path};
+use std::{ops::RangeInclusive, path::Path, time::Duration};
 
 use humantime::format_duration;
 
@@ -69,11 +69,7 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
     )?;
 
     // `tokio::time::interval` panics on a zero period.
-    ensure(
-        !config.logging.metrics_interval.is_zero(),
-        "logging.metrics_interval",
-        || "must be greater than 0".into(),
-    )
+    positive("logging.metrics_interval", config.logging.metrics_interval)
 }
 
 fn teamspeak(ts: &TeamspeakConfig) -> Result<(), ValidationError> {
@@ -105,9 +101,7 @@ fn audio(audio: &AudioConfig) -> Result<(), ValidationError> {
     ensure(audio.max_buffer <= MAX_BUFFER, "audio.max_buffer", || {
         format!("must not be greater than {}", format_duration(MAX_BUFFER))
     })?;
-    ensure(!audio.max_buffer.is_zero(), "audio.max_buffer", || {
-        "must be greater than 0".into()
-    })?;
+    positive("audio.max_buffer", audio.max_buffer)?;
 
     ensure(
         audio.start_buffer <= audio.max_buffer,
@@ -124,16 +118,8 @@ fn audio(audio: &AudioConfig) -> Result<(), ValidationError> {
 
 fn events(events: &EventsConfig, max_volume: Volume) -> Result<(), ValidationError> {
     // A zero delay would make the bot leave as soon as playback stops or the channel empties.
-    ensure(
-        !events.on_idle.delay.is_zero(),
-        "events.on_idle.delay",
-        || "must be greater than 0".into(),
-    )?;
-    ensure(
-        !events.on_alone.delay.is_zero(),
-        "events.on_alone.delay",
-        || "must be greater than 0".into(),
-    )?;
+    positive("events.on_idle.delay", events.on_idle.delay)?;
+    positive("events.on_alone.delay", events.on_alone.delay)?;
 
     event(&events.on_connect, fields!("on_connect"), max_volume, false)?;
     event(&events.on_idle, fields!("on_idle"), max_volume, false)?;
@@ -255,6 +241,12 @@ fn nickname_len(field: &'static str, nickname: &str) -> Result<(), ValidationErr
             NICKNAME_LEN.start(),
             NICKNAME_LEN.end()
         )
+    })
+}
+
+fn positive(field: &'static str, duration: Duration) -> Result<(), ValidationError> {
+    ensure(!duration.is_zero(), field, || {
+        "must be greater than 0".into()
     })
 }
 

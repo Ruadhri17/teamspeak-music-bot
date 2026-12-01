@@ -127,7 +127,9 @@ fn write_temp(path: &Path, contents: &str) -> io::Result<()> {
 pub fn error_line(text: &str, err: &toml::de::Error) -> String {
     match err.span() {
         Some(span) => {
-            let line = text[..span.start.min(text.len())].matches('\n').count() + 1;
+            // Bytes, not a string slice: a span inside a character cannot panic here.
+            let before = &text.as_bytes()[..span.start.min(text.len())];
+            let line = before.iter().filter(|&&b| b == b'\n').count() + 1;
             format!("line {line}")
         }
         None => "unknown line".to_string(),
