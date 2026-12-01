@@ -162,7 +162,7 @@ macro_rules! fields {
 }
 use fields;
 
-/// `song_start` is `on_song_start`: the only event with a song for `{song}` and `{source}`,
+/// `song_start` is `on_song_start`: the only event with a song for its placeholders,
 /// and the only one without a sound, its song already plays.
 /// An empty `description` is valid, it clears the description. `set_volume` has the limit
 /// of `!bot volume`.
@@ -213,8 +213,8 @@ fn event(
     Ok(())
 }
 
-/// `{song}` and `{source}` need the song of `on_song_start`, `{default}` needs a field with
-/// a value in `[teamspeak]`.
+/// `{song}`, `{artist}`, `{track}` and `{source}` need the song of `on_song_start`,
+/// `{default}` needs a field with a value in `[teamspeak]`.
 fn placeholders(
     field: &'static str,
     text: Option<&Template>,
@@ -223,7 +223,9 @@ fn placeholders(
 ) -> Result<(), ValidationError> {
     for placeholder in text.into_iter().flat_map(Template::placeholders) {
         let (allowed, only) = match placeholder {
-            Placeholder::Song | Placeholder::Source => (song, "in on_song_start"),
+            Placeholder::Song | Placeholder::Artist | Placeholder::Track | Placeholder::Source => {
+                (song, "in on_song_start")
+            }
             Placeholder::Default => (default, "in description and nickname"),
         };
         ensure(allowed, field, || {

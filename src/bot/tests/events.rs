@@ -772,3 +772,58 @@ async fn a_goodbye_during_the_welcome_leaves_the_songs_alone() {
     h.sound_heard();
     assert_eq!(h.playing(), None);
 }
+
+const MUSIC_TRACK: &str = r#"printf '{"_type": "video", "id": "aaaaaaaaaaa", "title": "Get Lucky (Official Audio)", "track": "Get Lucky", "artists": ["Daft Punk", "Pharrell Williams"]}'"#;
+
+#[tokio::test]
+async fn song_start_fills_in_the_artist_and_the_track() {
+    let mut h = Harness::with_yt_dlp_and(MUSIC_TRACK, |config| {
+        config.events.on_song_start = Event {
+            message: text("{song} | {track} by {artist}"),
+            ..Event::default()
+        };
+    });
+    h.add(&["get lucky"]).await;
+    assert_eq!(
+        h.outbox(),
+        on_channel(
+            "Daft Punk, Pharrell Williams - Get Lucky | Get Lucky by Daft Punk, Pharrell Williams"
+        )
+    );
+    assert_eq!(
+        h.send("!song current").as_deref(),
+        Some("Daft Punk, Pharrell Williams - Get Lucky")
+    );
+}
+
+#[tokio::test]
+async fn a_song_without_an_artist_leaves_it_empty() {
+    let mut h = song_start(Event {
+        message: text("[{artist}] {track}"),
+        ..Event::default()
+    });
+    h.add(&["a.mp3"]).await;
+    assert_eq!(h.outbox(), on_channel("[] a"));
+}
+
+#[tokio::test]
+async fn the_artist_and_the_track_are_escaped_only_in_a_message() {
+    let mut h = Harness::with_yt_dlp_and(
+        r#"printf '{"_type": "video", "id": "aaaaaaaaaaa", "title": "x", "track": "[b]y[/b]", "artists": ["[i]z"]}'"#,
+        |config| {
+            config.events.on_song_start = Event {
+                message: text("{artist}: {track}"),
+                description: text("{artist}: {track}"),
+                ..Event::default()
+            };
+        },
+    );
+    h.add(&["x"]).await;
+    assert_eq!(
+        h.teamspeak_requests(),
+        [
+            say("\\[i\\]z: \\[b\\]y\\[/b\\]"),
+            describe("[i]z: [b]y[/b]")
+        ]
+    );
+}

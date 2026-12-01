@@ -5,7 +5,9 @@ use crate::template::{Placeholder, Template, UnknownPlaceholder};
 fn fill(text: &str) -> String {
     let template: Template = text.parse().unwrap();
     template.render(|placeholder| match placeholder {
-        Placeholder::Song => Cow::Borrowed("Get Lucky"),
+        Placeholder::Song => Cow::Borrowed("Daft Punk - Get Lucky"),
+        Placeholder::Artist => Cow::Borrowed("Daft Punk"),
+        Placeholder::Track => Cow::Borrowed("Get Lucky"),
         Placeholder::Source => Cow::Borrowed("YouTube"),
         Placeholder::Default => Cow::Borrowed("Music Bot"),
     })
@@ -15,10 +17,14 @@ fn fill(text: &str) -> String {
 fn placeholders_are_filled_in() {
     assert_eq!(
         fill("Now playing: {song} from {source}"),
-        "Now playing: Get Lucky from YouTube"
+        "Now playing: Daft Punk - Get Lucky from YouTube"
     );
-    assert_eq!(fill("{default} | {song}"), "Music Bot | Get Lucky");
-    assert_eq!(fill("{song}{song}"), "Get LuckyGet Lucky");
+    assert_eq!(
+        fill("{default} | {song}"),
+        "Music Bot | Daft Punk - Get Lucky"
+    );
+    assert_eq!(fill("{track} by {artist}"), "Get Lucky by Daft Punk");
+    assert_eq!(fill("{track}{track}"), "Get LuckyGet Lucky");
 }
 
 #[test]
@@ -35,7 +41,7 @@ fn other_braces_are_plain_text() {
         "{ song }", "{Song}", "{}", "{song", "song}", "[b]{[/b]", "{{song}",
     ] {
         let template: Template = text.parse().unwrap();
-        let expected = text.replace("{song}", "Get Lucky");
+        let expected = text.replace("{song}", "Daft Punk - Get Lucky");
         assert_eq!(fill(text), expected, "{text}");
         assert_eq!(template.as_str(), text);
     }
@@ -47,9 +53,10 @@ fn unknown_placeholder_is_an_error() {
     assert_eq!(err, UnknownPlaceholder("snog".into()));
     assert_eq!(
         err.to_string(),
-        "unknown placeholder {snog}, the known ones are {song}, {source} and {default}"
+        "unknown placeholder {snog}, the known ones are {song}, {artist}, {track}, {source} \
+         and {default}"
     );
-    assert!("{artist} - {song}".parse::<Template>().is_err());
+    assert!("{album} - {song}".parse::<Template>().is_err());
 }
 
 #[test]

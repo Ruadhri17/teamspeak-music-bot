@@ -313,12 +313,20 @@ fn placeholder_errors_say_where_they_work() {
         validate(&config).unwrap_err().to_string(),
         "events.on_connect.message: {song} works only in on_song_start"
     );
+    for placeholder in ["{artist}", "{track}"] {
+        config.events.on_connect.message = text(placeholder);
+        assert_eq!(
+            validate(&config).unwrap_err().to_string(),
+            format!("events.on_connect.message: {placeholder} works only in on_song_start")
+        );
+    }
 }
 
 #[test]
 fn placeholders_where_they_fit_are_valid() {
     let mut config = Config::default();
-    config.events.on_song_start.message = text("Now playing: {song} from {source}");
+    config.events.on_song_start.message =
+        text("Now playing: {song} from {source}, {track} by {artist}");
     config.events.on_song_start.description = text("{default} | {song}");
     config.events.on_song_start.nickname = text("{song}");
     config.events.on_idle.nickname = text("{default}");

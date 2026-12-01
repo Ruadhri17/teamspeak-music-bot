@@ -58,6 +58,7 @@ impl Bot {
                 let track = TrackRef {
                     title: file_title(&path),
                     location: Location::File(path),
+                    artist: None,
                 };
                 self.sounds.insert(trigger, track);
             }
@@ -210,25 +211,30 @@ impl Bot {
     /// A text of `trigger` with its placeholders filled in. `{default}` becomes `default`.
     /// The song comes from outside the bot, in a chat message it is escaped.
     fn fill(&self, trigger: Trigger, text: &Template, default: &str, chat_message: bool) -> String {
-        // Validation allows `{song}` and `{source}` only in `on_song_start`.
+        // Validation allows the placeholders of a song only in `on_song_start`.
         let track = self
             .player
             .current()
             .filter(|_| trigger == Trigger::SongStart)
             .map(|current| current.track);
-        text.render(|placeholder| match placeholder {
-            Placeholder::Song => {
-                let name = track.map_or("", TrackRef::display_name);
-                if chat_message {
-                    chat::escape(name)
-                } else {
-                    Cow::Borrowed(name)
+        text.render(|placeholder| {
+            let value = match placeholder {
+                Placeholder::Default => return Cow::Borrowed(default),
+                Placeholder::Song => track.map_or(Cow::Borrowed(""), TrackRef::display_name),
+                Placeholder::Artist => Cow::Borrowed(
+                    track
+                        .and_then(|track| track.artist.as_deref())
+                        .unwrap_or_default(),
+                ),
+                Placeholder::Track => Cow::Borrowed(track.map_or("", |track| track.title.as_str())),
+                Placeholder::Source => {
+                    Cow::Borrowed(track.map_or("", |track| track.location.source_name()))
                 }
+            };
+            if chat_message && let Cow::Owned(escaped) = chat::escape(&value) {
+                return Cow::Owned(escaped);
             }
-            Placeholder::Source => {
-                Cow::Borrowed(track.map_or("", |track| track.location.source_name()))
-            }
-            Placeholder::Default => Cow::Borrowed(default),
+            value
         })
     }
 

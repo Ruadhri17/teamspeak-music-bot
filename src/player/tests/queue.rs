@@ -9,6 +9,7 @@ fn track(title: &str) -> TrackRef {
     TrackRef {
         location: Location::Local(format!("{title}.mp3").into()),
         title: title.to_string(),
+        artist: None,
     }
 }
 
