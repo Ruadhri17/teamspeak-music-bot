@@ -379,7 +379,8 @@ pub fn config_file(template: &str) -> String {
 }
 
 /// The systemd unit. Restarts after a kick, gives up when every start fails (a ban).
-/// The state directory is the only one the bot may write.
+/// The bot may write only the state directory and the config directory, the second for
+/// `!bot config set`.
 pub fn unit_file() -> String {
     format!(
         "\
@@ -407,6 +408,7 @@ StateDirectory={SERVICE}
 StateDirectoryMode=0700
 NoNewPrivileges=yes
 ProtectSystem=strict
+ReadWritePaths={CONFIG_DIR}
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

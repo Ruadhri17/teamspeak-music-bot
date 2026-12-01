@@ -3,7 +3,7 @@ use secrecy::SecretString;
 use crate::{
     config::{
         Config, Trigger,
-        keys::{Apply, KEYS, Lookup, find, get, list, reload},
+        keys::{Apply, Change, KEYS, Lookup, find, get, is_section, list, reload},
         location::TEMPLATE,
     },
     secrets::{Proxy, Secret},
@@ -166,6 +166,45 @@ fn a_part_of_a_value_belongs_to_its_key() {
     assert_eq!(cut, "events.on_idle.move_to");
     assert!(find("teamspeak.colour").is_none());
     assert!(find("teamspeak").is_none());
+}
+
+#[test]
+fn sections_are_the_parents_of_keys() {
+    for section in ["teamspeak", "events", "events.on_connect", "events.on_idle"] {
+        assert!(is_section(section), "{section}");
+    }
+    for name in [
+        "",
+        "teamspeak.nickname",
+        "events.on_typo",
+        "events.on_idle.move_to",
+        "colour",
+        "teamspeak.colour",
+    ] {
+        assert!(!is_section(name), "{name}");
+    }
+}
+
+#[test]
+fn paths_to_files_and_programs_are_changed_only_in_the_file() {
+    let file_only: Vec<&str> = KEYS
+        .iter()
+        .filter(|key| key.change == Change::FileOnly)
+        .map(|key| key.name)
+        .collect();
+    assert_eq!(
+        file_only,
+        [
+            "teamspeak.identity_file",
+            "events.*.sound",
+            "sources.youtube.yt_dlp_path",
+            "sources.youtube.cookies_file",
+            "sources.local.music_dir",
+            "paths.state_dir",
+            "paths.secrets_file",
+            "paths.ffmpeg_path",
+        ]
+    );
 }
 
 #[test]

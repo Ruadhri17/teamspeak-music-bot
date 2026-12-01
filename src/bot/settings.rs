@@ -1,6 +1,6 @@
-//! `!bot config list|get|reload` and SIGHUP: showing the running config and reading the
-//! file again. A reload takes the keys that apply live and keeps the ones that need a
-//! restart, see `config::keys`.
+//! `!bot config list|get|set|reload` and SIGHUP: showing the running config, changing one
+//! key of the file and reading the file again. A reload takes the keys that apply live and
+//! keeps the ones that need a restart, see `config::keys`.
 
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
@@ -11,7 +11,7 @@ use super::Bot;
 use crate::{
     chat,
     config::{
-        Config, Sound,
+        Config, ConfigLocation, Sound,
         keys::{self, Lookup},
     },
     events::Trigger,
@@ -25,38 +25,88 @@ impl Bot {
         Arc::clone(&self.config.borrow())
     }
 
+    /// Whether a reload or a set is still being read and checked. No other one starts
+    /// meanwhile: the chat is refused, SIGHUP waits. Two at once could each undo the other.
+    pub(super) fn config_busy(&self) -> bool {
+        !self.reloads.is_empty()
+    }
+
     /// Reads the file again in the background, `reload_done` takes it. Reading it and
     /// running the programs it names takes a moment, the bot goes on meanwhile.
     /// `label` names who asked, for the log, `reply_to` where to answer, `None` for SIGHUP.
     pub(super) fn start_reload(&mut self, label: String, reply_to: Option<ReplyTo>) {
+        self.start_read(label, reply_to, None);
+    }
+
+    /// `!bot config set`: the file with `key` set to `value`, checked like a reload and
+    /// saved, then taken by `reload_done`. Other changes of the file come with it, as with a
+    /// reload. When the file cannot be saved, the change still runs until a restart or the
+    /// next reload or set reads the file.
+    pub(super) fn start_set(
+        &mut self,
+        label: String,
+        reply_to: ReplyTo,
+        key: String,
+        value: String,
+    ) {
+        self.start_read(label, Some(reply_to), Some((key, value)));
+    }
+
+    fn start_read(
+        &mut self,
+        label: String,
+        reply_to: Option<ReplyTo>,
+        set: Option<(String, String)>,
+    ) {
         let location = self.location.clone();
         let old = self.config();
+        let key = set.as_ref().map(|(key, _)| key.clone());
         self.reloads.spawn(async move {
-            let read = tokio::task::spawn_blocking(move || -> anyhow::Result<Config> {
-                let new = location.load()?;
+            let read_from = location.clone();
+            let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let (text, new) = match set {
+                    Some((key, value)) => {
+                        let (text, new) = read_from.set(&key, &value)?;
+                        (Some(text), new)
+                    }
+                    None => (None, read_from.load()?),
+                };
                 crate::deps::check_cookies(&new)?;
-                Ok(new)
+                Ok((text, new))
             });
-            let result = match read.await {
-                Ok(Ok(new)) => check_programs(&old, &new).await.map(|()| new),
-                Ok(Err(err)) => Err(format!("{err:#}")),
-                Err(err) => Err(format!("reading the config failed: {err}")),
+            let (result, unsaved) = match read.await {
+                Ok(Ok((text, new))) => match check_programs(&old, &new).await {
+                    Ok(()) => {
+                        let unsaved = match text {
+                            Some(text) => save(location, text).await,
+                            None => None,
+                        };
+                        (Ok(new), unsaved)
+                    }
+                    Err(reason) => (Err(reason), None),
+                },
+                Ok(Err(err)) => (Err(format!("{err:#}")), None),
+                Err(err) => (Err(format!("reading the config failed: {err}")), None),
             };
             Reload {
                 label,
                 reply_to,
+                key,
                 result,
+                unsaved,
             }
         });
     }
 
-    /// Takes a config read by `start_reload`, or keeps the running one. The answer says
+    /// Takes a config read by `start_read`, or keeps the running one. The answer says
     /// what changed, in the log and to whoever asked.
     pub(super) fn reload_done(&mut self, joined: Result<Reload, JoinError>) {
         let Reload {
             label,
             reply_to,
+            key,
             result,
+            unsaved,
         } = match joined {
             Ok(reload) => reload,
             Err(err) => {
@@ -66,8 +116,12 @@ impl Bot {
         };
         let answer = result
             .and_then(|new| self.take_config(new))
-            .map_err(|reason| {
-                format!("the config was not reloaded, the bot keeps the running one: {reason}")
+            .map(|changes| changes.describe(key.as_deref(), unsaved.as_deref()))
+            .map_err(|reason| match &key {
+                Some(key) => format!("{key} was not set: {reason}"),
+                None => {
+                    format!("the config was not reloaded, the bot keeps the running one: {reason}")
+                }
             });
         let text = match answer {
             Ok(text) => {
@@ -85,20 +139,17 @@ impl Bot {
     }
 
     /// The live keys of `new` become the running config, see `keys::reload`.
-    fn take_config(&mut self, new: Config) -> Result<String, String> {
-        let reloaded = keys::reload(&self.config(), new).map_err(|err| err.to_string())?;
-        if reloaded.live.is_empty() && reloaded.restart.is_empty() {
-            return Ok("config reloaded, nothing changed".to_string());
+    fn take_config(&mut self, new: Config) -> Result<Changes, String> {
+        let keys::Reload {
+            config,
+            live,
+            restart,
+        } = keys::reload(&self.config(), new).map_err(|err| err.to_string())?;
+        let changes = Changes { live, restart };
+        if !changes.is_empty() {
+            self.apply_config(config);
         }
-        self.apply_config(reloaded.config);
-        let mut parts = vec!["config reloaded".to_string()];
-        if !reloaded.live.is_empty() {
-            parts.push(format!("applied: {}", reloaded.live.join(", ")));
-        }
-        if !reloaded.restart.is_empty() {
-            parts.push(format!("after a restart: {}", reloaded.restart.join(", ")));
-        }
-        Ok(parts.join(", "))
+        Ok(changes)
     }
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
@@ -146,11 +197,65 @@ impl Bot {
     }
 }
 
-/// A config read again in the background, see `start_reload`.
+/// A config read again in the background, see `start_read`.
 pub(super) struct Reload {
     label: String,
     reply_to: Option<ReplyTo>,
+    /// The key of `!bot config set`, `None` for a reload.
+    key: Option<String>,
     result: Result<Config, String>,
+    /// Why the file of a set was not saved.
+    unsaved: Option<String>,
+}
+
+/// The keys a reload or a set changed, sorted.
+struct Changes {
+    live: Vec<String>,
+    restart: Vec<String>,
+}
+
+impl Changes {
+    fn is_empty(&self) -> bool {
+        self.live.is_empty() && self.restart.is_empty()
+    }
+
+    /// The answer: what a reload, or a set of `key`, changed. Keys that need a restart are
+    /// not applied at all when the file was not saved, see `unsaved`.
+    fn describe(&self, key: Option<&str>, unsaved: Option<&str>) -> String {
+        let mut parts = vec![match key {
+            Some(key) => format!("{key} set"),
+            None => "config reloaded".to_string(),
+        }];
+        if self.is_empty() {
+            parts.push("nothing changed".to_string());
+        }
+        if !self.live.is_empty() {
+            parts.push(format!("applied: {}", self.live.join(", ")));
+        }
+        if !self.restart.is_empty() {
+            let when = if unsaved.is_some() {
+                "not applied"
+            } else {
+                "after a restart"
+            };
+            parts.push(format!("{when}: {}", self.restart.join(", ")));
+        }
+        if let Some(reason) = unsaved {
+            parts.push(format!(
+                "the file was not saved, a restart or a reload undoes it: {reason}"
+            ));
+        }
+        parts.join(", ")
+    }
+}
+
+/// Writes the file of a set. Gives why it was not saved.
+async fn save(location: ConfigLocation, text: String) -> Option<String> {
+    match tokio::task::spawn_blocking(move || location.save(&text)).await {
+        Ok(Ok(())) => None,
+        Ok(Err(err)) => Some(format!("{:#}", anyhow::Error::from(err))),
+        Err(err) => Some(format!("saving the config failed: {err}")),
+    }
 }
 
 /// How long a program named by a reloaded config gets to answer `--version`.

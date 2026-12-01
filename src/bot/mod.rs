@@ -154,8 +154,11 @@ impl Bot {
                 ended = self.player.ended() => self.finished(ended),
                 Some(joined) = self.lookups.join_next_with_id() => self.lookup_done(joined),
                 Some(joined) = self.sound_lookups.join_next_with_id() => self.sound_found(joined),
-                // SIGHUP has nobody to answer, the result goes to the log.
-                Some(()) = self.reload_requests.recv() => self.start_reload("SIGHUP".into(), None),
+                // SIGHUP has nobody to answer, the result goes to the log. It waits in the
+                // channel while a reload or a set runs, see `config_busy`.
+                Some(()) = self.reload_requests.recv(), if !self.config_busy() => {
+                    self.start_reload("SIGHUP".into(), None);
+                }
                 Some(joined) = self.reloads.join_next() => self.reload_done(joined),
                 // A disabled branch still builds its future, so `unwrap` would panic without
                 // a deadline. The placeholder is never awaited.

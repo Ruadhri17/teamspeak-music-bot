@@ -7,6 +7,7 @@
 //! - `keys`: every key and when a change of it applies, reloading, `get` and `list`
 //! - `error`: `ConfigError` for the whole module
 
+mod edit;
 mod error;
 pub mod keys;
 mod location;

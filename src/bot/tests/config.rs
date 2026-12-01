@@ -18,7 +18,15 @@ fn admin(h: &mut Harness, text: &str) -> Option<String> {
 }
 
 async fn reload(h: &mut Harness) -> String {
-    assert_eq!(admin(h, "!bot config reload"), None);
+    answer(h, "!bot config reload").await
+}
+
+async fn set(h: &mut Harness, args: &str) -> String {
+    answer(h, &format!("!bot config set {args}")).await
+}
+
+async fn answer(h: &mut Harness, text: &str) -> String {
+    assert_eq!(admin(h, text), None);
     h.settle_reloads().await;
     let mut sent = h.outbox();
     assert_eq!(sent.len(), 1, "{sent:?}");
@@ -158,16 +166,119 @@ async fn a_new_sound_is_ready_after_a_reload() {
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
 }
 
+fn file(h: &Harness) -> String {
+    fs::read_to_string(h.dir.path().join("config.toml")).unwrap()
+}
+
 #[tokio::test]
-async fn set_is_not_supported_yet() {
+async fn a_set_is_applied_and_saved() {
     let mut h = Harness::new();
     assert_eq!(
-        admin(&mut h, "!bot config set queue.show_page_size 5"),
-        reply(
-            "!bot config set is not supported yet, edit the config file and use !bot config \
-             reload"
-        )
+        set(&mut h, "queue.show_page_size 1").await,
+        "queue.show_page_size set, applied: queue.show_page_size"
     );
+    assert_eq!(running(&h).queue.show_page_size.get(), 1);
+    assert!(file(&h).contains("show_page_size = 1\n"), "{}", file(&h));
+    assert_eq!(
+        set(&mut h, "teamspeak.nickname Music Bot").await,
+        "teamspeak.nickname set, applied: teamspeak.nickname"
+    );
+    assert_eq!(running(&h).teamspeak.nickname, "Music Bot");
+    assert_eq!(
+        set(&mut h, "queue.show_page_size 1").await,
+        "queue.show_page_size set, nothing changed"
+    );
+}
+
+#[tokio::test]
+async fn a_set_of_a_restart_key_waits_for_the_restart() {
+    let mut h = Harness::new();
+    assert_eq!(
+        set(&mut h, "sources.max_parallel_lookups 9").await,
+        "sources.max_parallel_lookups set, after a restart: sources.max_parallel_lookups"
+    );
+    assert_eq!(running(&h).sources.max_parallel_lookups.get(), 2);
+    assert!(
+        file(&h).contains("max_parallel_lookups = 9\n"),
+        "{}",
+        file(&h)
+    );
+}
+
+#[tokio::test]
+async fn a_set_that_cannot_be_saved_runs_until_a_restart() {
+    let mut h = Harness::new();
+    let dir = h.dir.path().to_path_buf();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let live = set(&mut h, "queue.show_page_size 1").await;
+    let live_config = running(&h);
+    let restart = set(&mut h, "sources.max_parallel_lookups 9").await;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        live.starts_with(
+            "queue.show_page_size set, applied: queue.show_page_size, the file was not saved, \
+             a restart or a reload undoes it: cannot write "
+        ),
+        "{live}"
+    );
+    assert_eq!(live_config.queue.show_page_size.get(), 1);
+    assert!(
+        restart.starts_with(
+            "sources.max_parallel_lookups set, applied: queue.show_page_size, not applied: \
+             sources.max_parallel_lookups, the file was not saved"
+        ),
+        "{restart}"
+    );
+    let config = running(&h);
+    assert_eq!(config.queue.show_page_size.get(), 15);
+    assert_eq!(config.sources.max_parallel_lookups.get(), 2);
+    assert!(!file(&h).contains("show_page_size = 1\n"), "{}", file(&h));
+}
+
+#[tokio::test]
+async fn a_set_that_breaks_the_config_changes_nothing() {
+    let mut h = Harness::new();
+    let before = (running(&h), file(&h));
+    let refused = set(&mut h, "queue.show_page_size 0").await;
+    assert!(
+        refused.starts_with("queue.show_page_size was not set: "),
+        "{refused}"
+    );
+    assert_eq!(
+        set(&mut h, "paths.ffmpeg_path /bin/sh").await,
+        "paths.ffmpeg_path was not set: paths.ffmpeg_path names a file or a program, change it \
+         in the config file and use !bot config reload"
+    );
+    assert_eq!(
+        set(&mut h, "queue.colour red").await,
+        "queue.colour was not set: there is no key queue.colour"
+    );
+    assert_eq!(
+        set(&mut h, "queue 5").await,
+        "queue was not set: queue is a section, set one of its keys"
+    );
+    assert_eq!((running(&h), file(&h)), before);
+}
+
+#[tokio::test]
+async fn one_change_of_the_config_at_a_time() {
+    let mut h = Harness::new();
+    assert_eq!(
+        admin(&mut h, "!bot config set queue.show_page_size 1"),
+        None
+    );
+    for text in [
+        "!bot config set queue.show_page_size 2",
+        "!bot config reload",
+    ] {
+        assert_eq!(
+            admin(&mut h, text),
+            reply("the config file is being read, try again in a moment"),
+            "{text}"
+        );
+    }
+    h.settle_reloads().await;
+    assert_eq!(running(&h).queue.show_page_size.get(), 1);
 }
 
 #[tokio::test]
@@ -177,6 +288,7 @@ async fn config_works_only_in_a_private_message() {
     for text in [
         "!bot config list",
         "!bot config get queue.max_len",
+        "!bot config set queue.show_page_size 5",
         "!bot config reload",
     ] {
         assert_eq!(

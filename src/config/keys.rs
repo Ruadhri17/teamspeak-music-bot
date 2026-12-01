@@ -20,17 +20,29 @@ pub enum Apply {
     Restart,
 }
 
+/// Who may change a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// The file, and admins with `!bot config set`.
+    Chat,
+    /// Only the file: the key names a file or a program, which an admin on the chat should
+    /// not be able to point anywhere on the server.
+    FileOnly,
+}
+
 /// A key of the config file. `*` in a name stands for the section of a `Trigger`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     pub name: &'static str,
     pub apply: Apply,
+    pub change: Change,
 }
 
 const fn live(name: &'static str) -> Key {
     Key {
         name,
         apply: Apply::Live,
+        change: Change::Chat,
     }
 }
 
@@ -38,6 +50,16 @@ const fn restart(name: &'static str) -> Key {
     Key {
         name,
         apply: Apply::Restart,
+        change: Change::Chat,
+    }
+}
+
+impl Key {
+    const fn file_only(self) -> Key {
+        Key {
+            change: Change::FileOnly,
+            ..self
+        }
     }
 }
 
@@ -46,7 +68,7 @@ pub const KEYS: &[Key] = &[
     restart("teamspeak.address"),
     live("teamspeak.nickname"),
     live("teamspeak.description"),
-    restart("teamspeak.identity_file"),
+    restart("teamspeak.identity_file").file_only(),
     live("teamspeak.home_channel"),
     live("audio.bitrate"),
     live("audio.complexity"),
@@ -59,7 +81,7 @@ pub const KEYS: &[Key] = &[
     live("events.*.delay"),
     live("events.*.set_volume"),
     live("events.*.message"),
-    live("events.*.sound"),
+    live("events.*.sound").file_only(),
     live("events.*.move_to"),
     live("events.*.description"),
     live("events.*.nickname"),
@@ -71,13 +93,13 @@ pub const KEYS: &[Key] = &[
     live("sources.max_playlist_len"),
     restart("sources.max_parallel_lookups"),
     live("sources.tidal.quality"),
-    live("sources.youtube.yt_dlp_path"),
+    live("sources.youtube.yt_dlp_path").file_only(),
     live("sources.youtube.player_clients"),
-    live("sources.youtube.cookies_file"),
-    live("sources.local.music_dir"),
-    restart("paths.state_dir"),
-    restart("paths.secrets_file"),
-    live("paths.ffmpeg_path"),
+    live("sources.youtube.cookies_file").file_only(),
+    live("sources.local.music_dir").file_only(),
+    restart("paths.state_dir").file_only(),
+    restart("paths.secrets_file").file_only(),
+    live("paths.ffmpeg_path").file_only(),
     live("logging.level"),
     restart("logging.metrics_interval"),
 ];
@@ -87,6 +109,17 @@ pub const KEYS: &[Key] = &[
 pub fn find(name: &str) -> Option<(&'static Key, &str)> {
     KEYS.iter()
         .find_map(|key| matched_len(key.name, name).map(|len| (key, &name[..len])))
+}
+
+/// Whether `name` is a section that holds keys, like `events` or `events.on_join`.
+pub fn is_section(name: &str) -> bool {
+    let depth = name.split('.').count();
+    KEYS.iter().any(|key| {
+        key.name
+            .match_indices('.')
+            .nth(depth - 1)
+            .is_some_and(|(at, _)| matched_len(&key.name[..at], name) == Some(name.len()))
+    })
 }
 
 /// How much of `name` the parts of `pattern` match, `None` when they do not.

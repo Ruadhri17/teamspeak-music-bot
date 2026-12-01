@@ -107,13 +107,15 @@ impl Bot {
             }
             Command::ConfigList { section } => Some(self.config_list(section.as_deref())),
             Command::ConfigGet { key } => Some(self.config_get(&key)),
-            // TODO: `set` writes one key to the file, then reloads.
-            Command::ConfigSet { .. } => Some(
-                "!bot config set is not supported yet, edit the config file and use \
-                 !bot config reload"
-                    .to_string(),
-            ),
-            // The answer comes when the file is read and checked, see `reload_done`.
+            Command::ConfigSet { .. } | Command::ConfigReload if self.config_busy() => {
+                Some("the config file is being read, try again in a moment".to_string())
+            }
+            // The answers come when the file is read and checked, see `reload_done`.
+            Command::ConfigSet { key, value } => {
+                let label = format!("!bot config set {key} by {}", author.name);
+                self.start_set(label, reply_to, key, value);
+                None
+            }
             Command::ConfigReload => {
                 let label = format!("!bot config reload by {}", author.name);
                 self.start_reload(label, Some(reply_to));

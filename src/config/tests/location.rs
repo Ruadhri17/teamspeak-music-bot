@@ -1,5 +1,6 @@
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -7,7 +8,7 @@ use tempfile::TempDir;
 
 use crate::config::{
     Config, ConfigError, Sound,
-    location::{ConfigLocation, TEMPLATE},
+    location::{ConfigLocation, SetError, TEMPLATE},
 };
 
 fn setup() -> (TempDir, ConfigLocation) {
@@ -348,4 +349,136 @@ sound = "https://youtu.be/dQw4w9WgXcQ"
         config.events.on_party.sound,
         Some(Sound::Link("https://youtu.be/dQw4w9WgXcQ".parse().unwrap()))
     );
+}
+
+#[test]
+fn set_changes_one_key_and_keeps_the_rest_of_the_file() {
+    let text = "# Note.\n[queue]\nshow_page_size = 15  # mine\n\n[audio]\nbitrate = 64\n";
+    let (_dir, location) = setup_with(text);
+    let (edited, config) = location.set("queue.show_page_size", "5").unwrap();
+    assert_eq!(
+        edited,
+        "# Note.\n[queue]\nshow_page_size = 5  # mine\n\n[audio]\nbitrate = 64\n"
+    );
+    assert_eq!(config.queue.show_page_size.get(), 5);
+    assert_eq!(config.audio.bitrate.get(), 64);
+    assert_eq!(read(&location), text);
+}
+
+#[test]
+fn set_takes_a_word_as_text() {
+    let (_dir, location) = setup_with("");
+    let (edited, config) = location.set("teamspeak.nickname", "Music Bot").unwrap();
+    assert_eq!(edited, "[teamspeak]\nnickname = \"Music Bot\"\n");
+    assert_eq!(config.teamspeak.nickname, "Music Bot");
+}
+
+#[test]
+fn set_takes_text_when_the_toml_value_does_not_fit() {
+    let (_dir, location) = setup_with("");
+    let (_, config) = location.set("teamspeak.nickname", "1234").unwrap();
+    assert_eq!(config.teamspeak.nickname, "1234");
+    let (_, config) = location
+        .set("events.on_connect.set_volume", "{default}")
+        .unwrap();
+    assert_eq!(read(&location), "");
+    assert!(config.events.on_connect.set_volume.is_some());
+}
+
+#[test]
+fn set_changes_a_part_of_a_value() {
+    let (_dir, location) =
+        setup_with("[events.on_idle]\ndelay = \"5m\"\nmove_to = { channel = 22 }\n");
+    let (edited, _) = location
+        .set("events.on_idle.move_to.channel", "Lobby")
+        .unwrap();
+    assert_eq!(
+        edited,
+        "[events.on_idle]\ndelay = \"5m\"\nmove_to = { channel = \"Lobby\" }\n"
+    );
+}
+
+#[test]
+fn set_refuses_what_is_not_a_key_it_may_change() {
+    let (_dir, location) = setup_with("");
+    let refused = |key: &str| location.set(key, "1").unwrap_err();
+    assert!(matches!(refused("queue.colour"), SetError::Unknown(key) if key == "queue.colour"));
+    assert!(matches!(refused("queue"), SetError::Section(key) if key == "queue"));
+    assert!(matches!(
+        refused("paths.ffmpeg_path"),
+        SetError::FileOnly(_)
+    ));
+    assert!(matches!(
+        refused("events.on_connect.sound"),
+        SetError::FileOnly(_)
+    ));
+    assert!(matches!(
+        refused("events.on_idle.move_to.a.b"),
+        SetError::Unknown(_)
+    ));
+}
+
+#[test]
+fn set_refuses_a_key_inside_a_plain_value() {
+    let (_dir, location) = setup_with("[logging]\nlevel = \"info\"\n");
+    let err = location.set("logging.level.x", "1").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "logging.level.x cannot be set: level holds a value, not a section"
+    );
+}
+
+#[test]
+fn set_says_why_a_value_of_the_right_type_is_refused() {
+    let (_dir, location) = setup_with("");
+    let err = location.set("teamspeak.nickname", "15").unwrap_err();
+    let SetError::Config(err) = err else {
+        panic!("{err:?}");
+    };
+    assert!(matches!(err, ConfigError::Invalid { .. }), "{err:?}");
+    assert!(
+        cause(&err).contains("teamspeak.nickname"),
+        "{}",
+        cause(&err)
+    );
+    let err = location.set("audio.bitrate", "500").unwrap_err();
+    let SetError::Config(err) = err else {
+        panic!("{err:?}");
+    };
+    assert!(!cause(&err).contains("invalid type"), "{}", cause(&err));
+}
+
+#[test]
+fn set_refuses_a_value_that_breaks_the_config() {
+    let (_dir, location) = setup_with("[queue]\nshow_page_size = 15\n");
+    let err = location.set("queue.show_page_size", "0").unwrap_err();
+    assert!(
+        matches!(err, SetError::Config(ConfigError::Parse { .. })),
+        "{err:?}"
+    );
+    assert_eq!(read(&location), "[queue]\nshow_page_size = 15\n");
+}
+
+#[test]
+fn set_needs_the_file() {
+    let (_dir, location) = setup();
+    let err = location.set("queue.show_page_size", "5").unwrap_err();
+    assert!(
+        matches!(err, SetError::Config(ConfigError::NotFound { .. })),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn save_writes_the_file_for_the_group_to_read() {
+    let (_dir, location) = setup_with("[queue]\nshow_page_size = 15\n");
+    let (edited, _) = location.set("queue.show_page_size", "5").unwrap();
+    location.save(&edited).unwrap();
+    assert_eq!(read(&location), edited);
+    let mode = fs::metadata(location.file_path())
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert_eq!(location.load().unwrap().queue.show_page_size.get(), 5);
 }
