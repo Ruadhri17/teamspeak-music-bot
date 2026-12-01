@@ -1,6 +1,6 @@
 use toml_edit::Value;
 
-use crate::config::edit::{set, values};
+use crate::config::edit::{EditError, set, values};
 
 fn set_text(document: &str, key: &str, value: &str) -> String {
     set(document, key, value.parse::<Value>().unwrap()).unwrap()
@@ -57,12 +57,18 @@ fn a_value_in_place_of_a_section_is_an_error() {
         Value::from(1),
     )
     .unwrap_err();
-    assert_eq!(err, "level holds a value, not a section");
+    assert!(
+        matches!(&err, EditError::NotASection(part) if part == "level"),
+        "{err:?}"
+    );
 }
 
 #[test]
 fn a_broken_document_is_an_error() {
-    assert!(set("[queue\n", "queue.show_page_size", Value::from(1)).is_err());
+    assert!(matches!(
+        set("[queue\n", "queue.show_page_size", Value::from(1)),
+        Err(EditError::Parse(_))
+    ));
 }
 
 #[test]

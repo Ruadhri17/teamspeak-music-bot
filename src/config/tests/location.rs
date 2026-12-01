@@ -423,7 +423,7 @@ fn set_refuses_a_key_inside_a_plain_value() {
     let (_dir, location) = setup_with("[logging]\nlevel = \"info\"\n");
     let err = location.set("logging.level.x", "1").unwrap_err();
     assert_eq!(
-        err.to_string(),
+        format!("{:#}", anyhow::Error::from(err)),
         "logging.level.x cannot be set: level holds a value, not a section"
     );
 }
