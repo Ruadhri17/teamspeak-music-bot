@@ -48,7 +48,12 @@ pause_release_after = "5m"          # [live] release the stream after being paus
 # Description and nickname stay as an event set them, another event may set them back.
 # Placeholders in the texts:
 #   {default}    in description and nickname: the value from [teamspeak]
-#   {song}       in on_song_start: the song, as !song current shows it
+#   {song}       in on_song_start: the song, as !song current shows it, "artist - track"
+#                when the artist is known, otherwise the title
+#   {artist}     in on_song_start: the artist, empty when unknown
+#   {track}      in on_song_start: the track without the artist when it is known,
+#                otherwise the whole title. "{artist} - {track}" gives " - title" for a song
+#                without an artist, {song} does not
 #   {source}     in on_song_start: where the song comes from, e.g. YouTube
 # A nickname with placeholders is cut to 30 characters.
 # Arriving home always clears the queue. Music playing for nobody at home stops
