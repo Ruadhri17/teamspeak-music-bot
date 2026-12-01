@@ -398,6 +398,9 @@ Group={SERVICE}
 ExecStart={BIN} --config {CONFIG_FILE} run
 # `systemctl reload tsmusic` reads the config again, like `!bot config reload`.
 ExecReload=/bin/kill -HUP $MAINPID
+# Each track decodes on a new thread, and glibc keeps the freed frames in an arena per
+# thread: with two arenas the bot stays near 15 MB instead of 35-40 MB after song changes.
+Environment=MALLOC_ARENA_MAX=2
 Restart=on-failure
 RestartSec=10s
 StateDirectory={SERVICE}

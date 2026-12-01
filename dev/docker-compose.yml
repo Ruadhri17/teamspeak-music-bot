@@ -39,6 +39,8 @@ services:
     # The audio statistics are logged at debug, dev/bench.py reads them.
     environment:
       RUST_LOG: info,tsmusic::teamspeak=debug
+      # As in the unit of `tsmusic setup`, so `just bench` measures the same memory.
+      MALLOC_ARENA_MAX: "2"
     volumes:
       - ./bot/config.toml:/bot/config.toml:ro
       - bot-state:/bot/state
