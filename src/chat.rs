@@ -19,11 +19,19 @@ const MORE: &str = "…";
 /// Cuts `text` to `max_chars` characters, the last one becomes `MORE`.
 /// Cut before `escape`, so an escaping backslash is never separated from its bracket.
 pub fn shorten(text: &str, max_chars: usize) -> Cow<'_, str> {
-    if text.chars().count() <= max_chars {
+    if fits(text, max_chars) {
         return Cow::Borrowed(text);
     }
-    let kept: String = text.chars().take(max_chars.saturating_sub(1)).collect();
-    Cow::Owned(format!("{}{MORE}", kept.trim_end()))
+    let end = text
+        .char_indices()
+        .nth(max_chars.saturating_sub(1))
+        .map_or(text.len(), |(at, _)| at);
+    Cow::Owned(format!("{}{MORE}", text[..end].trim_end()))
+}
+
+/// At most `max_chars` characters, without counting a long text to its end.
+fn fits(text: &str, max_chars: usize) -> bool {
+    text.chars().nth(max_chars).is_none()
 }
 
 /// `text` escaped (see `escape`) and cut so it has at most `max_chars` characters and
@@ -31,7 +39,7 @@ pub fn shorten(text: &str, max_chars: usize) -> Cow<'_, str> {
 /// toward both limits. A character is never split, a cut may leave less than `max_bytes`.
 pub fn fit(text: &str, max_chars: usize, max_bytes: usize) -> String {
     let escaped = escape(text);
-    if text.chars().count() <= max_chars && escaped.len() <= max_bytes {
+    if fits(text, max_chars) && escaped.len() <= max_bytes {
         return escaped.into_owned();
     }
     let room = max_bytes.saturating_sub(MORE.len());
@@ -56,11 +64,12 @@ pub fn fit(text: &str, max_chars: usize, max_bytes: usize) -> String {
 
 /// Joins `lines` into one message of at most `MAX_MESSAGE_LEN` bytes, with `tail` always
 /// as its last line. Lines that do not fit are left out from the end and `MORE` stands for them.
-pub fn message(lines: impl IntoIterator<Item = String>, tail: Option<String>) -> String {
+pub fn message(lines: impl IntoIterator<Item = impl AsRef<str>>, tail: Option<String>) -> String {
     let reserve = reserve(tail.as_deref());
     let mut text = String::new();
     let mut cut = false;
     for line in lines {
+        let line = line.as_ref();
         let separator = usize::from(!text.is_empty());
         if text.len() + separator + line.len() + reserve > MAX_MESSAGE_LEN {
             cut = true;
@@ -69,13 +78,13 @@ pub fn message(lines: impl IntoIterator<Item = String>, tail: Option<String>) ->
         if separator == 1 {
             text.push('\n');
         }
-        text.push_str(&line);
+        text.push_str(line);
     }
-    for last in cut.then(|| MORE.to_owned()).into_iter().chain(tail) {
+    for last in cut.then_some(MORE).into_iter().chain(tail.as_deref()) {
         if !text.is_empty() {
             text.push('\n');
         }
-        text.push_str(&last);
+        text.push_str(last);
     }
     text
 }
@@ -138,6 +147,16 @@ mod tests {
     }
 
     #[test]
+    fn shorten_at_the_edges_of_its_limit() {
+        assert_eq!(shorten("abc", 3), "abc");
+        assert_eq!(shorten("abcd", 3), "ab…");
+        assert_eq!(shorten("ab", 1), "…");
+        assert_eq!(shorten("ab", 0), "…");
+        assert_eq!(shorten("", 0), "");
+        assert_eq!(shorten("żółw", 3), "żó…");
+    }
+
+    #[test]
     fn fit_keeps_text_within_both_limits() {
         assert_eq!(fit("Waterloo", 50, 100), "Waterloo");
         assert_eq!(fit("Dancing Queen", 8, 100), "Dancing…");
@@ -176,7 +195,7 @@ mod tests {
             message(lines, Some("page 1/2".into())),
             "one\ntwo\npage 1/2"
         );
-        assert_eq!(message(Vec::new(), None), "");
+        assert_eq!(message(Vec::<String>::new(), None), "");
     }
 
     #[test]

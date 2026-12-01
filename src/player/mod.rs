@@ -150,7 +150,7 @@ impl Player {
     /// Music plays, also the end of a decoded track. A paused track and the sound of an
     /// event do not count.
     pub fn is_playing(&self) -> bool {
-        matches!(&self.state, State::Playing(playback) if playback.kind == Kind::Track)
+        self.state.playing(Kind::Track).is_some()
             || (!self.tails.is_empty() && !self.control.borrow().paused)
     }
 
@@ -213,8 +213,7 @@ impl Player {
 
     /// A track is heard now: the oldest tail, or the playing track when no tail is left.
     fn track_heard(&self) -> bool {
-        !self.tails.is_empty()
-            || matches!(&self.state, State::Playing(playback) if playback.kind == Kind::Track)
+        !self.tails.is_empty() || self.state.playing(Kind::Track).is_some()
     }
 }
 
@@ -222,18 +221,14 @@ impl Player {
 #[cfg(test)]
 impl Player {
     pub(crate) fn playing(&self) -> Option<&str> {
-        match &self.state {
-            State::Playing(playback) if playback.kind == Kind::Track => Some(&playback.track.title),
-            _ => None,
-        }
+        let playback = self.state.playing(Kind::Track)?;
+        Some(&playback.track.title)
     }
 
     /// The title of the event sound that plays now.
     pub(crate) fn sound(&self) -> Option<&str> {
-        match &self.state {
-            State::Playing(playback) if playback.kind == Kind::Sound => Some(&playback.track.title),
-            _ => None,
-        }
+        let playback = self.state.playing(Kind::Sound)?;
+        Some(&playback.track.title)
     }
 
     pub(crate) fn paused(&self) -> Option<&str> {

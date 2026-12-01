@@ -66,14 +66,11 @@ impl Bot {
         }
 
         while let Some(entry) = self.pending.pop_front_if(|entry| entry.result.is_some()) {
-            let found = match entry.result.expect("only finished entries are taken") {
-                Ok(found) => found,
-                Err(text) => {
-                    self.say(entry.reply_to, text);
-                    continue;
-                }
+            let reply = match entry.result.expect("only finished entries are taken") {
+                Ok(found) => self.enqueue_found(found),
+                Err(text) => Some(text),
             };
-            if let Some(text) = self.enqueue_found(found) {
+            if let Some(text) = reply {
                 self.say(entry.reply_to, text);
             }
         }
