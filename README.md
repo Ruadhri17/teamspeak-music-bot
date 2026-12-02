@@ -3,7 +3,7 @@
 [![CI](https://github.com/Ruadhri17/teamspeak-music-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ruadhri17/teamspeak-music-bot/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-An open source music bot for TeamSpeak, written in Rust. It joins a channel as a regular client and plays music from YouTube or from local files, controlled from the channel chat. It is one small binary with no runtime to install, and it keeps the audio steady on a modest VPS.
+An open source music bot for TeamSpeak, written in Rust. It joins a channel as a regular client and plays music from YouTube, SoundCloud or local files, controlled from the channel chat. It is one small binary with no runtime to install, and it keeps the audio steady on a modest VPS.
 
 ## Documentation
 
@@ -18,6 +18,7 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 What the bot does today:
 
 - **YouTube:** links to videos, Shorts, live streams and YouTube Music, playlists (up to 500 songs by default) and search phrases (`!song add daft punk get lucky`). On servers that YouTube asks to sign in it works through a proxy (e.g. a VPN) or with the cookies of a YouTube account, which also play age-restricted videos.
+- **SoundCloud:** links to tracks, albums and playlists, and search phrases with `--source soundcloud`. Tracks only offered as a 30-second preview are skipped.
 - **Local files:** audio files from a music directory on the bot's server.
 - **Queue:** pause, resume, skip, the current song, a paged `!queue show`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
@@ -26,14 +27,13 @@ What the bot does today:
 - **Permissions:** admins and blocked users by TeamSpeak server group, by name or ID.
 - **Events:** the bot reacts when it connects or disconnects, when nothing plays, when it is left alone, when people are in its channel, and when a song starts. It can then set the volume, send a message, play a sound, move, and change its description or nickname, e.g. `Now playing: {song}`.
 - **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !song?`) and ignores commands meant for other bots.
+- **Settings from the chat:** admins list, read and change the configuration with `!bot config` in a private message, or reload the file after editing it. Most settings apply at once, without a restart.
 - **Checked configuration:** a misspelled key or a wrong value stops the start with the line of the mistake. Passwords live in a separate file that the bot refuses to read when others can read it.
 - **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno and sets the bot up as a hardened systemd service. `tsmusic update` moves it to a new release after checking the config with the new version.
 
 Planned:
 
-- More sources: SoundCloud, then Spotify. Tidal once official API access is available.
-- Searching for albums and public playlists (`--album`, `--playlist`).
-- Settings from the chat (`!bot config list | get | set | reload`) and reloading without a restart.
+- More sources: Spotify, and Tidal once official API access is available.
 - Secrets encrypted with systemd credentials.
 
 ## Quick install
@@ -50,7 +50,7 @@ The script downloads the latest release, checks its SHA-256 sum and starts `tsmu
 | **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them: ffmpeg and Python from apt, dnf or pacman, so the system's packages must be new enough, yt-dlp and deno from their GitHub releases |
 | **Service** | systemd. Without it the bot runs in the foreground with `tsmusic --config <file> run` |
 | **TeamSpeak server** | TeamSpeak 3, people may use TeamSpeak 3 or 6 clients. The bot's server group needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
-| **Sources** | YouTube and local files |
+| **Sources** | YouTube, SoundCloud and local files |
 
 ## Contributing
 
