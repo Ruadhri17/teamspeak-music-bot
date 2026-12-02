@@ -23,9 +23,9 @@ use url::Url;
 use super::Bot;
 use crate::{
     chat,
-    config::{EventVolume, Sound, YoutubeConfig},
+    config::{EventVolume, Sound, SourcesConfig},
     events::{Action, Trigger},
-    sources::{Location, QueryType, SearchKind, TrackRef, youtube},
+    sources::{self, Location, QueryType, SearchKind, TrackRef},
     teamspeak::{ReplyTo, TeamspeakRequest},
     template::{Placeholder, Template},
 };
@@ -64,9 +64,9 @@ impl Bot {
             }
             Some(Sound::Link(url)) => {
                 let config = self.config();
-                let task = self.sound_lookups.spawn(async move {
-                    (trigger, find_sound(&config.sources.youtube, url).await)
-                });
+                let task = self
+                    .sound_lookups
+                    .spawn(async move { (trigger, find_sound(&config.sources, url).await) });
                 self.sound_tasks.insert(trigger, task);
             }
         }
@@ -275,24 +275,19 @@ impl Bot {
     }
 }
 
-/// One video from a link. A playlist gives its first video.
-async fn find_sound(youtube: &YoutubeConfig, url: Url) -> Result<TrackRef, String> {
-    let found = youtube::resolve(
-        youtube,
-        &QueryType::Link(url),
-        SearchKind::Track,
-        NonZeroUsize::MIN,
-    )
-    .await
-    .map_err(|err| err.to_string())?;
+/// One track from a link, of the service the link is from. A playlist gives its first track.
+async fn find_sound(sources: &SourcesConfig, url: Url) -> Result<TrackRef, String> {
+    let query = QueryType::Link(url);
+    let found =
+        sources::resolve(sources, &query, SearchKind::Track, None, NonZeroUsize::MIN).await?;
     if found.playlist.is_some() {
-        warn!("an event sound is a playlist, only its first video plays");
+        warn!("an event sound is a playlist, only its first track plays");
     }
     found
         .tracks
         .into_iter()
         .next()
-        .ok_or_else(|| "the link has no video".to_string())
+        .ok_or_else(|| "the link has no track".to_string())
 }
 
 /// The file name for the log, the whole path when it has none.

@@ -1,7 +1,7 @@
 //! The playback transitions shared by the song and queue operations: queueing, starting,
 //! pausing, stopping and finishing tracks, the sounds of events, and the volume.
 
-use std::{fs::File, mem};
+use std::mem;
 
 use tracing::warn;
 
@@ -13,10 +13,7 @@ use crate::{
     audio::{AudioError, AudioInput},
     config::Volume,
     process::Stopper,
-    sources::{
-        Location, TrackRef, local, music_dir,
-        youtube::{self, YoutubeError},
-    },
+    sources::{self, Location, TrackRef, soundcloud::SoundcloudError, youtube::YoutubeError},
 };
 
 impl Player {
@@ -339,22 +336,9 @@ impl Player {
         Ok(())
     }
 
-    /// Opens a track right before playing it. Processes it starts are stopped by `stop`.
-    /// `Err` is safe to show on the chat.
+    /// Opens a track right before playing it, see `sources::open`.
     fn open(&self, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
-        match location {
-            Location::Local(path) => {
-                local::open(music_dir(&self.config.sources)?, path).map_err(|err| err.to_string())
-            }
-            Location::Youtube(id) => {
-                youtube::open(&self.config.sources.youtube, id, stop).map_err(|err| err.to_string())
-            }
-            // Only event sounds from the config are files, their errors go to the log, where
-            // the path helps the admin.
-            Location::File(path) => File::open(path)
-                .map(AudioInput::File)
-                .map_err(|err| format!("cannot open {}: {err}", path.display())),
-        }
+        sources::open(&self.config.sources, location, stop)
     }
 
     /// Takes the next ID.
@@ -369,11 +353,14 @@ impl Player {
 /// reach the chat (e.g. "this video is age-restricted"), anything else is generic.
 pub(crate) fn chat_reason(err: &AudioError) -> String {
     if let AudioError::Input(err) = err
-        && let Some(err) = err
-            .get_ref()
-            .and_then(|err| err.downcast_ref::<YoutubeError>())
+        && let Some(err) = err.get_ref()
     {
-        return err.to_string();
+        if let Some(err) = err.downcast_ref::<YoutubeError>() {
+            return err.to_string();
+        }
+        if let Some(err) = err.downcast_ref::<SoundcloudError>() {
+            return err.to_string();
+        }
     }
     "playback failed".to_string()
 }

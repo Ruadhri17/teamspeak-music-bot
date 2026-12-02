@@ -75,6 +75,14 @@ fn schemeless_link_to_known_host_gets_https() {
             "music.youtube.com/watch?v=5NV6Rdv1a3I",
             "https://music.youtube.com/watch?v=5NV6Rdv1a3I",
         ),
+        (
+            "soundcloud.com/user/track",
+            "https://soundcloud.com/user/track",
+        ),
+        (
+            "on.soundcloud.com/AbC123",
+            "https://on.soundcloud.com/AbC123",
+        ),
     ];
     for (text, expected) in cases {
         assert_eq!(parse_query(text), link(expected), "{text}");
@@ -123,11 +131,25 @@ fn youtube_hosts_belong_to_youtube() {
 }
 
 #[test]
+fn soundcloud_hosts_belong_to_soundcloud() {
+    for url in [
+        "https://soundcloud.com/user/track",
+        "https://www.soundcloud.com/user/sets/set",
+        "https://m.soundcloud.com/user/track",
+        "https://on.soundcloud.com/AbC123",
+    ] {
+        assert_eq!(source_of(url), Some(SourceKind::Soundcloud), "{url}");
+    }
+}
+
+#[test]
 fn other_and_lookalike_hosts_belong_to_no_source() {
     for url in [
         "https://example.com/watch?v=5NV6Rdv1a3I",
         "https://youtube.com.evil.example/watch?v=5NV6Rdv1a3I",
         "https://notyoutube.com/watch?v=5NV6Rdv1a3I",
+        "https://soundcloud.com.evil.example/user/track",
+        "https://api.soundcloud.com/tracks/1",
     ] {
         assert_eq!(source_of(url), None, "{url}");
     }

@@ -9,9 +9,9 @@ use tracing::warn;
 use super::Bot;
 use crate::{
     chat,
-    config::{SourceKind, SourcesConfig},
+    config::SourceKind,
     player::Enqueued,
-    sources::{Found, QueryType, SearchKind, link_source, local, music_dir, youtube},
+    sources::{self, Found, QueryType, SearchKind},
     teamspeak::ReplyTo,
 };
 
@@ -45,7 +45,8 @@ impl Bot {
             .spawn(async move {
                 // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                resolve(&config.sources, query, kind, source).await
+                let sources = &config.sources;
+                sources::resolve(sources, &query, kind, source, sources.max_playlist_len).await
             })
             .id();
         self.pending.push_back(Pending {
@@ -104,43 +105,6 @@ impl Bot {
             Some(full) => Some(format!("{full}, {}", summary())),
             None => playlist.is_some().then(summary),
         }
-    }
-}
-
-/// Turns a query into a track, or the tracks of an album or a playlist. The source is the
-/// one given with `--source`, else the service of a link, else `sources.default`: the
-/// default is for search phrases, a link says where it is from.
-async fn resolve(
-    sources: &SourcesConfig,
-    query: QueryType,
-    kind: SearchKind,
-    source: Option<SourceKind>,
-) -> Result<Found, String> {
-    let link = match &query {
-        QueryType::Link(url) => link_source(url),
-        QueryType::Phrase(_) => None,
-    };
-    match source.or(link).unwrap_or(sources.default) {
-        SourceKind::Tidal | SourceKind::Spotify | SourceKind::Soundcloud => {
-            Err("this source is not supported yet".to_string())
-        }
-        SourceKind::Youtube => {
-            youtube::resolve(&sources.youtube, &query, kind, sources.max_playlist_len)
-                .await
-                .map_err(|err| err.to_string())
-        }
-        SourceKind::Local => match query {
-            // TODO: an album is a subdirectory of `music_dir`.
-            QueryType::Phrase(_) if kind != SearchKind::Track => {
-                Err("the local source has no albums or playlists yet".to_string())
-            }
-            QueryType::Phrase(path) => {
-                let track =
-                    local::resolve(music_dir(sources)?, &path).map_err(|err| err.to_string())?;
-                Ok(Found::track(track))
-            }
-            QueryType::Link(_) => Err("the local source takes a path, not a link".to_string()),
-        },
     }
 }
 

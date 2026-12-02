@@ -36,8 +36,8 @@ pause_release_after = "5m"          # [live] release the stream after being paus
 #   set_volume   0-100 (at most audio.max_volume) or "{default}" for audio.default_volume,
 #                like !bot volume, so the sound below plays with it already
 #   message      channel message
-#   sound        a file, or a YouTube link (looked up once after the start, and each
-#                time it plays it starts a few seconds later than a file),
+#   sound        a file, or a YouTube or SoundCloud link (looked up once after the
+#                start, and each time it plays it starts a few seconds later than a file),
 #                played outside the queue to its end
 #   move_to      "home", or { channel = 22 } / { channel = "Parent/Channel" }
 #   description  "" clears it
@@ -107,7 +107,7 @@ max_parallel_lookups = 2            # [restart] lookups of !song add running at 
 quality = "high"                    # [live] low | high | lossless (not implemented yet, Tidal is not available)
 
 [sources.youtube]
-yt_dlp_path = "yt-dlp"              # [live]
+yt_dlp_path = "yt-dlp"              # [live] also used for SoundCloud
 # YouTube clients tried first, faster than the yt-dlp defaults.
 # If they fail, yt-dlp retries with its own choice. [] = always let yt-dlp choose.
 player_clients = ["visionos"]       # [live]

@@ -138,7 +138,7 @@ async fn summon_by_an_admin_is_marked() {
 #[tokio::test]
 async fn unsupported_source_replies_and_keeps_idle() {
     let mut h = Harness::new();
-    for source in ["tidal", "spotify", "soundcloud"] {
+    for source in ["tidal", "spotify"] {
         assert_eq!(
             h.add_outbox(&format!("!song add --source {source} x"))
                 .await,

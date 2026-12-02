@@ -397,6 +397,8 @@ pub enum TidalQuality {
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct YoutubeConfig {
+    /// SoundCloud runs it too, it has no section of its own.
+    // TODO: move to `[paths]` next to `ffmpeg_path`, keeping this key working.
     pub yt_dlp_path: PathBuf,
     /// YouTube clients tried first. If they fail, `yt-dlp` retries with its own defaults.
     /// Empty = `yt-dlp` always chooses.
