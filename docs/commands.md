@@ -90,6 +90,8 @@ Examples:
 !song add --album random access memories
 !song add --playlist chill evening
 !song add --source youtube get lucky daft punk
+!song add --source soundcloud get lucky
+!song add https://soundcloud.com/<artist>/sets/<name>
 ```
 
 **Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. You don't need any flags for links. An album or playlist link adds all its tracks in the original order.
@@ -103,6 +105,15 @@ YouTube links:
 - One playlist link adds at most **500** songs by default (the bot administrator may change the limit). The rest of the playlist is left out.
 - Live streams play until you skip them with `!song next`. Scheduled streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
 
+SoundCloud links:
+
+- `soundcloud.com/<artist>/<track>` adds one track.
+- `soundcloud.com/<artist>/sets/<name>` adds the whole album or playlist, with the same limit of songs as on YouTube.
+- Short links from the SoundCloud app (`on.soundcloud.com/...`) work too.
+- Private links (with a secret token, `.../s-...`) are refused. Links to a profile or another page of the site (`soundcloud.com/<artist>`, `/discover`, ...) are refused too, they are not a track or a set.
+- Tracks for SoundCloud Go+ subscribers only offer a **30-second preview**. The bot refuses such a track (`only a 30-second preview of this track is available`) and leaves it out of a set.
+- Tracks the artist made unavailable in the bot's country are refused (`this track is not available in the bot's country`).
+
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
 - By default the bot searches for a **track** (`--track`).
@@ -110,6 +121,7 @@ YouTube links:
   - `--album` searches the albums of YouTube Music. Its songs are shown as `artist - track`, e.g. `Daft Punk - Give Life Back to Music`.
   - `--playlist` searches **public playlists** on YouTube. YouTube mixes in the results are skipped.
   - The local source has no albums or playlists yet.
+  - SoundCloud searches only tracks. Add a SoundCloud album or playlist by its link.
 - The search uses the **default source** (YouTube, unless changed in the configuration). Use `--source` to pick another one:
 
 | `--source` value | What it plays | Status |
@@ -117,7 +129,7 @@ YouTube links:
 | `tidal` | Tidal | Planned |
 | `spotify` | Spotify | Planned |
 | `youtube` | YouTube / YouTube Music (default) | Supported |
-| `soundcloud` | SoundCloud | Planned |
+| `soundcloud` | SoundCloud | Supported |
 | `local` | Audio files stored on the bot's server | Supported |
 
 After adding:
@@ -145,7 +157,7 @@ Both commands do the same thing: they skip the current song, including one that 
 
 Replies with the name of the song that is playing now, with `(paused)` after it when it is paused, or `nothing is playing`.
 
-Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. `!queue show` shows the same names.
+Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue show` shows the same names.
 
 ## `!queue` - the queue
 
