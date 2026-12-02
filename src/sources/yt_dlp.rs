@@ -2,6 +2,8 @@
 //! options of every run, a lookup that prints JSON, and a stream of the audio on stdout.
 //! Arguments are separate, `--` goes before the target, nothing is saved to disk.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::{
     io::{self, Read},
     path::Path,
@@ -30,11 +32,28 @@ const STREAM_SOCKET_TIMEOUT: &str = "20";
 /// How long one attempt may take to send its first byte. The socket timeout covers one
 /// request, not the whole run: `yt-dlp` retries on its own and can wait for minutes.
 /// Opening takes up to about 20 s on a small VPS, so this leaves room.
-const START_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_millis(500)
-} else {
-    Duration::from_secs(60)
-};
+const START_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[cfg(test)]
+thread_local! {
+    /// The start timeout of the streams opened on this thread. Short, so the tests of a
+    /// stalled start are quick. The tests that run the real `yt-dlp` need the real one,
+    /// see `use_real_start_timeout`.
+    static TEST_START_TIMEOUT: Cell<Duration> = const { Cell::new(Duration::from_millis(500)) };
+}
+
+/// Streams opened on this thread from now on wait for their first byte as long as the bot.
+#[cfg(test)]
+pub(super) fn use_real_start_timeout() {
+    TEST_START_TIMEOUT.set(START_TIMEOUT);
+}
+
+fn start_timeout() -> Duration {
+    #[cfg(test)]
+    return TEST_START_TIMEOUT.get();
+    #[cfg(not(test))]
+    START_TIMEOUT
+}
 
 /// Where `yt-dlp` looks for a proxy (`urllib.request.getproxies`), `all` covers every
 /// scheme, the other two win over an inherited value for their scheme.
@@ -126,7 +145,13 @@ impl YtDlp {
 
     /// Starts writing the audio of `url` to stdout. The process is watched by `stop`:
     /// SIGTERM, so `yt-dlp` still cleans up after itself.
-    fn spawn_stream(self, url: &str, format: &str, stop: &Stopper) -> io::Result<Running> {
+    fn spawn_stream(
+        self,
+        url: &str,
+        format: &str,
+        start_timeout: Duration,
+        stop: &Stopper,
+    ) -> io::Result<Running> {
         let YtDlp {
             mut command,
             cookies,
@@ -151,7 +176,7 @@ impl YtDlp {
             .stderr(Stdio::piped())
             .spawn()?;
         stop.watch(&child, Signal::TERM);
-        let first_byte = watch_start(&child);
+        let first_byte = watch_start(&child, start_timeout);
 
         // Both are `Some`, they were set to `piped` above.
         let stdout = child.stdout.take().expect("stdout is piped");
@@ -195,9 +220,12 @@ pub(super) struct StreamSpec {
 /// side reads it with a plain `Read` on its own thread. Up to `attempts` runs in total
 /// while no audio has come. `stop` ends the processes at once and prevents retries.
 pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Result<AudioInput> {
-    let running = (spec.prepare)(1).spawn_stream(&spec.url, spec.format, &stop)?;
+    // Taken here, not on the thread that reads: a retry starts there.
+    let start_timeout = start_timeout();
+    let running = (spec.prepare)(1).spawn_stream(&spec.url, spec.format, start_timeout, &stop)?;
     Ok(AudioInput::Stream(Box::new(ChildReader {
         spec,
+        start_timeout,
         attempt: 1,
         attempts,
         started: false,
@@ -212,6 +240,7 @@ pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Resu
 /// would send it from the beginning again, so a later failure stays an error.
 struct ChildReader {
     spec: StreamSpec,
+    start_timeout: Duration,
     /// Counts from 1.
     attempt: u32,
     /// Attempts allowed in total, 1 means no retry.
@@ -252,6 +281,7 @@ impl Read for ChildReader {
                     self.running = (self.spec.prepare)(self.attempt).spawn_stream(
                         &self.spec.url,
                         self.spec.format,
+                        self.start_timeout,
                         &self.stop,
                     )?;
                 }
@@ -261,18 +291,18 @@ impl Read for ChildReader {
     }
 }
 
-/// Stops `child` when it has sent nothing after `START_TIMEOUT`: SIGTERM, then SIGKILL.
+/// Stops `child` when it has sent nothing after `timeout`: SIGTERM, then SIGKILL.
 /// Its stdout then ends, and `ChildReader` retries like after any failure before the first
 /// byte. Dropping the returned sender ends the watch.
-fn watch_start(child: &Child) -> sync_mpsc::Sender<()> {
+fn watch_start(child: &Child, timeout: Duration) -> sync_mpsc::Sender<()> {
     let (first_byte, started) = sync_mpsc::channel::<()>();
     let attempt = Stopper::new();
     attempt.watch(child, Signal::TERM);
     thread::spawn(move || {
-        if let Err(RecvTimeoutError::Timeout) = started.recv_timeout(START_TIMEOUT) {
+        if let Err(RecvTimeoutError::Timeout) = started.recv_timeout(timeout) {
             warn!(
                 "yt-dlp sent no audio in {} s, stopping it",
-                START_TIMEOUT.as_secs()
+                timeout.as_secs()
             );
             attempt.stop();
         }

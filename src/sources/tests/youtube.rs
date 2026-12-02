@@ -741,6 +741,7 @@ async fn bad_output_is_not_retried() {
 #[test]
 #[ignore = "runs yt-dlp and needs the network"]
 fn real_open_streams_audio() {
+    crate::sources::yt_dlp::use_real_start_timeout();
     let mut reader = open_stream(Path::new("yt-dlp"));
     let mut data = vec![0u8; 100_000];
     reader.read_exact(&mut data).unwrap();
