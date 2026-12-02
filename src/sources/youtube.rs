@@ -1,28 +1,19 @@
-//! `youtube` source: `yt-dlp` as a process (separate arguments, `--` before the phrase).
+//! `youtube` source: videos, playlists, YouTube Music albums and searches, through
+//! `yt-dlp` (see `yt_dlp`), with the preferred clients, cookies and the proxy.
 
 use std::{
-    borrow::Cow,
-    io::{self, Read},
-    num::NonZeroUsize,
-    ops::RangeInclusive,
-    process::{Child, ChildStdout, ExitStatus, Stdio},
-    str::FromStr,
-    sync::mpsc::{self as sync_mpsc, RecvTimeoutError},
-    thread::{self, JoinHandle},
-    time::Duration,
+    borrow::Cow, io, num::NonZeroUsize, ops::RangeInclusive, process::ExitStatus, str::FromStr,
 };
 
-use rustix::process::Signal;
 use serde::Deserialize;
-use tokio::process::Command;
 use tracing::{debug, warn};
 use url::Url;
 
+use super::yt_dlp::{self, LOOKUP_TIMEOUT, RunError, StreamSpec, YtDlp};
 use crate::{
-    audio::{AudioInput, read_tail_with},
+    audio::AudioInput,
     config::YoutubeConfig,
-    process::{self, Stopper, TermOnDrop},
-    secrets::Proxy,
+    process::Stopper,
     sources::{Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy},
 };
 
@@ -44,20 +35,8 @@ const ALBUM_PLAYLIST_ID: &str = "OLAK5uy_";
 const MIX_ID: &str = "RD";
 /// What YouTube puts before the name in the title of an album playlist.
 const ALBUM_TITLE_PREFIXES: [&str; 3] = ["Album - ", "EP - ", "Single - "];
-const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// The first with the preferred clients, the rest with the `yt-dlp` defaults.
 const OPEN_ATTEMPTS: u32 = 3;
-/// Seconds `yt-dlp` waits for a silent connection while streaming before it gives up,
-/// so a stalled stream ends (and is retried or fails) instead of playing silence forever.
-const STREAM_SOCKET_TIMEOUT: &str = "20";
-/// How long one attempt may take to send its first byte. The socket timeout covers one
-/// request, not the whole run: `yt-dlp` retries on its own and can wait for minutes.
-/// Opening takes up to about 20 s on a small VPS, so this leaves room.
-const START_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_millis(500)
-} else {
-    Duration::from_secs(60)
-};
 
 /// Never contains the rejected text, the message may go to the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -330,54 +309,33 @@ async fn lookup(
     limit: Option<NonZeroUsize>,
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
-    let YtDlp {
-        command: mut cmd,
-        cookies: _cookies,
-    } = yt_dlp_command(config, clients);
+    let mut run = yt_dlp_command(config, clients);
     // Private and deleted videos are left out of playlists instead of listed under a placeholder.
-    cmd.args(["--flat-playlist", "--dump-single-json"])
+    run.command
+        .args(["--flat-playlist", "--dump-single-json"])
         .args(["--compat-options", "no-youtube-unavailable-videos"]);
     if let Some(limit) = limit {
-        cmd.arg("--playlist-items").arg(format!("1:{limit}"));
+        run.command
+            .arg("--playlist-items")
+            .arg(format!("1:{limit}"));
     }
-    cmd.arg("--")
-        .arg(target)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // Stopped when the lookup is dropped: on timeout or when its task is aborted.
-    let mut child = TermOnDrop::new(Command::from(cmd).spawn().map_err(YoutubeError::Spawn)?);
-
-    let output = tokio::time::timeout(LOOKUP_TIMEOUT, child.output())
+    run.output(target, LOOKUP_TIMEOUT)
         .await
-        .map_err(|_| YoutubeError::Timeout)?
-        .map_err(YoutubeError::Spawn)?;
-
-    if !output.status.success() {
-        let stderr = redact(
-            config.proxy.as_ref(),
-            String::from_utf8_lossy(&output.stderr).trim(),
-        );
-        // A recognised reason is in the error itself, the full output only helps with debugging.
-        if let Some(known) = recognised(&stderr) {
-            debug!("yt-dlp lookup failed with {}: {stderr}", output.status);
-            return Err(known);
-        }
-        warn!("yt-dlp lookup failed with {}: {stderr}", output.status);
-        return Err(YoutubeError::Failed {
-            status: output.status,
-            stderr,
-        });
-    }
-    Ok(output.stdout)
-}
-
-/// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
-fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
-    match proxy {
-        Some(proxy) => proxy.redact(stderr),
-        None => stderr.to_owned(),
-    }
+        .map_err(|err| match err {
+            RunError::Spawn(err) => YoutubeError::Spawn(err),
+            RunError::Timeout => YoutubeError::Timeout,
+            // A recognised reason is in the error itself, the full output only helps with debugging.
+            RunError::Failed { status, stderr } => match recognised(&stderr) {
+                Some(known) => {
+                    debug!("yt-dlp lookup failed with {status}: {stderr}");
+                    known
+                }
+                None => {
+                    warn!("yt-dlp lookup failed with {status}: {stderr}");
+                    YoutubeError::Failed { status, stderr }
+                }
+            },
+        })
 }
 
 /// A reason in the error output of a lookup that the chat can be told as it is.
@@ -421,34 +379,20 @@ pub enum Clients {
     Default,
 }
 
-/// Where `yt-dlp` looks for a proxy (`urllib.request.getproxies`), `all` covers every
-/// scheme, the other two win over an inherited value for their scheme.
-const PROXY_VARIABLES: [&str; 3] = ["all_proxy", "https_proxy", "http_proxy"];
-
-/// A `yt-dlp` run before it starts.
-pub(super) struct YtDlp {
-    /// `std` command, `lookup` turns it into a tokio one.
-    pub(super) command: std::process::Command,
-    /// Keep it until the process has exited, dropping it removes the file.
-    cookies: Option<CookieCopy>,
-}
-
-/// Options shared by every `yt-dlp` run. Callers add their own options, then `--` and the target.
+/// A YouTube run of `yt-dlp`: the preferred clients, the cookies and the proxy.
+/// Callers add their own options, see `YtDlp`.
 pub(super) fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
-    let mut command = std::process::Command::new(&config.yt_dlp_path);
-    // Lookups and streams alike, `yt-dlp` and its `deno` run behind the audio clock.
-    process::lower_priority(&mut command);
-    command.args(["--ignore-config", "--no-warnings"]);
+    let mut run = YtDlp::new(&config.yt_dlp_path);
     let preferred = clients == Clients::Preferred && !config.player_clients.is_empty();
     if preferred {
-        command.arg("--extractor-args").arg(format!(
+        run.command.arg("--extractor-args").arg(format!(
             "youtube:player_client={}",
             config.player_clients.join(",")
         ));
     }
     // The preferred clients (`visionos`) do not take cookies, so the account is used only
     // when the `yt-dlp` defaults are.
-    let cookies = config
+    run.cookies = config
         .cookies_file
         .as_deref()
         .filter(|_| !preferred)
@@ -462,28 +406,18 @@ pub(super) fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp 
                 None
             }
         });
-    if let Some(cookies) = &cookies {
-        command.arg("--cookies").arg(cookies.path());
+    if let Some(cookies) = &run.cookies {
+        run.command.arg("--cookies").arg(cookies.path());
     }
     if let Some(proxy) = &config.proxy {
-        // Through the environment, not `--proxy`: the URL may carry a password, and the
-        // arguments of a process are visible to every user (`ps`), its environment only to
-        // the bot's user. The lowercase names win over inherited uppercase ones, and a
-        // `no_proxy` could let YouTube past the proxy.
-        for name in PROXY_VARIABLES {
-            command.env(name, proxy.expose());
-        }
-        command.env_remove("no_proxy").env_remove("NO_PROXY");
-        // `yt-dlp` downloads itself, through the proxy, instead of handing a format to
-        // ffmpeg. It still hands live streams to ffmpeg, see `Proxy::reaches_ffmpeg`.
-        command.args(["--downloader", "native"]);
+        run.through(proxy);
         if !proxy.reaches_ffmpeg() {
             // The lookup refuses live streams already, this stops a stream that went live
             // since then before anything connects.
-            command.args(["--match-filters", "!is_live"]);
+            run.command.args(["--match-filters", "!is_live"]);
         }
     }
-    YtDlp { command, cookies }
+    run
 }
 
 /// The two shapes of `yt-dlp --flat-playlist --dump-single-json`, told apart by `_type`.
@@ -675,11 +609,14 @@ fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
     Ok(found)
 }
 
-/// Starts `yt-dlp` writing the audio of `id` to its stdout, nothing is saved to disk.
-///
-/// `std::process`, not tokio: the audio side reads it with a plain `Read` on its own thread.
+/// WebM is preferred, it plays from a pipe, M4A may need to seek. Some videos have no
+/// audio-only format for a client (seen with `visionos` on videos for kids), then a
+/// format with video up to 360p, the decoder skips the video. Its AAC is close to
+/// the audio-only formats, a higher resolution would only cost bandwidth.
+const STREAM_FORMAT: &str = "bestaudio[ext=webm]/bestaudio/best[height<=360]";
+
+/// Starts `yt-dlp` writing the audio of `id` to its stdout, see `yt_dlp::stream`.
 /// Starts with `player_clients`, retries with the `yt-dlp` defaults while no audio has come.
-/// `stop` ends the processes at once and prevents retries.
 pub fn open(
     config: &YoutubeConfig,
     id: &VideoId,
@@ -698,7 +635,7 @@ pub fn open_with(
     start(config, id, clients, 1, stop.clone())
 }
 
-/// Spawns the first `yt-dlp`, the reader spawns the rest, up to `attempts` in total.
+/// The first attempt uses `clients`, retries always use the `yt-dlp` defaults.
 fn start(
     config: &YoutubeConfig,
     id: &VideoId,
@@ -706,213 +643,21 @@ fn start(
     attempts: u32,
     stop: Stopper,
 ) -> Result<AudioInput, YoutubeError> {
-    let stream = Stream {
-        config: config.clone(),
+    let config = config.clone();
+    let spec = StreamSpec {
         url: id.url(),
+        format: STREAM_FORMAT,
+        prepare: Box::new(move |attempt| {
+            let clients = if attempt == 1 {
+                clients
+            } else {
+                Clients::Default
+            };
+            yt_dlp_command(&config, clients)
+        }),
+        known: |stderr| {
+            is_age_restricted(stderr).then(|| io::Error::other(YoutubeError::AgeRestricted))
+        },
     };
-    let running = stream.spawn(clients, &stop).map_err(YoutubeError::Spawn)?;
-    Ok(AudioInput::Stream(Box::new(ChildReader {
-        stream,
-        attempt: 1,
-        attempts,
-        started: false,
-        running,
-        stop,
-    })))
-}
-
-/// What is needed to start `yt-dlp` again for the same video.
-struct Stream {
-    config: YoutubeConfig,
-    url: String,
-}
-
-impl Stream {
-    /// WebM is preferred, it plays from a pipe, M4A may need to seek. Some videos have no
-    /// audio-only format for a client (seen with `visionos` on videos for kids), then a
-    /// format with video up to 360p, the decoder skips the video. Its AAC is close to
-    /// the audio-only formats, a higher resolution would only cost bandwidth.
-    /// The process is watched by `stop`: SIGTERM, so `yt-dlp` still cleans up after itself.
-    fn spawn(&self, clients: Clients, stop: &Stopper) -> io::Result<Running> {
-        let YtDlp {
-            mut command,
-            cookies,
-        } = yt_dlp_command(&self.config, clients);
-        let mut child = command
-            .args([
-                "--no-playlist",
-                "--quiet",
-                "--no-progress",
-                "--socket-timeout",
-                STREAM_SOCKET_TIMEOUT,
-                "--format",
-                "bestaudio[ext=webm]/bestaudio/best[height<=360]",
-                "--output",
-                "-",
-            ])
-            .arg("--")
-            .arg(&self.url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        stop.watch(&child, Signal::TERM);
-        let first_byte = watch_start(&child);
-
-        // Both are `Some`, they were set to `piped` above.
-        let stdout = child.stdout.take().expect("stdout is piped");
-        let mut stderr = child.stderr.take().expect("stderr is piped");
-        // Drained on a thread, a full stderr pipe would stop `yt-dlp`.
-        let proxy = self.config.proxy.clone();
-        // Each line is redacted before the tail is cut, a cut never leaves a part of a secret.
-        let stderr =
-            thread::spawn(move || read_tail_with(&mut stderr, |line| redact(proxy.as_ref(), line)));
-
-        Ok(Running {
-            child,
-            stdout,
-            stderr: Some(stderr),
-            first_byte: Some(first_byte),
-            _cookies: cookies,
-        })
-    }
-}
-
-/// The audio of a video, starting `yt-dlp` again while nothing has been read yet.
-///
-/// After the first byte ffmpeg already has the start of the file, a new process
-/// would send it from the beginning again, so a later failure stays an error.
-struct ChildReader {
-    stream: Stream,
-    /// Counts from 1, retries always use the `yt-dlp` defaults.
-    attempt: u32,
-    /// Attempts allowed in total, 1 means no retry.
-    attempts: u32,
-    started: bool,
-    running: Running,
-    /// A stopped playback signalled the process, its end is no failure and is not retried.
-    stop: Stopper,
-}
-
-impl Read for ChildReader {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        loop {
-            let n = self.running.stdout.read(buf)?;
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            if n > 0 {
-                self.started = true;
-                // Dropping it tells the watchdog the stream started.
-                self.running.first_byte = None;
-                return Ok(n);
-            }
-            if self.stop.is_stopped() {
-                return Ok(0);
-            }
-            match self.running.finish() {
-                Ok(()) => return Ok(0),
-                Err(failure)
-                    if failure.can_retry() && !self.started && self.attempt < self.attempts =>
-                {
-                    self.attempt += 1;
-                    warn!(
-                        "yt-dlp gave no audio, retrying with its default clients ({}/{})",
-                        self.attempt, self.attempts
-                    );
-                    // The old process has exited, replacing it reaps it in `Drop`.
-                    self.running = self.stream.spawn(Clients::Default, &self.stop)?;
-                }
-                Err(failure) => return Err(failure.into()),
-            }
-        }
-    }
-}
-
-/// Stops `child` when it has sent nothing after `START_TIMEOUT`: SIGTERM, then SIGKILL.
-/// Its stdout then ends, and `ChildReader` retries like after any failure before the first
-/// byte. Dropping the returned sender ends the watch.
-fn watch_start(child: &Child) -> sync_mpsc::Sender<()> {
-    let (first_byte, started) = sync_mpsc::channel::<()>();
-    let attempt = Stopper::new();
-    attempt.watch(child, Signal::TERM);
-    thread::spawn(move || {
-        if let Err(RecvTimeoutError::Timeout) = started.recv_timeout(START_TIMEOUT) {
-            warn!(
-                "yt-dlp sent no audio in {} s, stopping it",
-                START_TIMEOUT.as_secs()
-            );
-            attempt.stop();
-        }
-    });
-    first_byte
-}
-
-/// One running `yt-dlp`. Dropping it stops the process, see `process::stop`.
-struct Running {
-    child: Child,
-    stdout: ChildStdout,
-    /// Taken when the process ends, so the tail is logged once.
-    stderr: Option<JoinHandle<String>>,
-    /// Dropped at the first byte or with the process, which ends its `watch_start`.
-    first_byte: Option<sync_mpsc::Sender<()>>,
-    /// Fields drop after `drop` has stopped the process, so it never loses its cookies.
-    _cookies: Option<CookieCopy>,
-}
-
-impl Running {
-    /// A stream that ends because `yt-dlp` failed is an error, not the end of the track.
-    fn finish(&mut self) -> Result<(), Failure> {
-        let status = self.child.wait().map_err(Failure::Wait)?;
-        if status.success() {
-            return Ok(());
-        }
-        // Taken once, a second call after the failure only sees the exit status.
-        let tail = self
-            .stderr
-            .take()
-            .map(|stderr| stderr.join().unwrap_or_default())
-            .unwrap_or_default();
-        // The player logs the failure with the title, the output is only needed when
-        // the reason is not recognised.
-        if is_age_restricted(&tail) {
-            debug!("yt-dlp failed with {status}: {tail}");
-            Err(Failure::AgeRestricted)
-        } else {
-            warn!("yt-dlp failed with {status}: {tail}");
-            Err(Failure::Exit(status))
-        }
-    }
-}
-
-/// Why a `yt-dlp` stream ended with an error.
-enum Failure {
-    Wait(io::Error),
-    /// Another client does not help, so it is not retried.
-    AgeRestricted,
-    Exit(ExitStatus),
-}
-
-impl Failure {
-    fn can_retry(&self) -> bool {
-        matches!(self, Failure::Exit(_))
-    }
-}
-
-/// The decoder only takes `io::Error`, the message is kept for the log.
-impl From<Failure> for io::Error {
-    fn from(failure: Failure) -> Self {
-        match failure {
-            Failure::Wait(err) => err,
-            Failure::AgeRestricted => io::Error::other(YoutubeError::AgeRestricted),
-            Failure::Exit(status) => io::Error::other(format!("yt-dlp exited with {status}")),
-        }
-    }
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        // Stops `yt-dlp` if the track was skipped and reaps it to avoid a zombie process.
-        process::stop(&mut self.child);
-    }
+    yt_dlp::stream(spec, attempts, stop).map_err(YoutubeError::Spawn)
 }

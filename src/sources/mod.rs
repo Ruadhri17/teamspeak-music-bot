@@ -12,6 +12,7 @@ pub mod local;
 mod soundcloud;
 mod spotify;
 pub mod youtube;
+mod yt_dlp;
 
 use std::{
     borrow::Cow,

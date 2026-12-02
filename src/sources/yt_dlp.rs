@@ -1,0 +1,352 @@
+//! `yt-dlp` as a process, shared by the sources it serves (YouTube, SoundCloud): the
+//! options of every run, a lookup that prints JSON, and a stream of the audio on stdout.
+//! Arguments are separate, `--` goes before the target, nothing is saved to disk.
+
+use std::{
+    io::{self, Read},
+    path::Path,
+    process::{Child, ChildStdout, ExitStatus, Stdio},
+    sync::mpsc::{self as sync_mpsc, RecvTimeoutError},
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use rustix::process::Signal;
+use tokio::process::Command;
+use tracing::{debug, warn};
+
+use crate::{
+    audio::{AudioInput, read_tail_with},
+    process::{self, Stopper, TermOnDrop},
+    secrets::Proxy,
+    sources::cookies::CookieCopy,
+};
+
+/// How long a lookup may take, unless the source gives it more.
+pub(super) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// Seconds `yt-dlp` waits for a silent connection while streaming before it gives up,
+/// so a stalled stream ends (and is retried or fails) instead of playing silence forever.
+const STREAM_SOCKET_TIMEOUT: &str = "20";
+/// How long one attempt may take to send its first byte. The socket timeout covers one
+/// request, not the whole run: `yt-dlp` retries on its own and can wait for minutes.
+/// Opening takes up to about 20 s on a small VPS, so this leaves room.
+const START_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(60)
+};
+
+/// Where `yt-dlp` looks for a proxy (`urllib.request.getproxies`), `all` covers every
+/// scheme, the other two win over an inherited value for their scheme.
+const PROXY_VARIABLES: [&str; 3] = ["all_proxy", "https_proxy", "http_proxy"];
+
+/// A `yt-dlp` run before it starts. Sources add their own options to `command`, then
+/// `output` or `stream` add `--` and the target.
+pub(super) struct YtDlp {
+    pub(super) command: std::process::Command,
+    /// Keep it until the process has exited, dropping it removes the file.
+    pub(super) cookies: Option<CookieCopy>,
+    /// Its URL and password are taken out of the error output before it is logged.
+    proxy: Option<Proxy>,
+}
+
+/// Why a run gave no output. Never shown on the chat as it is, each source turns it into
+/// its own error.
+#[derive(Debug)]
+pub(super) enum RunError {
+    Spawn(io::Error),
+    Timeout,
+    /// `stderr` is redacted, it may go to the log.
+    Failed {
+        status: ExitStatus,
+        stderr: String,
+    },
+}
+
+impl YtDlp {
+    /// The options of every run. Lookups and streams alike, `yt-dlp` and its `deno` run
+    /// behind the audio clock.
+    pub(super) fn new(path: &Path) -> Self {
+        let mut command = std::process::Command::new(path);
+        process::lower_priority(&mut command);
+        command.args(["--ignore-config", "--no-warnings"]);
+        Self {
+            command,
+            cookies: None,
+            proxy: None,
+        }
+    }
+
+    /// Sends the run through `proxy`. Through the environment, not `--proxy`: the URL may
+    /// carry a password, and the arguments of a process are visible to every user (`ps`),
+    /// its environment only to the bot's user. The lowercase names win over inherited
+    /// uppercase ones, and a `no_proxy` could let the service past the proxy.
+    pub(super) fn through(&mut self, proxy: &Proxy) {
+        for name in PROXY_VARIABLES {
+            self.command.env(name, proxy.expose());
+        }
+        self.command.env_remove("no_proxy").env_remove("NO_PROXY");
+        // `yt-dlp` downloads itself, through the proxy, instead of handing a format to
+        // ffmpeg. It still hands live streams to ffmpeg, see `Proxy::reaches_ffmpeg`.
+        self.command.args(["--downloader", "native"]);
+        self.proxy = Some(proxy.clone());
+    }
+
+    /// Runs it to the end and returns what it printed. The process is stopped when this
+    /// is dropped: on timeout or when the task of the lookup is aborted.
+    pub(super) async fn output(self, target: &str, timeout: Duration) -> Result<Vec<u8>, RunError> {
+        let YtDlp {
+            mut command,
+            cookies: _cookies,
+            proxy,
+        } = self;
+        command
+            .arg("--")
+            .arg(target)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = TermOnDrop::new(Command::from(command).spawn().map_err(RunError::Spawn)?);
+
+        let output = tokio::time::timeout(timeout, child.output())
+            .await
+            .map_err(|_| RunError::Timeout)?
+            .map_err(RunError::Spawn)?;
+        if !output.status.success() {
+            return Err(RunError::Failed {
+                status: output.status,
+                stderr: redact(
+                    proxy.as_ref(),
+                    String::from_utf8_lossy(&output.stderr).trim(),
+                ),
+            });
+        }
+        Ok(output.stdout)
+    }
+
+    /// Starts writing the audio of `url` to stdout. The process is watched by `stop`:
+    /// SIGTERM, so `yt-dlp` still cleans up after itself.
+    fn spawn_stream(self, url: &str, format: &str, stop: &Stopper) -> io::Result<Running> {
+        let YtDlp {
+            mut command,
+            cookies,
+            proxy,
+        } = self;
+        let mut child = command
+            .args([
+                "--no-playlist",
+                "--quiet",
+                "--no-progress",
+                "--socket-timeout",
+                STREAM_SOCKET_TIMEOUT,
+                "--format",
+                format,
+                "--output",
+                "-",
+            ])
+            .arg("--")
+            .arg(url)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        stop.watch(&child, Signal::TERM);
+        let first_byte = watch_start(&child);
+
+        // Both are `Some`, they were set to `piped` above.
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        // Drained on a thread, a full stderr pipe would stop `yt-dlp`.
+        // Each line is redacted before the tail is cut, a cut never leaves a part of a secret.
+        let stderr =
+            thread::spawn(move || read_tail_with(&mut stderr, |line| redact(proxy.as_ref(), line)));
+
+        Ok(Running {
+            child,
+            stdout,
+            stderr: Some(stderr),
+            first_byte: Some(first_byte),
+            _cookies: cookies,
+        })
+    }
+}
+
+/// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
+pub(super) fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
+    match proxy {
+        Some(proxy) => proxy.redact(stderr),
+        None => stderr.to_owned(),
+    }
+}
+
+/// What a stream needs from its source, also to start `yt-dlp` again.
+pub(super) struct StreamSpec {
+    pub(super) url: String,
+    /// The `--format` of every attempt.
+    pub(super) format: &'static str,
+    /// The run of attempt `n`, counting from 1, before the options of a stream are added.
+    pub(super) prepare: Box<dyn Fn(u32) -> YtDlp + Send>,
+    /// A reason in the error output that another attempt does not fix, as the error the
+    /// stream ends with. Its message may reach the chat, see `player::chat_reason`.
+    pub(super) known: fn(&str) -> Option<io::Error>,
+}
+
+/// Starts `yt-dlp` writing the audio to its stdout. `std::process`, not tokio: the audio
+/// side reads it with a plain `Read` on its own thread. Up to `attempts` runs in total
+/// while no audio has come. `stop` ends the processes at once and prevents retries.
+pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Result<AudioInput> {
+    let running = (spec.prepare)(1).spawn_stream(&spec.url, spec.format, &stop)?;
+    Ok(AudioInput::Stream(Box::new(ChildReader {
+        spec,
+        attempt: 1,
+        attempts,
+        started: false,
+        running,
+        stop,
+    })))
+}
+
+/// The audio of a track, starting `yt-dlp` again while nothing has been read yet.
+///
+/// After the first byte ffmpeg already has the start of the file, a new process
+/// would send it from the beginning again, so a later failure stays an error.
+struct ChildReader {
+    spec: StreamSpec,
+    /// Counts from 1.
+    attempt: u32,
+    /// Attempts allowed in total, 1 means no retry.
+    attempts: u32,
+    started: bool,
+    running: Running,
+    /// A stopped playback signalled the process, its end is no failure and is not retried.
+    stop: Stopper,
+}
+
+impl Read for ChildReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.running.stdout.read(buf)?;
+            if buf.is_empty() {
+                return Ok(0);
+            }
+            if n > 0 {
+                self.started = true;
+                // Dropping it tells the watchdog the stream started.
+                self.running.first_byte = None;
+                return Ok(n);
+            }
+            if self.stop.is_stopped() {
+                return Ok(0);
+            }
+            match self.running.finish(self.spec.known) {
+                Ok(()) => return Ok(0),
+                Err(failure)
+                    if failure.can_retry() && !self.started && self.attempt < self.attempts =>
+                {
+                    self.attempt += 1;
+                    warn!(
+                        "yt-dlp gave no audio, trying again ({}/{})",
+                        self.attempt, self.attempts
+                    );
+                    // The old process has exited, replacing it reaps it in `Drop`.
+                    self.running = (self.spec.prepare)(self.attempt).spawn_stream(
+                        &self.spec.url,
+                        self.spec.format,
+                        &self.stop,
+                    )?;
+                }
+                Err(failure) => return Err(failure.into()),
+            }
+        }
+    }
+}
+
+/// Stops `child` when it has sent nothing after `START_TIMEOUT`: SIGTERM, then SIGKILL.
+/// Its stdout then ends, and `ChildReader` retries like after any failure before the first
+/// byte. Dropping the returned sender ends the watch.
+fn watch_start(child: &Child) -> sync_mpsc::Sender<()> {
+    let (first_byte, started) = sync_mpsc::channel::<()>();
+    let attempt = Stopper::new();
+    attempt.watch(child, Signal::TERM);
+    thread::spawn(move || {
+        if let Err(RecvTimeoutError::Timeout) = started.recv_timeout(START_TIMEOUT) {
+            warn!(
+                "yt-dlp sent no audio in {} s, stopping it",
+                START_TIMEOUT.as_secs()
+            );
+            attempt.stop();
+        }
+    });
+    first_byte
+}
+
+/// One running `yt-dlp`. Dropping it stops the process, see `process::stop`.
+struct Running {
+    child: Child,
+    stdout: ChildStdout,
+    /// Taken when the process ends, so the tail is logged once.
+    stderr: Option<JoinHandle<String>>,
+    /// Dropped at the first byte or with the process, which ends its `watch_start`.
+    first_byte: Option<sync_mpsc::Sender<()>>,
+    /// Fields drop after `drop` has stopped the process, so it never loses its cookies.
+    _cookies: Option<CookieCopy>,
+}
+
+impl Running {
+    /// A stream that ends because `yt-dlp` failed is an error, not the end of the track.
+    fn finish(&mut self, known: fn(&str) -> Option<io::Error>) -> Result<(), Failure> {
+        let status = self.child.wait().map_err(Failure::Wait)?;
+        if status.success() {
+            return Ok(());
+        }
+        // Taken once, a second call after the failure only sees the exit status.
+        let tail = self
+            .stderr
+            .take()
+            .map(|stderr| stderr.join().unwrap_or_default())
+            .unwrap_or_default();
+        // The player logs the failure with the title, the output is only needed when
+        // the reason is not recognised.
+        match known(&tail) {
+            Some(err) => {
+                debug!("yt-dlp failed with {status}: {tail}");
+                Err(Failure::Known(err))
+            }
+            None => {
+                warn!("yt-dlp failed with {status}: {tail}");
+                Err(Failure::Exit(status))
+            }
+        }
+    }
+}
+
+/// Why a `yt-dlp` stream ended with an error.
+enum Failure {
+    Wait(io::Error),
+    /// Another attempt does not help, so it is not retried.
+    Known(io::Error),
+    Exit(ExitStatus),
+}
+
+impl Failure {
+    fn can_retry(&self) -> bool {
+        matches!(self, Failure::Exit(_))
+    }
+}
+
+/// The decoder only takes `io::Error`, the message is kept for the log.
+impl From<Failure> for io::Error {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Wait(err) | Failure::Known(err) => err,
+            Failure::Exit(status) => io::Error::other(format!("yt-dlp exited with {status}")),
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Stops `yt-dlp` if the track was skipped and reaps it to avoid a zombie process.
+        process::stop(&mut self.child);
+    }
+}
