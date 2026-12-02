@@ -48,7 +48,7 @@ impl Tool {
     pub fn purpose(self) -> &'static str {
         match self {
             Tool::Ffmpeg => "decodes every track",
-            Tool::YtDlp => "YouTube links and searches",
+            Tool::YtDlp => "YouTube and SoundCloud",
             Tool::Deno => "runs the JavaScript of YouTube for yt-dlp",
         }
     }

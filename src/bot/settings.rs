@@ -154,21 +154,21 @@ impl Bot {
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
     /// audio launcher and the log through the channel. Only the sounds of events that
-    /// changed are prepared again, the others stay ready. A change of `sources.youtube`
-    /// also looks up again the links whose lookup failed, the cause may be fixed now.
+    /// changed are prepared again, the others stay ready. A change of `sources` also looks
+    /// up again the links whose lookup failed, the cause may be fixed now.
     pub(super) fn apply_config(&mut self, config: Config) {
         let old = self.config();
         let config = Arc::new(config);
         self.player.apply_config(&config);
         self.events.apply_config(&config.events);
         self.config.send_replace(Arc::clone(&config));
-        let youtube_changed = old.sources.youtube != config.sources.youtube;
+        let sources_changed = old.sources != config.sources;
         for trigger in Trigger::ALL {
             let sound = &config.events.event(trigger).sound;
             let changed = *sound != old.events.event(trigger).sound;
             let failed_link =
                 matches!(sound, Some(Sound::Link(_))) && !self.sounds.contains_key(&trigger);
-            if changed || (youtube_changed && failed_link) {
+            if changed || (sources_changed && failed_link) {
                 self.prepare_sound(trigger);
             }
         }

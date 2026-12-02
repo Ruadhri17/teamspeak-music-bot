@@ -1,28 +1,37 @@
 //! Music sources.
 //!
 //! - `TrackRef`: a song in the queue, resolved on `!song add` and opened right before playing
-//! - TODO: common `Source` interface: resolve a link, search (track/album/playlist), open a stream
+//! - `resolve` and `open`: what every source does, the source chosen by its kind or by
+//!   the `Location` of a track. A closed set of sources, so a `match`, not a trait.
 //! - `parse_query`: link or search phrase, links checked against each source allow-list of hosts
 //! - `link_source`: the source a link belongs to, chosen by its host
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
+//! - `yt_dlp`: the runner of YouTube and SoundCloud
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
 pub mod cookies;
 pub mod local;
-mod soundcloud;
+pub mod soundcloud;
 mod spotify;
 pub mod youtube;
 mod yt_dlp;
 
 use std::{
     borrow::Cow,
+    fs::File,
+    num::NonZeroUsize,
     path::{Path, PathBuf},
 };
 
+use soundcloud::TrackId;
 use url::Url;
 use youtube::VideoId;
 
-use crate::config::{SourceKind, SourcesConfig};
+use crate::{
+    audio::AudioInput,
+    config::{SourceKind, SourcesConfig},
+    process::Stopper,
+};
 
 /// A song in the queue or playing. Holds no open file or stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +91,8 @@ pub enum Location {
     File(PathBuf),
 
     Youtube(VideoId),
-    // TODO: Tidal, Spotify, Soundcloud with their own IDs.
+    Soundcloud(TrackId),
+    // TODO: Tidal, Spotify with their own IDs.
 }
 
 impl Location {
@@ -92,6 +102,7 @@ impl Location {
             Location::Local(_) => "local file",
             Location::File(_) => "file",
             Location::Youtube(_) => "YouTube",
+            Location::Soundcloud(_) => "SoundCloud",
         }
     }
 }
@@ -147,9 +158,80 @@ pub fn music_dir(sources: &SourcesConfig) -> Result<&Path, String> {
 /// The source a link belongs to by its host, compared exactly. `None` for a host no
 /// source knows.
 pub fn link_source(url: &Url) -> Option<SourceKind> {
-    url.host_str()
-        .filter(|host| youtube::HOSTS.contains(host))
-        .map(|_| SourceKind::Youtube)
+    let host = url.host_str()?;
+    if youtube::HOSTS.contains(&host) {
+        Some(SourceKind::Youtube)
+    } else if soundcloud::HOSTS.contains(&host) {
+        Some(SourceKind::Soundcloud)
+    } else {
+        None
+    }
+}
+
+/// Turns a query into a track, or the tracks of an album or a playlist, at most
+/// `max_playlist_len` of them. The source is `source` (`--source`), else the service of
+/// a link, else `sources.default`: the default is for search phrases, a link says where
+/// it is from. `Err` is safe to show on the chat.
+pub async fn resolve(
+    sources: &SourcesConfig,
+    query: &QueryType,
+    kind: SearchKind,
+    source: Option<SourceKind>,
+    max_playlist_len: NonZeroUsize,
+) -> Result<Found, String> {
+    let link = match query {
+        QueryType::Link(url) => link_source(url),
+        QueryType::Phrase(_) => None,
+    };
+    match source.or(link).unwrap_or(sources.default) {
+        SourceKind::Tidal | SourceKind::Spotify => {
+            Err("this source is not supported yet".to_string())
+        }
+        SourceKind::Youtube => youtube::resolve(&sources.youtube, query, kind, max_playlist_len)
+            .await
+            .map_err(|err| err.to_string()),
+        SourceKind::Soundcloud => {
+            soundcloud::resolve(&sources.youtube.yt_dlp_path, query, kind, max_playlist_len)
+                .await
+                .map_err(|err| err.to_string())
+        }
+        SourceKind::Local => match query {
+            // TODO: an album is a subdirectory of `music_dir`.
+            QueryType::Phrase(_) if kind != SearchKind::Track => {
+                Err("the local source has no albums or playlists yet".to_string())
+            }
+            QueryType::Phrase(path) => {
+                let track =
+                    local::resolve(music_dir(sources)?, path).map_err(|err| err.to_string())?;
+                Ok(Found::track(track))
+            }
+            QueryType::Link(_) => Err("the local source takes a path, not a link".to_string()),
+        },
+    }
+}
+
+/// Opens a track right before playing it. Processes it starts are stopped by `stop`.
+/// `Err` is safe to show on the chat, except for a `File`: only event sounds from the
+/// config are files, their errors go to the log, where the path helps the admin.
+pub fn open(
+    sources: &SourcesConfig,
+    location: &Location,
+    stop: &Stopper,
+) -> Result<AudioInput, String> {
+    match location {
+        Location::Local(path) => {
+            local::open(music_dir(sources)?, path).map_err(|err| err.to_string())
+        }
+        Location::Youtube(id) => {
+            youtube::open(&sources.youtube, id, stop).map_err(|err| err.to_string())
+        }
+        Location::Soundcloud(id) => {
+            soundcloud::open(&sources.youtube.yt_dlp_path, *id, stop).map_err(|err| err.to_string())
+        }
+        Location::File(path) => File::open(path)
+            .map(AudioInput::File)
+            .map_err(|err| format!("cannot open {}: {err}", path.display())),
+    }
 }
 
 #[cfg(test)]
