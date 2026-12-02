@@ -319,23 +319,18 @@ async fn lookup(
             .arg("--playlist-items")
             .arg(format!("1:{limit}"));
     }
-    run.output(target, LOOKUP_TIMEOUT)
-        .await
-        .map_err(|err| match err {
-            RunError::Spawn(err) => YoutubeError::Spawn(err),
-            RunError::Timeout => YoutubeError::Timeout,
-            // A recognised reason is in the error itself, the full output only helps with debugging.
-            RunError::Failed { status, stderr } => match recognised(&stderr) {
-                Some(known) => {
-                    debug!("yt-dlp lookup failed with {status}: {stderr}");
-                    known
-                }
-                None => {
-                    warn!("yt-dlp lookup failed with {status}: {stderr}");
-                    YoutubeError::Failed { status, stderr }
-                }
-            },
-        })
+    Ok(run.output(target, LOOKUP_TIMEOUT, recognised).await?)
+}
+
+impl From<RunError<Self>> for YoutubeError {
+    fn from(err: RunError<Self>) -> Self {
+        match err {
+            RunError::Spawn(err) => Self::Spawn(err),
+            RunError::Timeout => Self::Timeout,
+            RunError::Known(err) => err,
+            RunError::Failed { status, stderr } => Self::Failed { status, stderr },
+        }
+    }
 }
 
 /// A reason in the error output of a lookup that the chat can be told as it is.

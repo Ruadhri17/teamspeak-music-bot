@@ -10,7 +10,7 @@
 use std::{io, num::NonZeroUsize, path::Path, process::ExitStatus, str::FromStr, time::Duration};
 
 use serde::Deserialize;
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 use super::yt_dlp::{self, LOOKUP_TIMEOUT, RunError, StreamSpec, YtDlp};
@@ -52,6 +52,8 @@ const SECRET_TOKEN: &str = "s-";
 const SEARCH_RESULTS: NonZeroUsize = NonZeroUsize::new(5).expect("not zero");
 /// The length SoundCloud gives a Go+ track it plays only as a preview.
 const PREVIEW_SECONDS: f64 = 30.0;
+/// Lengths closer than this are the same, a length is never compared with `==`.
+const LENGTH_TOLERANCE: f64 = 0.001;
 /// Reading a track of a set takes about 0.35 s, this leaves room for a slow answer.
 const SET_TRACK_TIME: Duration = Duration::from_secs(1);
 /// There are no clients to change, a second attempt only helps with a passing failure.
@@ -220,7 +222,7 @@ async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
     let mut run = YtDlp::new(yt_dlp);
     run.command.args(["--flat-playlist", "--dump-single-json"]);
     let target = format!("scsearch{SEARCH_RESULTS}:{phrase}");
-    let json = output(run, &target, LOOKUP_TIMEOUT).await?;
+    let json = run.output(&target, LOOKUP_TIMEOUT, recognised).await?;
     parse_search(&json)
 }
 
@@ -239,50 +241,41 @@ async fn details(
         .args(["--extractor-args", "soundcloud:formats=none"])
         .arg("--playlist-items")
         .arg(format!("1:{limit}"));
-    output(run, target, timeout).await
+    Ok(run.output(target, timeout, recognised).await?)
 }
 
-async fn output(run: YtDlp, target: &str, timeout: Duration) -> Result<Vec<u8>, SoundcloudError> {
-    run.output(target, timeout).await.map_err(|err| match err {
-        RunError::Spawn(err) => SoundcloudError::Spawn(err),
-        RunError::Timeout => SoundcloudError::Timeout,
-        // A recognised reason is in the error itself, the full output only helps with debugging.
-        RunError::Failed { status, stderr } => match recognised(&stderr) {
-            Some(known) => {
-                debug!("yt-dlp lookup failed with {status}: {stderr}");
-                known
-            }
-            None => {
-                warn!("yt-dlp lookup failed with {status}: {stderr}");
-                SoundcloudError::Failed { status, stderr }
-            }
-        },
-    })
+impl From<RunError<Self>> for SoundcloudError {
+    fn from(err: RunError<Self>) -> Self {
+        match err {
+            RunError::Spawn(err) => Self::Spawn(err),
+            RunError::Timeout => Self::Timeout,
+            RunError::Known(err) => err,
+            RunError::Failed { status, stderr } => Self::Failed { status, stderr },
+        }
+    }
 }
 
 /// A reason in the error output that the chat can be told as it is.
 fn recognised(stderr: &str) -> Option<SoundcloudError> {
-    if is_geo_blocked(stderr) {
+    let stderr = stderr.to_ascii_lowercase();
+    if is_geo_blocked(&stderr) {
         Some(SoundcloudError::GeoBlocked)
-    } else if is_preview_only(stderr) {
+    } else if is_preview_only(&stderr) {
         Some(SoundcloudError::Preview)
     } else {
         None
     }
 }
 
+/// `stderr` is in lowercase.
 fn is_geo_blocked(stderr: &str) -> bool {
-    stderr
-        .to_ascii_lowercase()
-        .contains("not available from your location")
+    stderr.contains("not available from your location")
 }
 
 /// What `yt-dlp` says when `STREAM_FORMAT` leaves no format, which happens when the
-/// track has only a preview.
+/// track has only a preview. `stderr` is in lowercase.
 fn is_preview_only(stderr: &str) -> bool {
-    stderr
-        .to_ascii_lowercase()
-        .contains("requested format is not available")
+    stderr.contains("requested format is not available")
 }
 
 /// The shapes of the output, told apart by `_type`. Any other `_type` is a `Json`
@@ -315,9 +308,10 @@ struct Entry {
 impl Entry {
     /// Lookups do not read the formats, so a preview is told by its length.
     /// SoundCloud gives the length in whole milliseconds, `yt-dlp` divides it by 1000, so
-    /// a preview is exactly `PREVIEW_SECONDS`.
+    /// a preview is `PREVIEW_SECONDS` to the millisecond.
     fn is_preview(&self) -> bool {
-        self.duration == Some(PREVIEW_SECONDS)
+        self.duration
+            .is_some_and(|length| (length - PREVIEW_SECONDS).abs() < LENGTH_TOLERANCE)
     }
 
     /// The title as the user wrote it, it often holds the artist too. The artist fields
