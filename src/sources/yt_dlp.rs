@@ -1,6 +1,8 @@
 //! `yt-dlp` as a process, shared by the sources it serves (YouTube, SoundCloud): the
 //! options of every run, a lookup that prints JSON, and a stream of the audio on stdout.
-//! Arguments are separate, `--` goes before the target, nothing is saved to disk.
+//! Arguments are separate, `--` goes before the target. A stream runs in a directory of
+//! its own, removed after the run: `yt-dlp` writes the fragments of an HLS stream to its
+//! working directory, and a stopped run leaves the last one behind.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -14,6 +16,7 @@ use std::{
 };
 
 use rustix::process::Signal;
+use tempfile::TempDir;
 use tokio::process::Command;
 use tracing::{debug, warn};
 
@@ -157,7 +160,11 @@ impl YtDlp {
             cookies,
             proxy,
         } = self;
+        let workdir = tempfile::Builder::new()
+            .prefix("tsmusic-yt-dlp-")
+            .tempdir()?;
         let mut child = command
+            .current_dir(workdir.path())
             .args([
                 "--no-playlist",
                 "--quiet",
@@ -192,6 +199,7 @@ impl YtDlp {
             stderr: Some(stderr),
             first_byte: Some(first_byte),
             _cookies: cookies,
+            _workdir: workdir,
         })
     }
 }
@@ -320,6 +328,8 @@ struct Running {
     first_byte: Option<sync_mpsc::Sender<()>>,
     /// Fields drop after `drop` has stopped the process, so it never loses its cookies.
     _cookies: Option<CookieCopy>,
+    /// Removed after the process has stopped, with what it left behind.
+    _workdir: TempDir,
 }
 
 impl Running {
