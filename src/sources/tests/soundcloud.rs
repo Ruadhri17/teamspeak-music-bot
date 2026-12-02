@@ -2,13 +2,13 @@ use std::{
     fs,
     io::Read,
     num::NonZeroUsize,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
 use tempfile::TempDir;
 use url::Url;
 
+use super::runs;
 use crate::{
     audio::AudioInput,
     process::Stopper,
@@ -210,6 +210,21 @@ fn search_of_only_previews_is_a_preview() {
 }
 
 #[test]
+fn a_millisecond_off_the_preview_length_is_a_track() {
+    for (length, id) in [(29.999, "1"), (30.001, "2")] {
+        let json = list(
+            "x",
+            2,
+            &[entry("9", "Preview", 30.0), entry(id, "Short", length)],
+        );
+        assert_eq!(
+            parse_search(json.as_bytes()).unwrap(),
+            Found::track(track(id, "Short"))
+        );
+    }
+}
+
+#[test]
 fn empty_search_is_no_results() {
     let json = list("x", 0, &[]);
     let result = parse_search(json.as_bytes());
@@ -326,32 +341,7 @@ fn error_messages_do_not_leak_details() {
 }
 
 fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("yt-dlp");
-    let source = dir.path().join("yt-dlp.src");
-    let logged = format!(
-        r#"#!/bin/sh
-d="$(dirname "$0")"; echo "$*" >> "$d/runs"
-{script}
-"#
-    );
-    fs::write(&source, logged).unwrap();
-    let copied = std::process::Command::new("cp")
-        .arg(&source)
-        .arg(&path)
-        .status()
-        .unwrap();
-    assert!(copied.success());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-    (dir, path)
-}
-
-fn runs(dir: &TempDir) -> Vec<String> {
-    fs::read_to_string(dir.path().join("runs"))
-        .unwrap()
-        .lines()
-        .map(str::to_owned)
-        .collect()
+    super::fake_yt_dlp(&super::logged(script))
 }
 
 fn printing(json: &str) -> String {
