@@ -75,9 +75,11 @@ pub(super) struct YtDlp {
 /// Why a run gave no output. Never shown on the chat as it is, each source turns it into
 /// its own error.
 #[derive(Debug)]
-pub(super) enum RunError {
+pub(super) enum RunError<E> {
     Spawn(io::Error),
     Timeout,
+    /// A reason the source recognised in the error output, see `output`.
+    Known(E),
     /// `stderr` is redacted, it may go to the log.
     Failed {
         status: ExitStatus,
@@ -115,8 +117,14 @@ impl YtDlp {
     }
 
     /// Runs it to the end and returns what it printed. The process is stopped when this
-    /// is dropped: on timeout or when the task of the lookup is aborted.
-    pub(super) async fn output(self, target: &str, timeout: Duration) -> Result<Vec<u8>, RunError> {
+    /// is dropped: on timeout or when the task of the lookup is aborted. `recognised`
+    /// finds a reason in the error output that the chat can be told as it is.
+    pub(super) async fn output<E>(
+        self,
+        target: &str,
+        timeout: Duration,
+        recognised: fn(&str) -> Option<E>,
+    ) -> Result<Vec<u8>, RunError<E>> {
         let YtDlp {
             mut command,
             cookies: _cookies,
@@ -134,16 +142,25 @@ impl YtDlp {
             .await
             .map_err(|_| RunError::Timeout)?
             .map_err(RunError::Spawn)?;
-        if !output.status.success() {
-            return Err(RunError::Failed {
-                status: output.status,
-                stderr: redact(
-                    proxy.as_ref(),
-                    String::from_utf8_lossy(&output.stderr).trim(),
-                ),
-            });
+        if output.status.success() {
+            return Ok(output.stdout);
         }
-        Ok(output.stdout)
+        let status = output.status;
+        let stderr = redact(
+            proxy.as_ref(),
+            String::from_utf8_lossy(&output.stderr).trim(),
+        );
+        // A recognised reason is in the error itself, the full output only helps with debugging.
+        match recognised(&stderr) {
+            Some(known) => {
+                debug!("yt-dlp lookup failed with {status}: {stderr}");
+                Err(RunError::Known(known))
+            }
+            None => {
+                warn!("yt-dlp lookup failed with {status}: {stderr}");
+                Err(RunError::Failed { status, stderr })
+            }
+        }
     }
 
     /// Starts writing the audio of `url` to stdout. The process is watched by `stop`:
@@ -205,7 +222,7 @@ impl YtDlp {
 }
 
 /// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
-pub(super) fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
+fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
     match proxy {
         Some(proxy) => proxy.redact(stderr),
         None => stderr.to_owned(),
@@ -224,13 +241,20 @@ pub(super) struct StreamSpec {
     pub(super) known: fn(&str) -> Option<io::Error>,
 }
 
+impl StreamSpec {
+    /// Attempt `attempt` of the stream, counting from 1.
+    fn spawn(&self, attempt: u32, start_timeout: Duration, stop: &Stopper) -> io::Result<Running> {
+        (self.prepare)(attempt).spawn_stream(&self.url, self.format, start_timeout, stop)
+    }
+}
+
 /// Starts `yt-dlp` writing the audio to its stdout. `std::process`, not tokio: the audio
 /// side reads it with a plain `Read` on its own thread. Up to `attempts` runs in total
 /// while no audio has come. `stop` ends the processes at once and prevents retries.
 pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Result<AudioInput> {
     // Taken here, not on the thread that reads: a retry starts there.
     let start_timeout = start_timeout();
-    let running = (spec.prepare)(1).spawn_stream(&spec.url, spec.format, start_timeout, &stop)?;
+    let running = spec.spawn(1, start_timeout, &stop)?;
     Ok(AudioInput::Stream(Box::new(ChildReader {
         spec,
         start_timeout,
@@ -286,12 +310,9 @@ impl Read for ChildReader {
                         self.attempt, self.attempts
                     );
                     // The old process has exited, replacing it reaps it in `Drop`.
-                    self.running = (self.spec.prepare)(self.attempt).spawn_stream(
-                        &self.spec.url,
-                        self.spec.format,
-                        self.start_timeout,
-                        &self.stop,
-                    )?;
+                    self.running = self
+                        .spec
+                        .spawn(self.attempt, self.start_timeout, &self.stop)?;
                 }
                 Err(failure) => return Err(failure.into()),
             }

@@ -45,8 +45,8 @@ impl Bot {
             .spawn(async move {
                 // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                let sources = &config.sources;
-                sources::resolve(sources, &query, kind, source, sources.max_playlist_len).await
+                let max_playlist_len = config.sources.max_playlist_len;
+                sources::resolve(&config.sources, &query, kind, source, max_playlist_len).await
             })
             .id();
         self.pending.push_back(Pending {
