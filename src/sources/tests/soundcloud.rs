@@ -483,6 +483,17 @@ fn open_streams_the_track_without_previews_or_the_original() {
 }
 
 #[test]
+fn a_stream_leaves_no_files_behind() {
+    let (dir, path) = fake_yt_dlp(r#"pwd > "$d/cwd"; printf part > ./--Frag1; printf audio"#);
+    let mut data = Vec::new();
+    open_stream(&path).read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"audio");
+    let cwd = PathBuf::from(fs::read_to_string(dir.path().join("cwd")).unwrap().trim());
+    assert_ne!(cwd, std::env::current_dir().unwrap());
+    assert!(!cwd.exists(), "{}", cwd.display());
+}
+
+#[test]
 fn a_failed_start_is_tried_once_more() {
     let (dir, path) = fake_yt_dlp("exit 1");
     let err = open_stream(&path).read_to_end(&mut Vec::new()).unwrap_err();
