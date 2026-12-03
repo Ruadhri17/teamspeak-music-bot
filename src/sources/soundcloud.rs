@@ -15,10 +15,10 @@ use std::{
 };
 
 use serde::Deserialize;
-use tracing::debug;
+use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP_TIMEOUT, RunError, StreamSpec, YtDlp};
+use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, StreamSpec, YtDlp};
 use crate::{
     audio::AudioInput,
     process::Stopper,
@@ -61,7 +61,7 @@ const PREVIEW_SECONDS: f64 = 30.0;
 /// Lengths closer than this are the same, a length is never compared with `==`.
 const LENGTH_TOLERANCE: f64 = 0.001;
 /// Reading a track of a set takes about 0.35 s, checking one with its formats about 1 s,
-/// this leaves room for a slow answer.
+/// this leaves room for a slow answer. A run that stalls ends sooner, see `per_track`.
 const SET_TRACK_TIME: Duration = Duration::from_secs(1);
 /// There are no clients to change, a second attempt only helps with a passing failure.
 const OPEN_ATTEMPTS: u32 = 2;
@@ -79,6 +79,19 @@ const NO_FORMATS: [&str; 3] = [
     "--extractor-args",
     "soundcloud:formats=none",
 ];
+/// For a run that prints its own lines of JSON (`--print`) instead of everything
+/// `yt-dlp` knows: about 70 bytes for a track instead of 6 KB. A field it does not have is
+/// `null`, and `--simulate` keeps it from checking a stream it would not download.
+const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
+/// The set itself, printed after its tracks, see `Line::Set`.
+pub(super) const SET_LINE: &str =
+    r#"playlist:{"kind": "set", "title": %(title)j, "count": %(playlist_count)j}"#;
+/// A track of a set without its formats, see `Line::Track`.
+pub(super) const TRACK_LINE: &str =
+    r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j}"#;
+/// A track with its formats, see `Line::Checked`.
+pub(super) const CHECKED_LINE: &str =
+    r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "formats": %(formats.:.format_id)j}"#;
 
 /// Never contains the rejected text, the message may go to the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -232,10 +245,14 @@ pub async fn resolve(
     }
 }
 
-/// Enough for `len` tracks of a set, or for checking `len` tracks.
-fn set_timeout(len: NonZeroUsize) -> Duration {
+/// For a run over `len` tracks that prints each one when it is read: enough time for all
+/// of them, but a run that prints nothing for as long as a lookup takes has stalled.
+fn per_track(len: NonZeroUsize) -> Limits {
     let len = u32::try_from(len.get()).unwrap_or(u32::MAX);
-    LOOKUP_TIMEOUT.saturating_add(SET_TRACK_TIME.saturating_mul(len))
+    Limits {
+        total: LOOKUP_TIMEOUT.saturating_add(SET_TRACK_TIME.saturating_mul(len)),
+        silence: yt_dlp::silence(),
+    }
 }
 
 /// Where a short link leads, as a link checked like any other before anything is read
@@ -251,7 +268,7 @@ async fn expand(yt_dlp: &Path, short: &str) -> Result<SoundcloudLink, Soundcloud
             "1",
         ])
         .args(NO_FORMATS);
-    let json = run.output(&[short], LOOKUP_TIMEOUT, recognised).await?;
+    let json = run.output(&[short], LOOKUP, recognised).await?;
     parse_expanded(&json)
 }
 
@@ -261,7 +278,7 @@ async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
     let mut run = YtDlp::new(yt_dlp);
     run.command.args(["--flat-playlist", "--dump-single-json"]);
     let target = format!("scsearch{SEARCH_RESULTS}:{phrase}");
-    let json = run.output(&[&target], LOOKUP_TIMEOUT, recognised).await?;
+    let json = run.output(&[&target], LOOKUP, recognised).await?;
     // The first refusal is told when no result passes, it is about the best match.
     let mut refused = None;
     for id in parse_search(&json)? {
@@ -284,53 +301,55 @@ async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
 /// stream is refused before it reaches the queue.
 async fn track(yt_dlp: &Path, target: &str) -> Result<Found, SoundcloudError> {
     let json = with_formats(yt_dlp)
-        .output(&[target], LOOKUP_TIMEOUT, recognised)
+        .output(&[target], LOOKUP, recognised)
         .await?;
     parse_track(&json)
 }
 
-/// A run that prints each target with its formats, one JSON object per line.
+/// A run that prints each target with its formats, see `CHECKED_LINE`.
 fn with_formats(yt_dlp: &Path) -> YtDlp {
     let mut run = YtDlp::new(yt_dlp);
-    run.command.arg("--dump-json");
+    run.command.args(PRINTING).args(["--print", CHECKED_LINE]);
     run
 }
 
 /// The tracks of a set in order, without their formats: reading them takes a request
 /// per format and track. So a geo-blocked track of a set is only told when it plays.
-/// An entry `yt-dlp` could not read is left out, and so is a track of the length of a
-/// preview that its formats show the bot cannot play.
+/// A track `yt-dlp` could not read is left out, and so is a track of the length of a
+/// preview that its formats do not show playable.
 async fn set(yt_dlp: &Path, target: &str, limit: NonZeroUsize) -> Result<Found, SoundcloudError> {
     let mut run = YtDlp::new(yt_dlp);
     run.command
-        .arg("--dump-single-json")
         .args(NO_FORMATS)
+        .args(PRINTING)
+        .args(["--print", SET_LINE, "--print", TRACK_LINE])
         .arg("--playlist-items")
         .arg(format!("1:{limit}"));
-    let json = partial(run.output(&[target], set_timeout(limit), no_reason).await)?;
-    let set = parse_set(&json)?;
+    let lines = match run.output(&[target], per_track(limit), no_reason).await {
+        Ok(lines) => lines,
+        // A track it could not read has no line, the others are there.
+        Err(RunError::Failed { stdout, .. }) if !stdout.is_empty() => stdout,
+        Err(err) => return Err(err.into()),
+    };
+    let set = parse_set(&lines)?;
     let doubtful = set.doubtful();
-    let checked = match NonZeroUsize::new(doubtful.len()) {
-        None => Vec::new(),
-        Some(len) => {
-            let targets: Vec<&str> = doubtful.iter().map(String::as_str).collect();
-            partial(
-                with_formats(yt_dlp)
-                    .output(&targets, set_timeout(len), no_reason)
-                    .await,
-            )?
+    let Some(len) = NonZeroUsize::new(doubtful.len()) else {
+        return set.finish(b"");
+    };
+    let targets: Vec<&str> = doubtful.iter().map(String::as_str).collect();
+    // Doubtful tracks that were not checked are left out, the rest of the set stays.
+    let checked = match with_formats(yt_dlp)
+        .output(&targets, per_track(len), no_reason)
+        .await
+    {
+        Ok(lines) | Err(RunError::Failed { stdout: lines, .. }) => lines,
+        Err(RunError::Timeout) => {
+            warn!("checking {len} tracks of a set took too long, they are left out");
+            Vec::new()
         }
+        Err(err) => return Err(err.into()),
     };
     set.finish(&checked)
-}
-
-/// What a run printed, also when it failed after printing some of it: a set or several
-/// targets where `yt-dlp` could not read one.
-fn partial(output: Result<Vec<u8>, RunError<SoundcloudError>>) -> Result<Vec<u8>, SoundcloudError> {
-    match output {
-        Err(RunError::Failed { stdout, .. }) if !stdout.is_empty() => Ok(stdout),
-        output => Ok(output?),
-    }
 }
 
 /// For a run over several tracks: a reason in the error output belongs to one of them,
@@ -379,49 +398,20 @@ fn has_no_stream(stderr: &str) -> bool {
     .any(|reason| stderr.contains(reason))
 }
 
-/// The shapes of the output, told apart by `_type`. Any other `_type` is a `Json`
-/// error, an unknown shape is never guessed.
+/// A search from a quick run (`--dump-single-json`), told apart by `_type`. Any other
+/// `_type` is a `Json` error, an unknown shape is never guessed.
 #[derive(Deserialize)]
 #[serde(tag = "_type", rename_all = "lowercase")]
-enum Output {
-    /// A track read with its formats.
-    Video(Checked),
-    /// A set or a search, from a quick run.
-    Playlist(List),
+enum Search {
+    Playlist {
+        /// `null` where `yt-dlp` could not read a result.
+        entries: Vec<Option<SearchResult>>,
+    },
 }
 
 #[derive(Deserialize)]
-struct List {
-    #[serde(default)]
-    title: Option<String>,
-    /// The whole set, `entries` holds at most the requested part of it.
-    #[serde(default)]
-    playlist_count: Option<usize>,
-    /// `null` where `yt-dlp` could not read an entry.
-    entries: Vec<Option<Entry>>,
-}
-
-/// An entry of a quick run. Only the fields the bot needs, `yt-dlp` sends many more.
-#[derive(Deserialize)]
-struct Entry {
+struct SearchResult {
     id: String,
-    title: String,
-    #[serde(default)]
-    duration: Option<f64>,
-}
-
-/// A track read with its formats.
-#[derive(Deserialize)]
-struct Checked {
-    id: String,
-    title: String,
-    #[serde(default)]
-    formats: Vec<Format>,
-}
-
-#[derive(Deserialize)]
-struct Format {
-    format_id: String,
 }
 
 /// Where a short link leads.
@@ -429,6 +419,34 @@ struct Format {
 struct Expanded {
     #[serde(default)]
     webpage_url: Option<String>,
+}
+
+/// A line of a run with `--print`, see `SET_LINE`, `TRACK_LINE` and `CHECKED_LINE`.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Line {
+    Set {
+        title: Option<String>,
+        /// The whole set, its lines are at most the requested part of it.
+        count: Option<usize>,
+    },
+    Track(Entry),
+    Checked(Checked),
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    title: String,
+    duration: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Checked {
+    id: String,
+    title: String,
+    /// The ids of the formats.
+    formats: Option<Vec<String>>,
 }
 
 impl Entry {
@@ -446,7 +464,8 @@ impl Checked {
         let streams: Vec<&str> = self
             .formats
             .iter()
-            .map(|format| format.format_id.as_str())
+            .flatten()
+            .map(String::as_str)
             .filter(|id| *id != ORIGINAL_FORMAT)
             .collect();
         if streams.iter().any(|id| !id.contains(PREVIEW_FORMAT)) {
@@ -475,11 +494,12 @@ fn unexpected() -> SoundcloudError {
     SoundcloudError::Json(serde::de::Error::custom("unexpected yt-dlp output"))
 }
 
-fn parse_list(json: &[u8]) -> Result<List, SoundcloudError> {
-    match serde_json::from_slice(json).map_err(SoundcloudError::Json)? {
-        Output::Playlist(list) => Ok(list),
-        Output::Video(_) => Err(unexpected()),
-    }
+/// The lines of a run with `--print`, blank ones skipped.
+fn lines(output: &[u8]) -> impl Iterator<Item = Result<Line, SoundcloudError>> {
+    output
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .map(|line| serde_json::from_slice(line).map_err(SoundcloudError::Json))
 }
 
 /// The link a short link leads to, checked like any other.
@@ -494,11 +514,12 @@ pub(super) fn parse_expanded(json: &[u8]) -> Result<SoundcloudLink, SoundcloudEr
 
 /// The results of a search in order.
 pub(super) fn parse_search(json: &[u8]) -> Result<Vec<TrackId>, SoundcloudError> {
-    let ids = parse_list(json)?
-        .entries
+    let Search::Playlist { entries } =
+        serde_json::from_slice(json).map_err(SoundcloudError::Json)?;
+    let ids = entries
         .into_iter()
         .flatten()
-        .map(|entry| entry.id.parse())
+        .map(|result| result.id.parse())
         .collect::<Result<Vec<TrackId>, _>>()?;
     if ids.is_empty() {
         return Err(SoundcloudError::NoResults);
@@ -507,31 +528,33 @@ pub(super) fn parse_search(json: &[u8]) -> Result<Vec<TrackId>, SoundcloudError>
 }
 
 /// A track read with its formats, refused when the bot cannot play it.
-pub(super) fn parse_track(json: &[u8]) -> Result<Found, SoundcloudError> {
-    match serde_json::from_slice(json).map_err(SoundcloudError::Json)? {
-        Output::Video(checked) => {
+pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
+    match lines(output).next().ok_or_else(unexpected)?? {
+        Line::Checked(checked) => {
             checked.playable()?;
             Ok(Found::track(track_ref(&checked.id, checked.title)?))
         }
-        Output::Playlist(_) => Err(unexpected()),
+        Line::Set { .. } | Line::Track(_) => Err(unexpected()),
     }
 }
 
-pub(super) fn parse_set(json: &[u8]) -> Result<Set, SoundcloudError> {
-    let list = parse_list(json)?;
-    let read = list.entries.len();
-    let entries: Vec<Entry> = list.entries.into_iter().flatten().collect();
-    if entries.len() < read {
-        debug!(
-            "{} tracks of the set could not be read",
-            read - entries.len()
-        );
+pub(super) fn parse_set(output: &[u8]) -> Result<Set, SoundcloudError> {
+    let mut set = Set {
+        title: String::new(),
+        total: None,
+        entries: Vec::new(),
+    };
+    for line in lines(output) {
+        match line? {
+            Line::Set { title, count } => {
+                set.title = title.unwrap_or_default();
+                set.total = count;
+            }
+            Line::Track(entry) => set.entries.push(entry),
+            Line::Checked(_) => return Err(unexpected()),
+        }
     }
-    Ok(Set {
-        title: list.title.unwrap_or_default(),
-        total: list.playlist_count,
-        entries,
-    })
+    Ok(set)
 }
 
 /// A set before the tracks of the length of a preview are checked.
@@ -552,19 +575,19 @@ impl Set {
             .collect()
     }
 
-    /// The tracks in order, without the doubtful ones that `checked` (the output of a
-    /// run with formats, one object per line) does not show playable. A track missing
-    /// from it could not be read.
+    /// The tracks in order, without the doubtful ones that `checked` (the lines of a run
+    /// with `CHECKED_LINE`) does not show playable. A track missing from it could not be
+    /// read.
     pub(super) fn finish(self, checked: &[u8]) -> Result<Found, SoundcloudError> {
         let mut verdicts = HashMap::new();
-        for line in checked.split(|&byte| byte == b'\n') {
-            if line.iter().all(u8::is_ascii_whitespace) {
-                continue;
+        for line in lines(checked) {
+            match line? {
+                Line::Checked(checked) => {
+                    let verdict = checked.playable();
+                    verdicts.insert(checked.id, verdict);
+                }
+                Line::Set { .. } | Line::Track(_) => return Err(unexpected()),
             }
-            match serde_json::from_slice(line).map_err(SoundcloudError::Json)? {
-                Output::Video(checked) => verdicts.insert(checked.id.clone(), checked.playable()),
-                Output::Playlist(_) => return Err(unexpected()),
-            };
         }
         let read = self.entries.len();
         let mut refused = None;

@@ -31,6 +31,26 @@ use crate::{
 
 /// How long a lookup may take, unless the source gives it more.
 pub(super) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
+/// A lookup that prints everything at its end.
+pub(super) const LOOKUP: Limits = Limits::at_once(LOOKUP_TIMEOUT);
+
+/// How long a run may take: in all, and without printing anything.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Limits {
+    pub(super) total: Duration,
+    /// For a run that prints as it goes, a long silence is a stall.
+    pub(super) silence: Duration,
+}
+
+impl Limits {
+    /// For a run that prints everything at its end.
+    pub(super) const fn at_once(total: Duration) -> Self {
+        Self {
+            total,
+            silence: total,
+        }
+    }
+}
 /// Seconds `yt-dlp` waits for a silent connection while streaming before it gives up,
 /// so a stalled stream ends (and is retried or fails) instead of playing silence forever.
 const STREAM_SOCKET_TIMEOUT: &str = "20";
@@ -41,16 +61,18 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 thread_local! {
-    /// The start timeout of the streams opened on this thread. Short, so the tests of a
-    /// stalled start are quick. The tests that run the real `yt-dlp` need the real one,
-    /// see `use_real_start_timeout`.
+    /// The start timeout of the streams opened on this thread, and the silence of its
+    /// lookups, see `silence`. Short, so the tests of a stalled run are quick. The tests
+    /// that run the real `yt-dlp` need the real ones, see `use_real_timeouts`.
     static TEST_START_TIMEOUT: Cell<Duration> = const { Cell::new(Duration::from_millis(500)) };
+    static TEST_SILENCE: Cell<Duration> = const { Cell::new(Duration::from_millis(500)) };
 }
 
-/// Streams opened on this thread from now on wait for their first byte as long as the bot.
+/// Runs started on this thread from now on wait as long as the bot.
 #[cfg(test)]
-pub(super) fn use_real_start_timeout() {
+pub(super) fn use_real_timeouts() {
     TEST_START_TIMEOUT.set(START_TIMEOUT);
+    TEST_SILENCE.set(LOOKUP_TIMEOUT);
 }
 
 fn start_timeout() -> Duration {
@@ -58,6 +80,14 @@ fn start_timeout() -> Duration {
     return TEST_START_TIMEOUT.get();
     #[cfg(not(test))]
     START_TIMEOUT
+}
+
+/// How long a lookup that prints as it goes may print nothing before it has stalled.
+pub(super) fn silence() -> Duration {
+    #[cfg(test)]
+    return TEST_SILENCE.get();
+    #[cfg(not(test))]
+    LOOKUP_TIMEOUT
 }
 
 /// Where `yt-dlp` looks for a proxy (`urllib.request.getproxies`), `all` covers every
@@ -122,12 +152,13 @@ impl YtDlp {
     }
 
     /// Runs it to the end on `targets` and returns what it printed. The process is
-    /// stopped when this is dropped: on timeout or when the task of the lookup is aborted.
-    /// `recognised` finds a reason in the error output that the chat can be told as it is.
+    /// stopped when this is dropped: when `limits` are reached or when the task of the
+    /// lookup is aborted. `recognised` finds a reason in the error output that the chat
+    /// can be told as it is.
     pub(super) async fn output<E>(
         self,
         targets: &[&str],
-        timeout: Duration,
+        limits: Limits,
         recognised: fn(&str) -> Option<E>,
     ) -> Result<Vec<u8>, RunError<E>> {
         let YtDlp {
@@ -143,10 +174,13 @@ impl YtDlp {
             .stderr(Stdio::piped());
         let mut child = TermOnDrop::new(Command::from(command).spawn().map_err(RunError::Spawn)?);
 
-        let output = tokio::time::timeout(timeout, child.output())
+        let output = tokio::time::timeout(limits.total, child.output_until_silent(limits.silence))
             .await
             .map_err(|_| RunError::Timeout)?
-            .map_err(RunError::Spawn)?;
+            .map_err(|err| match err.kind() {
+                io::ErrorKind::TimedOut => RunError::Timeout,
+                _ => RunError::Spawn(err),
+            })?;
         if output.status.success() {
             return Ok(output.stdout);
         }

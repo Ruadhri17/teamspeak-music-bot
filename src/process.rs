@@ -180,15 +180,38 @@ impl TermOnDrop {
 
     /// Waits for the process and collects its output, like `Command::output`.
     pub async fn output(&mut self) -> io::Result<Output> {
+        self.collect(None).await
+    }
+
+    /// Like `output`, but fails with `ErrorKind::TimedOut` when stdout stays silent for
+    /// `silence`: a process that prints as it goes is caught when it stalls, not only
+    /// when its whole time is up. Dropping `self` then stops it.
+    pub async fn output_until_silent(&mut self, silence: Duration) -> io::Result<Output> {
+        self.collect(Some(silence)).await
+    }
+
+    async fn collect(&mut self, silence: Option<Duration>) -> io::Result<Output> {
         let child = self.0.as_mut().expect("the child is only taken in drop");
         let mut stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let (status, _, _) = tokio::try_join!(
-            child.wait(),
-            stdout.read_to_end(&mut out),
-            stderr.read_to_end(&mut err)
-        )?;
+        let read_out = async {
+            let Some(silence) = silence else {
+                return stdout.read_to_end(&mut out).await.map(drop);
+            };
+            let mut chunk = [0; 8192];
+            loop {
+                let read = tokio::time::timeout(silence, stdout.read(&mut chunk))
+                    .await
+                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+                if read == 0 {
+                    return Ok(());
+                }
+                out.extend_from_slice(&chunk[..read]);
+            }
+        };
+        let (status, (), _) =
+            tokio::try_join!(child.wait(), read_out, stderr.read_to_end(&mut err))?;
         Ok(Output {
             status,
             stdout: out,
