@@ -109,6 +109,7 @@ SoundCloud links:
 
 - `soundcloud.com/<artist>/<track>` adds one track.
 - `soundcloud.com/<artist>/sets/<name>` adds the whole album or playlist, with the same limit of songs as on YouTube. Tracks of the set that SoundCloud does not give out (deleted or private ones) are skipped, and the bot says how many songs it added, e.g. `added 2 of 3 songs from ...`.
+- A long set is read in parts: its first songs start playing after a few seconds, and the rest join the queue as the bot reads them. Songs added after the set still come after the whole set. `!queue clear` stops the reading too. If a later part cannot be read, the set ends there and the bot says how many songs it added.
 - Short links from the SoundCloud app (`on.soundcloud.com/...`) work too, when they lead to a track or a set. A short link to a profile is refused like the profile itself.
 - Private links (with a secret token, `.../s-...`) are refused. Links to a profile or another page of the site (`soundcloud.com/<artist>`, `/discover`, ...) are refused too, they are not a track or a set.
 - Tracks for SoundCloud Go+ subscribers only offer a **30-second preview**. The bot refuses such a track (`only a 30-second preview of this track is available`) and leaves it out of a set and of search results. A track that is really 30 seconds long plays.
