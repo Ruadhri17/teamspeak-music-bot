@@ -5,7 +5,7 @@ use url::Url;
 
 use super::harness::{Harness, author, reply};
 use crate::{
-    config::{Config, Sound},
+    config::{Config, Sound, SourceKind},
     events::Trigger,
     permissions::Role,
     secrets::{Proxy, Secret},
@@ -371,6 +371,45 @@ async fn a_changed_sound_leaves_the_others_ready() {
     );
     assert_eq!(h.bot.sounds[&Trigger::Connect].title, "hi.wav");
     assert_eq!(h.bot.sound_tasks[&Trigger::Party].id(), party);
+}
+
+#[tokio::test]
+async fn a_lookup_in_progress_stays_when_settings_it_does_not_use_change() {
+    let link = Url::parse("https://soundcloud.com/eldjkb/get-lucky").unwrap();
+    let mut h = Harness::with_config(|config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let party = h.bot.sound_tasks[&Trigger::Party].id();
+    write(&h, |config| {
+        config.sources.max_playlist_len = 7.try_into().unwrap();
+        config.sources.default = SourceKind::Local;
+    });
+    reload(&mut h).await;
+    assert_eq!(h.bot.sound_tasks[&Trigger::Party].id(), party);
+}
+
+#[tokio::test]
+async fn a_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
+    let link = Url::parse("https://soundcloud.com/eldjkb/get-lucky").unwrap();
+    let mut h = Harness::with_config(|config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let party = h.bot.sound_tasks[&Trigger::Party].id();
+    let source = h.dir.path().join("other.src");
+    let script = h.dir.path().join("other-yt-dlp");
+    fs::write(&source, "#!/bin/sh\nexit 0\n").unwrap();
+    assert!(
+        Command::new("cp")
+            .arg(&source)
+            .arg(&script)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    write(&h, |config| config.sources.youtube.yt_dlp_path = script);
+    reload(&mut h).await;
+    assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), party);
 }
 
 #[tokio::test]
