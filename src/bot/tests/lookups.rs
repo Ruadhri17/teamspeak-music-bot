@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::harness::{Harness, on_channel};
+use super::harness::{Harness, on_channel, reply};
 use crate::{config::SourceKind, teamspeak::ReplyTo};
 
 const SCRIPT: &str = r#"
@@ -219,15 +219,13 @@ async fn a_phrase_still_goes_to_the_default_source() {
 }
 
 #[tokio::test]
-async fn an_explicit_source_wins_over_the_link() {
+async fn a_link_with_a_flag_is_refused_before_a_lookup() {
     let mut h = local_by_default();
-    let outbox = h
-        .add_outbox("!song add --source local https://www.youtube.com/watch?v=aaaaaaaaaaa")
-        .await;
     assert_eq!(
-        outbox,
-        on_channel("the local source takes a path, not a link")
+        h.send("!song add --source local https://www.youtube.com/watch?v=aaaaaaaaaaa"),
+        reply("flags are only for search phrases, add a link without them")
     );
+    assert!(h.is_idle());
 }
 
 #[tokio::test]

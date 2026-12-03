@@ -72,14 +72,28 @@ fn url_tag_with_value_gives_the_link_not_the_text() {
 }
 
 #[test]
-fn url_tag_works_after_flags() {
+fn a_link_takes_no_flags() {
+    for text in [
+        "!song add --source youtube https://youtu.be/5NV6Rdv1a3I",
+        "!song add --source youtube [URL]https://youtu.be/5NV6Rdv1a3I[/URL]",
+        "!song add --track https://youtu.be/5NV6Rdv1a3I",
+        "!song add --album https://www.youtube.com/playlist?list=PL1234567890",
+        "!song add --playlist youtu.be/5NV6Rdv1a3I",
+        "!song add --source local --track https://example.com/song",
+    ] {
+        assert_eq!(err(text), CommandError::FlagsWithLink, "{text}");
+    }
+}
+
+#[test]
+fn flags_still_work_with_a_phrase() {
     assert_eq!(
-        ok("!song add --source youtube [URL]https://youtu.be/5NV6Rdv1a3I[/URL]"),
-        Command::Add {
-            query: QueryType::Link(Url::parse("https://youtu.be/5NV6Rdv1a3I").unwrap()),
-            source: Some(SourceKind::Youtube),
-            kind: SearchKind::Track,
-        }
+        ok("!song add --source youtube --album random access memories"),
+        add(
+            "random access memories",
+            Some(SourceKind::Youtube),
+            SearchKind::Album
+        )
     );
 }
 
