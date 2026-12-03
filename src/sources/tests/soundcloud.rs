@@ -15,8 +15,8 @@ use crate::{
     sources::{
         Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         soundcloud::{
-            InvalidId, LinkError, SoundcloudError, SoundcloudLink, TrackId, open, parse_details,
-            parse_link, parse_search, resolve,
+            InvalidId, LinkError, SoundcloudError, SoundcloudLink, TrackId, open, parse_expanded,
+            parse_link, parse_search, parse_set, parse_track, resolve,
         },
     },
 };
@@ -182,98 +182,137 @@ fn list(title: &str, count: usize, entries: &[String]) -> String {
     )
 }
 
+fn checked(id: &str, title: &str, formats: &[&str]) -> String {
+    let formats: Vec<String> = formats
+        .iter()
+        .map(|format| format!(r#"{{"format_id": "{format}"}}"#))
+        .collect();
+    format!(
+        r#"{{"_type": "video", "id": "{id}", "title": "{title}", "duration": 30.0, "formats": [{}]}}"#,
+        formats.join(",")
+    )
+}
+
+fn track_result(json: &str) -> Result<Found, SoundcloudError> {
+    parse_track(json.as_bytes())
+}
+
 #[test]
-fn search_gives_the_first_result_that_is_not_a_preview() {
+fn search_gives_its_results_in_order() {
     let json = list(
         "daft punk",
-        3,
+        4,
         &[
             entry("1", "Preview", 30.0),
             entry("2", "Get Lucky", 246.381),
+            "null".to_owned(),
             entry("3", "Other", 200.0),
         ],
     );
     assert_eq!(
         parse_search(json.as_bytes()).unwrap(),
-        Found::track(track("2", "Get Lucky"))
+        [id("1"), id("2"), id("3")]
     );
 }
 
 #[test]
-fn search_of_only_previews_is_a_preview() {
-    let json = list("x", 1, &[entry("1", "Preview", 30.0)]);
-    let result = parse_search(json.as_bytes());
-    assert!(
-        matches!(result, Err(SoundcloudError::Preview)),
-        "{result:?}"
-    );
-}
-
-#[test]
-fn a_millisecond_off_the_preview_length_is_a_track() {
-    for (length, id) in [(29.999, "1"), (30.001, "2")] {
-        let json = list(
-            "x",
-            2,
-            &[entry("9", "Preview", 30.0), entry(id, "Short", length)],
-        );
-        assert_eq!(
-            parse_search(json.as_bytes()).unwrap(),
-            Found::track(track(id, "Short"))
+fn empty_search_is_no_results() {
+    for json in [list("x", 0, &[]), list("x", 1, &["null".to_owned()])] {
+        let result = parse_search(json.as_bytes());
+        assert!(
+            matches!(result, Err(SoundcloudError::NoResults)),
+            "{result:?}"
         );
     }
 }
 
 #[test]
-fn empty_search_is_no_results() {
-    let json = list("x", 0, &[]);
-    let result = parse_search(json.as_bytes());
-    assert!(
-        matches!(result, Err(SoundcloudError::NoResults)),
-        "{result:?}"
-    );
+fn a_track_with_a_stream_is_playable_whatever_its_length() {
+    for formats in [
+        &["hls_aac_96k"][..],
+        &["hls_aac_160k", "hls_mp3_1_0_preview"],
+        &["download", "http_mp3_128"],
+    ] {
+        assert_eq!(
+            track_result(&checked("5", "Jingle", formats)).unwrap(),
+            Found::track(track("5", "Jingle")),
+            "{formats:?}"
+        );
+    }
 }
 
 #[test]
-fn search_result_without_a_length_is_not_a_preview() {
-    let json = r#"{"_type": "playlist", "entries": [{"id": "5", "title": "Song"}]}"#;
+fn a_track_of_only_previews_is_a_preview() {
+    for formats in [
+        &["hls_mp3_1_0_preview", "http_mp3_1_0_preview"][..],
+        &["download", "hls_aac_160k_preview"],
+    ] {
+        let result = track_result(&checked("1", "Anti-Hero", formats));
+        assert!(
+            matches!(result, Err(SoundcloudError::Preview)),
+            "{formats:?}: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn a_track_without_a_stream_is_refused() {
+    for formats in [&["download"][..], &[]] {
+        let result = track_result(&checked("1", "Original", formats));
+        assert!(
+            matches!(result, Err(SoundcloudError::NoStream)),
+            "{formats:?}: {result:?}"
+        );
+    }
+    let json = r#"{"_type": "video", "id": "1", "title": "No formats"}"#;
+    assert!(matches!(track_result(json), Err(SoundcloudError::NoStream)));
+}
+
+#[test]
+fn only_tracks_of_the_length_of_a_preview_are_doubtful() {
+    let json = list(
+        "Mix",
+        5,
+        &[
+            entry("1", "One", 120.5),
+            entry("2", "Maybe", 30.0),
+            entry("3", "Short", 29.999),
+            entry("4", "Long", 30.001),
+            "null".to_owned(),
+        ],
+    );
     assert_eq!(
-        parse_search(json.as_bytes()).unwrap(),
-        Found::track(track("5", "Song"))
+        parse_set(json.as_bytes()).unwrap().doubtful(),
+        ["https://api.soundcloud.com/tracks/2"]
     );
 }
 
 #[test]
-fn track_details_give_the_track() {
-    let json = r#"{"_type": "video", "id": "88335161", "title": "Get Lucky - Daft Punk", "duration": 246.381, "artists": ["Daft Punk"], "formats": []}"#;
+fn a_set_keeps_its_order_without_the_tracks_it_cannot_play() {
+    let json = list(
+        "Chill Guitar",
+        55,
+        &[
+            entry("1", "One", 120.5),
+            "null".to_owned(),
+            entry("2", "Jingle", 30.0),
+            entry("3", "Preview", 30.0),
+            entry("4", "Unread", 30.0),
+            entry("5", "Five", 30.5),
+        ],
+    );
+    let checks = [
+        checked("3", "Preview", &["hls_mp3_1_0_preview"]),
+        checked("2", "Jingle", &["hls_aac_96k"]),
+    ]
+    .join("\n");
     assert_eq!(
-        parse_details(json.as_bytes()).unwrap(),
-        Found::track(track("88335161", "Get Lucky - Daft Punk"))
-    );
-}
-
-#[test]
-fn a_preview_track_is_refused() {
-    let json = r#"{"_type": "video", "id": "1", "title": "NOKIA", "duration": 30.0}"#;
-    let result = parse_details(json.as_bytes());
-    assert!(
-        matches!(result, Err(SoundcloudError::Preview)),
-        "{result:?}"
-    );
-}
-
-#[test]
-fn set_details_give_the_tracks_without_previews() {
-    let json = format!(
-        r#"{{"_type": "playlist", "id": "9", "title": "Chill Guitar", "playlist_count": 55, "entries": [{}, {}, {}]}}"#,
-        r#"{"id": "1", "title": "One", "duration": 120.5}"#,
-        r#"{"id": "2", "title": "Preview", "duration": 30.0}"#,
-        r#"{"id": "3", "title": "Three", "duration": 30.5}"#,
-    );
-    assert_eq!(
-        parse_details(json.as_bytes()).unwrap(),
+        parse_set(json.as_bytes())
+            .unwrap()
+            .finish(checks.as_bytes())
+            .unwrap(),
         Found {
-            tracks: vec![track("1", "One"), track("3", "Three")],
+            tracks: vec![track("1", "One"), track("2", "Jingle"), track("5", "Five")],
             playlist: Some(Playlist {
                 title: "Chill Guitar".to_owned(),
                 total: Some(55),
@@ -289,7 +328,14 @@ fn a_set_of_only_previews_is_refused() {
         16,
         &[entry("1", "A", 30.0), entry("2", "B", 30.0)],
     );
-    let result = parse_details(json.as_bytes());
+    let checks = [
+        checked("1", "A", &["hls_mp3_1_0_preview"]),
+        checked("2", "B", &["hls_mp3_1_0_preview"]),
+    ]
+    .join("\n");
+    let result = parse_set(json.as_bytes())
+        .unwrap()
+        .finish(checks.as_bytes());
     assert!(
         matches!(result, Err(SoundcloudError::Preview)),
         "{result:?}"
@@ -297,23 +343,36 @@ fn a_set_of_only_previews_is_refused() {
 }
 
 #[test]
-fn an_empty_set_is_no_results() {
-    let json = list("Empty", 0, &[]);
-    let result = parse_details(json.as_bytes());
-    assert!(
-        matches!(result, Err(SoundcloudError::NoResults)),
-        "{result:?}"
-    );
+fn a_set_with_nothing_to_play_is_no_results() {
+    for json in [
+        list("Empty", 0, &[]),
+        list("Gone", 2, &["null".to_owned(), "null".to_owned()]),
+        list("Unread", 1, &[entry("1", "A", 30.0)]),
+    ] {
+        let result = parse_set(json.as_bytes()).unwrap().finish(b"");
+        assert!(
+            matches!(result, Err(SoundcloudError::NoResults)),
+            "{json}: {result:?}"
+        );
+    }
 }
 
 #[test]
 fn invalid_id_in_the_output_is_rejected() {
     for bad in ["", "abc", "1; rm -rf /", "-1"] {
         let json = list("x", 1, &[entry(bad, "Song", 100.0)]);
-        let result = parse_details(json.as_bytes());
+        let set = parse_set(json.as_bytes()).unwrap().finish(b"");
+        let search = parse_search(json.as_bytes());
+        let track = track_result(&checked(bad, "Song", &["hls_aac_96k"]));
+        for result in [set, track] {
+            assert!(
+                matches!(result, Err(SoundcloudError::InvalidId(_))),
+                "{bad:?}: {result:?}"
+            );
+        }
         assert!(
-            matches!(result, Err(SoundcloudError::InvalidId(_))),
-            "{bad:?}: {result:?}"
+            matches!(search, Err(SoundcloudError::InvalidId(_))),
+            "{bad:?}: {search:?}"
         );
     }
 }
@@ -326,18 +385,77 @@ fn unknown_shapes_are_json_errors() {
         r#"{"_type": "playlist"}"#,
         r#"{"id": "1", "title": "x"}"#,
     ] {
-        let result = parse_details(json.as_bytes());
+        let track = track_result(json);
+        let set = parse_set(json.as_bytes()).map(|_| ());
         assert!(
-            matches!(result, Err(SoundcloudError::Json(_))),
-            "{json}: {result:?}"
+            matches!(track, Err(SoundcloudError::Json(_))),
+            "{json}: {track:?}"
         );
+        assert!(matches!(set, Err(SoundcloudError::Json(_))), "{json}");
     }
+    let playlist = list("x", 0, &[]);
+    assert!(matches!(
+        track_result(&playlist),
+        Err(SoundcloudError::Json(_))
+    ));
+    let video = checked("1", "x", &[]);
+    assert!(matches!(
+        parse_set(video.as_bytes()).map(|_| ()),
+        Err(SoundcloudError::Json(_))
+    ));
+    assert!(matches!(
+        parse_set(list("x", 1, &[]).as_bytes())
+            .unwrap()
+            .finish(b"not json"),
+        Err(SoundcloudError::Json(_))
+    ));
 }
 
 #[test]
 fn error_messages_do_not_leak_details() {
-    let err = parse_details(b"not json").unwrap_err();
+    let err = track_result("not json").unwrap_err();
     assert_eq!(err.to_string(), "SoundCloud lookup failed");
+}
+
+fn expanded(webpage_url: &str) -> String {
+    format!(r#"{{"_type": "playlist", "webpage_url": "{webpage_url}", "entries": []}}"#)
+}
+
+#[test]
+fn a_short_link_is_checked_where_it_leads() {
+    assert_eq!(
+        parse_expanded(expanded("https://soundcloud.com/eldjkb/get-lucky?si=x").as_bytes())
+            .unwrap(),
+        SoundcloudLink::Track("https://soundcloud.com/eldjkb/get-lucky".to_owned())
+    );
+    assert_eq!(
+        parse_expanded(expanded("https://soundcloud.com/lofi_girl/sets/chill-guitar").as_bytes())
+            .unwrap(),
+        SoundcloudLink::Set("https://soundcloud.com/lofi_girl/sets/chill-guitar".to_owned())
+    );
+    for (target, expected) in [
+        ("https://soundcloud.com/kbass", LinkError::NotTrackOrSet),
+        (
+            "https://soundcloud.com/kbass/likes",
+            LinkError::NotTrackOrSet,
+        ),
+        (
+            "https://soundcloud.com/user/track/s-AbCd",
+            LinkError::Private,
+        ),
+        ("https://example.com/user/track", LinkError::NotSoundcloud),
+    ] {
+        let result = parse_expanded(expanded(target).as_bytes());
+        assert!(
+            matches!(&result, Err(SoundcloudError::Link(err)) if *err == expected),
+            "{target}: {result:?}"
+        );
+    }
+    let result = parse_expanded(br#"{"_type": "playlist", "entries": []}"#);
+    assert!(
+        matches!(result, Err(SoundcloudError::Link(LinkError::NotTrackOrSet))),
+        "{result:?}"
+    );
 }
 
 fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
@@ -348,6 +466,14 @@ fn printing(json: &str) -> String {
     format!("cat <<'EOF'\n{json}\nEOF")
 }
 
+fn answering(cases: &[(&str, &str)]) -> String {
+    let cases: String = cases
+        .iter()
+        .map(|(pattern, script)| format!("*{pattern}*)\n{script}\n;;\n"))
+        .collect();
+    format!("case \"$*\" in\n{cases}*) exit 1 ;;\nesac")
+}
+
 async fn resolve_with(
     path: &Path,
     query: QueryType,
@@ -356,21 +482,96 @@ async fn resolve_with(
     resolve(path, &query, kind, LIMIT).await
 }
 
+const SEARCH: &str =
+    "--ignore-config --no-warnings --flat-playlist --dump-single-json -- scsearch5:get lucky";
+const GEO: &str = "echo 'ERROR: [soundcloud] This video is not available from your location due to geo restriction' >&2; exit 1";
+const NO_FORMAT: &str = "echo 'ERROR: [soundcloud] 2033868592: Requested format is not available. Use --list-formats for a list of available formats' >&2; exit 1";
+const NOT_FOUND: &str = "echo 'ERROR: [soundcloud] x: HTTP Error 404: Not Found' >&2; exit 1";
+
+fn with_formats(target: &str) -> String {
+    format!("--ignore-config --no-warnings --dump-json -- {target}")
+}
+
+fn phrase() -> QueryType {
+    QueryType::Phrase("get lucky".to_owned())
+}
+
 #[tokio::test]
-async fn phrase_is_a_quick_search_of_five_results() {
-    let json = list("x", 1, &[entry("2", "Get Lucky", 246.0)]);
-    let (dir, path) = fake_yt_dlp(&printing(&json));
-    let found = resolve_with(
-        &path,
-        QueryType::Phrase("get lucky".to_owned()),
-        SearchKind::Track,
-    )
-    .await
-    .unwrap();
-    assert_eq!(found, Found::track(track("2", "Get Lucky")));
+async fn phrase_is_a_quick_search_then_its_first_result_with_formats() {
+    let results = list(
+        "x",
+        2,
+        &[entry("22", "Get Lucky", 246.0), entry("33", "Other", 99.0)],
+    );
+    let track_json = checked("22", "Get Lucky", &["hls_aac_96k"]);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("scsearch", &printing(&results)),
+        ("tracks/22", &printing(&track_json)),
+    ]));
+    let found = resolve_with(&path, phrase(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found, Found::track(track("22", "Get Lucky")));
     assert_eq!(
         runs(&dir),
-        ["--ignore-config --no-warnings --flat-playlist --dump-single-json -- scsearch5:get lucky"]
+        [
+            SEARCH.to_owned(),
+            with_formats("https://api.soundcloud.com/tracks/22")
+        ]
+    );
+}
+
+#[tokio::test]
+async fn search_skips_the_results_it_cannot_play() {
+    let results = list(
+        "x",
+        4,
+        &[
+            entry("11", "Preview", 30.0),
+            entry("22", "Blocked", 200.0),
+            entry("33", "Gone", 200.0),
+            entry("44", "Get Lucky", 246.0),
+        ],
+    );
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("scsearch", &printing(&results)),
+        (
+            "tracks/11",
+            &printing(&checked("11", "Preview", &["hls_mp3_1_0_preview"])),
+        ),
+        ("tracks/22", GEO),
+        ("tracks/33", NOT_FOUND),
+        (
+            "tracks/44",
+            &printing(&checked("44", "Get Lucky", &["hls_aac_96k"])),
+        ),
+    ]));
+    let found = resolve_with(&path, phrase(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found, Found::track(track("44", "Get Lucky")));
+    assert_eq!(runs(&dir).len(), 5);
+}
+
+#[tokio::test]
+async fn search_with_nothing_to_play_tells_why_its_best_match_failed() {
+    let results = list(
+        "x",
+        2,
+        &[entry("11", "Blocked", 200.0), entry("22", "Preview", 30.0)],
+    );
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("scsearch", &printing(&results)),
+        ("tracks/11", GEO),
+        (
+            "tracks/22",
+            &printing(&checked("22", "Preview", &["hls_mp3_1_0_preview"])),
+        ),
+    ]));
+    let result = resolve_with(&path, phrase(), SearchKind::Track).await;
+    assert!(
+        matches!(result, Err(SoundcloudError::GeoBlocked)),
+        "{result:?}"
     );
 }
 
@@ -387,25 +588,182 @@ async fn album_and_playlist_phrases_are_refused_without_a_run() {
     assert!(!dir.path().join("runs").exists());
 }
 
+fn track_link() -> QueryType {
+    QueryType::Link(Url::parse("https://soundcloud.com/eldjkb/get-lucky?si=x").unwrap())
+}
+
 #[tokio::test]
-async fn a_link_reads_the_details_without_streams() {
+async fn a_track_link_is_read_with_its_formats() {
+    let json = checked("88335161", "Jingle", &["hls_aac_96k"]);
+    let (dir, path) = fake_yt_dlp(&printing(&json));
+    let found = resolve_with(&path, track_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found, Found::track(track("88335161", "Jingle")));
+    assert_eq!(
+        runs(&dir),
+        [with_formats("https://soundcloud.com/eldjkb/get-lucky")]
+    );
+}
+
+#[tokio::test]
+async fn a_track_link_the_bot_cannot_play_is_refused() {
+    for (script, check) in [
+        (
+            printing(&checked("1", "Preview", &["hls_mp3_1_0_preview"])),
+            "preview",
+        ),
+        (GEO.to_owned(), "geo"),
+        (NO_FORMAT.to_owned(), "no stream"),
+        (NOT_FOUND.to_owned(), "failed"),
+    ] {
+        let (_dir, path) = fake_yt_dlp(&script);
+        let result = resolve_with(&path, track_link(), SearchKind::Track).await;
+        let expected = match check {
+            "preview" => matches!(result, Err(SoundcloudError::Preview)),
+            "geo" => matches!(result, Err(SoundcloudError::GeoBlocked)),
+            "no stream" => matches!(result, Err(SoundcloudError::NoStream)),
+            _ => matches!(result, Err(SoundcloudError::Failed { .. })),
+        };
+        assert!(expected, "{check}: {result:?}");
+    }
+}
+
+fn set_link() -> QueryType {
+    QueryType::Link(Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar?si=x").unwrap())
+}
+
+const SET_DETAILS: &str = "--ignore-config --no-warnings --dump-single-json --ignore-no-formats-error \
+     --extractor-args soundcloud:formats=none --playlist-items 1:100 \
+     -- https://soundcloud.com/lofi_girl/sets/chill-guitar";
+
+#[tokio::test]
+async fn a_set_link_reads_the_details_without_formats() {
     let json = list(
         "Chill Guitar",
         55,
         &[entry("1", "One", 100.0), entry("2", "Two", 100.0)],
     );
     let (dir, path) = fake_yt_dlp(&printing(&json));
-    let url = Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar?si=x").unwrap();
-    let found = resolve_with(&path, QueryType::Link(url), SearchKind::Album)
+    let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
     assert_eq!(found.tracks.len(), 2);
+    assert_eq!(runs(&dir), [SET_DETAILS]);
+}
+
+#[tokio::test]
+async fn a_set_checks_its_doubtful_tracks_in_one_run() {
+    let json = list(
+        "Mix",
+        4,
+        &[
+            entry("11", "One", 100.0),
+            entry("22", "Jingle", 30.0),
+            entry("33", "Preview", 30.0),
+            entry("44", "Gone", 30.0),
+        ],
+    );
+    let checks = [
+        checked("22", "Jingle", &["hls_aac_96k"]),
+        checked("33", "Preview", &["hls_mp3_1_0_preview"]),
+    ]
+    .join("\n");
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("sets/chill-guitar", &printing(&json)),
+        ("tracks/22", &format!("{}\n{NOT_FOUND}", printing(&checks))),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("11", "One"), track("22", "Jingle")]);
     assert_eq!(
         runs(&dir),
         [
-            "--ignore-config --no-warnings --dump-single-json --ignore-no-formats-error \
-             --extractor-args soundcloud:formats=none --playlist-items 1:100 \
-             -- https://soundcloud.com/lofi_girl/sets/chill-guitar"
+            SET_DETAILS.to_owned(),
+            with_formats(
+                "https://api.soundcloud.com/tracks/22 https://api.soundcloud.com/tracks/33 \
+                 https://api.soundcloud.com/tracks/44"
+            )
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_set_with_an_unreadable_track_gives_the_others() {
+    let json = list(
+        "Chill Guitar",
+        3,
+        &[
+            entry("1", "One", 100.0),
+            "null".to_owned(),
+            entry("3", "Three", 100.0),
+        ],
+    );
+    let (_dir, path) = fake_yt_dlp(&format!("{}\n{NOT_FOUND}", printing(&json)));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(
+        found,
+        Found {
+            tracks: vec![track("1", "One"), track("3", "Three")],
+            playlist: Some(Playlist {
+                title: "Chill Guitar".to_owned(),
+                total: Some(3),
+            }),
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_set_that_cannot_be_read_is_a_failure() {
+    let (_dir, path) = fake_yt_dlp(NOT_FOUND);
+    let result = resolve_with(&path, set_link(), SearchKind::Track).await;
+    assert!(
+        matches!(result, Err(SoundcloudError::Failed { .. })),
+        "{result:?}"
+    );
+}
+
+fn short_link() -> QueryType {
+    QueryType::Link(Url::parse("https://on.soundcloud.com/AbCd123").unwrap())
+}
+
+const EXPAND: &str = "--ignore-config --no-warnings --dump-single-json --flat-playlist \
+     --playlist-items 1 --ignore-no-formats-error --extractor-args soundcloud:formats=none \
+     -- https://on.soundcloud.com/AbCd123";
+
+#[tokio::test]
+async fn a_short_link_to_a_profile_is_refused_before_it_is_read() {
+    let (dir, path) = fake_yt_dlp(&printing(&expanded("https://soundcloud.com/kbass")));
+    let result = resolve_with(&path, short_link(), SearchKind::Track).await;
+    assert!(
+        matches!(result, Err(SoundcloudError::Link(LinkError::NotTrackOrSet))),
+        "{result:?}"
+    );
+    assert_eq!(runs(&dir), [EXPAND]);
+}
+
+#[tokio::test]
+async fn a_short_link_to_a_track_reads_the_track_it_leads_to() {
+    let track_json = checked("88335161", "Get Lucky", &["hls_aac_96k"]);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        (
+            "on.soundcloud.com",
+            &printing(&expanded("https://soundcloud.com/eldjkb/get-lucky")),
+        ),
+        ("eldjkb/get-lucky", &printing(&track_json)),
+    ]));
+    let found = resolve_with(&path, short_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found, Found::track(track("88335161", "Get Lucky")));
+    assert_eq!(
+        runs(&dir),
+        [
+            EXPAND.to_owned(),
+            with_formats("https://soundcloud.com/eldjkb/get-lucky")
         ]
     );
 }
@@ -420,29 +778,6 @@ async fn a_bad_link_is_refused_without_a_run() {
         "{result:?}"
     );
     assert!(!dir.path().join("runs").exists());
-}
-
-const GEO: &str = "echo 'ERROR: [soundcloud] This video is not available from your location due to geo restriction' >&2; exit 1";
-const PREVIEW_ONLY: &str = "echo 'ERROR: [soundcloud] 2033868592: Requested format is not available. Use --list-formats for a list of available formats' >&2; exit 1";
-
-#[tokio::test]
-async fn known_lookup_failures_are_told() {
-    let (_dir, path) = fake_yt_dlp(GEO);
-    let url = Url::parse("https://soundcloud.com/user/track").unwrap();
-    let result = resolve_with(&path, QueryType::Link(url), SearchKind::Track).await;
-    assert!(
-        matches!(result, Err(SoundcloudError::GeoBlocked)),
-        "{result:?}"
-    );
-
-    let (_dir, path) =
-        fake_yt_dlp("echo 'ERROR: [soundcloud] x: HTTP Error 404: Not Found' >&2; exit 1");
-    let url = Url::parse("https://soundcloud.com/user/track").unwrap();
-    let result = resolve_with(&path, QueryType::Link(url), SearchKind::Track).await;
-    assert!(
-        matches!(result, Err(SoundcloudError::Failed { .. })),
-        "{result:?}"
-    );
 }
 
 fn open_stream(path: &Path) -> Box<dyn std::io::Read + Send> {
@@ -474,10 +809,16 @@ fn open_streams_the_track_without_previews_or_the_original() {
 
 #[test]
 fn a_stream_leaves_no_files_behind() {
-    let (dir, path) = fake_yt_dlp(r#"pwd > "$d/cwd"; printf part > ./--Frag1; printf audio"#);
+    let (dir, path) = fake_yt_dlp(
+        r#"pwd > "$d/cwd"; stat -c %a . > "$d/mode"; printf part > ./--Frag1; printf audio"#,
+    );
     let mut data = Vec::new();
     open_stream(&path).read_to_end(&mut data).unwrap();
     assert_eq!(data, b"audio");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("mode")).unwrap().trim(),
+        "700"
+    );
     let cwd = PathBuf::from(fs::read_to_string(dir.path().join("cwd")).unwrap().trim());
     assert_ne!(cwd, std::env::current_dir().unwrap());
     assert!(!cwd.exists(), "{}", cwd.display());
@@ -495,8 +836,8 @@ fn a_failed_start_is_tried_once_more() {
 fn known_stream_failures_are_told_and_not_retried() {
     for (script, message) in [
         (
-            PREVIEW_ONLY,
-            "only a 30-second preview of this track is available",
+            NO_FORMAT,
+            "SoundCloud offers no stream of this track the bot can play",
         ),
         (GEO, "this track is not available in the bot's country"),
     ] {
@@ -526,6 +867,19 @@ async fn real_search_finds_a_track() {
     assert_eq!(found.tracks.len(), 1);
     assert!(matches!(found.tracks[0].location, Location::Soundcloud(_)));
     assert!(!found.tracks[0].title.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_track_link_is_read_with_its_formats() {
+    let url = Url::parse("https://soundcloud.com/eldjkb/get-lucky-original-version").unwrap();
+    let found = resolve_with(Path::new("yt-dlp"), QueryType::Link(url), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(
+        found.tracks[0].location,
+        Location::Soundcloud(id("88335161"))
+    );
 }
 
 #[tokio::test]

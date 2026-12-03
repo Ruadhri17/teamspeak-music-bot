@@ -319,7 +319,7 @@ async fn lookup(
             .arg("--playlist-items")
             .arg(format!("1:{limit}"));
     }
-    Ok(run.output(target, LOOKUP_TIMEOUT, recognised).await?)
+    Ok(run.output(&[target], LOOKUP_TIMEOUT, recognised).await?)
 }
 
 impl From<RunError<Self>> for YoutubeError {
@@ -328,7 +328,7 @@ impl From<RunError<Self>> for YoutubeError {
             RunError::Spawn(err) => Self::Spawn(err),
             RunError::Timeout => Self::Timeout,
             RunError::Known(err) => err,
-            RunError::Failed { status, stderr } => Self::Failed { status, stderr },
+            RunError::Failed { status, stderr, .. } => Self::Failed { status, stderr },
         }
     }
 }
