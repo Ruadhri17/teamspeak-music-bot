@@ -21,7 +21,10 @@ use std::{
 use rustix::process::{
     Pid, PidfdFlags, Signal, kill_process, pidfd_open, pidfd_send_signal, setpriority_process,
 };
-use tokio::{io::AsyncReadExt, process::Child};
+use tokio::{
+    io::AsyncReadExt,
+    process::{Child, ChildStderr, ChildStdout},
+};
 use tracing::warn;
 
 /// How long a process gets to exit after SIGTERM.
@@ -180,44 +183,77 @@ impl TermOnDrop {
 
     /// Waits for the process and collects its output, like `Command::output`.
     pub async fn output(&mut self) -> io::Result<Output> {
-        self.collect(None).await
-    }
-
-    /// Like `output`, but fails with `ErrorKind::TimedOut` when stdout stays silent for
-    /// `silence`: a process that prints as it goes is caught when it stalls, not only
-    /// when its whole time is up. Dropping `self` then stops it.
-    pub async fn output_until_silent(&mut self, silence: Duration) -> io::Result<Output> {
-        self.collect(Some(silence)).await
-    }
-
-    async fn collect(&mut self, silence: Option<Duration>) -> io::Result<Output> {
-        let child = self.0.as_mut().expect("the child is only taken in drop");
-        let mut stdout = child.stdout.take().expect("stdout is piped");
-        let mut stderr = child.stderr.take().expect("stderr is piped");
+        let (child, mut stdout, mut stderr) = self.pipes();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let read_out = async {
-            let Some(silence) = silence else {
-                return stdout.read_to_end(&mut out).await.map(drop);
-            };
-            let mut chunk = [0; 8192];
-            loop {
-                let read = tokio::time::timeout(silence, stdout.read(&mut chunk))
-                    .await
-                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-                if read == 0 {
-                    return Ok(());
-                }
-                out.extend_from_slice(&chunk[..read]);
-            }
-        };
-        let (status, (), _) =
-            tokio::try_join!(child.wait(), read_out, stderr.read_to_end(&mut err))?;
+        let (status, _, _) = tokio::try_join!(
+            child.wait(),
+            stdout.read_to_end(&mut out),
+            stderr.read_to_end(&mut err)
+        )?;
         Ok(Output {
             status,
             stdout: out,
             stderr: err,
         })
     }
+
+    /// Like `output`, but gives up when `total` is up or when the process prints nothing,
+    /// on stdout or stderr, for `silence`: a process that prints as it goes is caught
+    /// when it stalls, not only when its whole time is up. What it printed until then is
+    /// kept. Dropping `self` then stops it.
+    pub async fn output_within(
+        &mut self,
+        total: Duration,
+        silence: Duration,
+    ) -> io::Result<Collected> {
+        let deadline = tokio::time::Instant::now() + total;
+        let (child, mut stdout, mut stderr) = self.pipes();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out_open, mut err_open) = (true, true);
+        let (mut out_chunk, mut err_chunk) = ([0; 8192], [0; 8192]);
+        while out_open || err_open {
+            let wake = deadline.min(tokio::time::Instant::now() + silence);
+            // `read` is cancel safe: a read that loses the race has taken nothing.
+            tokio::select! {
+                read = stdout.read(&mut out_chunk), if out_open => match read? {
+                    0 => out_open = false,
+                    read => out.extend_from_slice(&out_chunk[..read]),
+                },
+                read = stderr.read(&mut err_chunk), if err_open => match read? {
+                    0 => err_open = false,
+                    read => err.extend_from_slice(&err_chunk[..read]),
+                },
+                () = tokio::time::sleep_until(wake) => return Ok(Collected::Stopped { stdout: out }),
+            }
+        }
+        match tokio::time::timeout_at(deadline, child.wait()).await {
+            Ok(status) => Ok(Collected::Done(Output {
+                status: status?,
+                stdout: out,
+                stderr: err,
+            })),
+            Err(_) => Ok(Collected::Stopped { stdout: out }),
+        }
+    }
+
+    fn pipes(&mut self) -> (&mut Child, ChildStdout, ChildStderr) {
+        let child = self.0.as_mut().expect("the child is only taken in drop");
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let stderr = child.stderr.take().expect("stderr is piped");
+        (child, stdout, stderr)
+    }
+}
+
+/// How `TermOnDrop::output_within` ended.
+#[derive(Debug)]
+pub enum Collected {
+    /// The process ended on its own.
+    Done(Output),
+    /// It took too long and is stopped when the `TermOnDrop` is dropped.
+    Stopped {
+        /// What it printed until then.
+        stdout: Vec<u8>,
+    },
 }
 
 impl Drop for TermOnDrop {

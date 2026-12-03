@@ -24,7 +24,7 @@ use tracing::{debug, warn};
 
 use crate::{
     audio::{AudioInput, read_tail_with},
-    process::{self, Stopper, TermOnDrop},
+    process::{self, Collected, Stopper, TermOnDrop},
     secrets::Proxy,
     sources::cookies::CookieCopy,
 };
@@ -109,7 +109,10 @@ pub(super) struct YtDlp {
 #[derive(Debug)]
 pub(super) enum RunError<E> {
     Spawn(io::Error),
-    Timeout,
+    /// `stdout` holds the whole lines it printed before it was stopped.
+    Timeout {
+        stdout: Vec<u8>,
+    },
     /// A reason the source recognised in the error output, see `output`.
     Known(E),
     /// `stderr` is redacted, it may go to the log. `stdout` is what it printed before it
@@ -174,13 +177,22 @@ impl YtDlp {
             .stderr(Stdio::piped());
         let mut child = TermOnDrop::new(Command::from(command).spawn().map_err(RunError::Spawn)?);
 
-        let output = tokio::time::timeout(limits.total, child.output_until_silent(limits.silence))
+        let output = match child
+            .output_within(limits.total, limits.silence)
             .await
-            .map_err(|_| RunError::Timeout)?
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::TimedOut => RunError::Timeout,
-                _ => RunError::Spawn(err),
-            })?;
+            .map_err(RunError::Spawn)?
+        {
+            Collected::Done(output) => output,
+            Collected::Stopped { mut stdout } => {
+                // The last line may be cut in the middle.
+                let whole = stdout
+                    .iter()
+                    .rposition(|&byte| byte == b'\n')
+                    .map_or(0, |end| end + 1);
+                stdout.truncate(whole);
+                return Err(RunError::Timeout { stdout });
+            }
+        };
         if output.status.success() {
             return Ok(output.stdout);
         }

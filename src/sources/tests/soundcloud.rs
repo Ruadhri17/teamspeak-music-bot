@@ -755,6 +755,41 @@ async fn a_set_keeps_its_tracks_when_checking_stalls() {
 }
 
 #[tokio::test]
+async fn a_stalled_check_keeps_the_tracks_checked_before_it() {
+    let set = lines(&[
+        track_line("11", "One", 180.0),
+        track_line("22", "Jingle", 30.0),
+        track_line("33", "Stuck", 30.0),
+        set_line("Mix", 3),
+    ]);
+    let check = format!(
+        "{}\nprintf '%s' '{{\"kind\":\"checked\",\"id\":\"33\"'\nexec sleep 30",
+        printing(&checked("22", "Jingle", &["hls_aac_96k"]))
+    );
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("sets/chill-guitar", &printing(&set)),
+        ("tracks/22", &check),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("11", "One"), track("22", "Jingle")]);
+}
+
+#[tokio::test]
+async fn errors_of_unreadable_tracks_keep_a_set_from_stalling() {
+    let set = lines(&[track_line("6", "Six", 100.0), set_line("Mix", 6)]);
+    let (_dir, path) = fake_yt_dlp(&format!(
+        "for i in 1 2 3 4 5; do sleep 0.2; echo \"ERROR: [soundcloud] $i: HTTP Error 404: Not Found\" >&2; done\n{}\nexit 1",
+        printing(&set)
+    ));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("6", "Six")]);
+}
+
+#[tokio::test]
 async fn a_set_with_an_unreadable_track_gives_the_others() {
     let set = lines(&[
         track_line("1", "One", 100.0),
