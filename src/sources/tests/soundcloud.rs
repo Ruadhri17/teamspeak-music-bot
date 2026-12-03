@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     fs,
     io::Read,
     num::NonZeroUsize,
@@ -572,6 +573,7 @@ async fn search_skips_the_results_it_cannot_play() {
         result("11", "Preview", 30.0),
         result("22", "Blocked", 200.0),
         result("33", "Gone", 200.0),
+        result("55", "Encrypted", 200.0),
         result("44", "Get Lucky", 246.0),
     ]);
     let (dir, path) = fake_yt_dlp(&answering(&[
@@ -582,6 +584,7 @@ async fn search_skips_the_results_it_cannot_play() {
         ),
         ("tracks/22", GEO),
         ("tracks/33", NOT_FOUND),
+        ("tracks/55", &drm_error(&["55"])),
         (
             "tracks/44",
             &printing(&checked("44", "Get Lucky", &["hls_aac_96k"])),
@@ -591,7 +594,7 @@ async fn search_skips_the_results_it_cannot_play() {
         .await
         .unwrap();
     assert_eq!(found, Found::track(track("44", "Get Lucky")));
-    assert_eq!(runs(&dir).len(), 5);
+    assert_eq!(runs(&dir).len(), 6);
 }
 
 #[tokio::test]
@@ -711,10 +714,26 @@ fn drm_warnings_name_their_tracks() {
                     WARNING: [soundcloud] x: This video is DRM protected\n\
                     WARNING: [soundcloud] 22: HTTP Error 404, This video is DRM protected\n\
                     WARNING: [soundcloud] 33: this video is drm protected";
-    let mut ids: Vec<String> = drm_protected(warnings).into_iter().collect();
-    ids.sort();
-    assert_eq!(ids, ["11", "33"]);
+    assert_eq!(
+        drm_protected(warnings),
+        HashSet::from(["11".to_owned(), "33".to_owned()])
+    );
     assert!(drm_protected("").is_empty());
+}
+
+fn drm_error(ids: &[&str]) -> String {
+    let lines: String = ids
+        .iter()
+        .map(|id| format!("echo 'ERROR: [soundcloud] {id}: This video is DRM protected' >&2\n"))
+        .collect();
+    format!("{lines}exit 1")
+}
+
+fn track_urls(ids: &[&str]) -> String {
+    ids.iter()
+        .map(|id| format!("https://api.soundcloud.com/tracks/{id}"))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[tokio::test]
@@ -725,29 +744,60 @@ async fn the_drm_tracks_of_a_set_are_left_out() {
         track_line("3", "Three", 200.0),
         set_line("Label EP", 3),
     ]);
-    let script = format!("{}\n{}", drm_warning("2"), printing(&set));
-    let (dir, path) = fake_yt_dlp(&script);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &format!("{}\n{}", drm_warning("2"), printing(&set))),
+        ("api.soundcloud.com/tracks", &drm_error(&["2"])),
+    ]));
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
     assert_eq!(found.tracks, [track("1", "One"), track("3", "Three")]);
-    assert_eq!(runs(&dir), [set_details()]);
+    assert_eq!(
+        runs(&dir),
+        [set_details(), with_formats(&track_urls(&["2"]))]
+    );
 }
 
 #[tokio::test]
-async fn a_drm_track_of_the_length_of_a_preview_is_not_checked() {
+async fn a_track_with_a_drm_warning_and_plain_streams_too_plays() {
     let set = lines(&[
-        track_line("1", "One", 30.0),
+        track_line("1", "One", 200.0),
         track_line("2", "Two", 200.0),
         set_line("Label EP", 2),
     ]);
-    let script = format!("{}\n{}", drm_warning("1"), printing(&set));
-    let (dir, path) = fake_yt_dlp(&script);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &format!("{}\n{}", drm_warning("1"), printing(&set))),
+        (
+            "api.soundcloud.com/tracks",
+            &printing(&checked("1", "One", &["hls_aac_160k"])),
+        ),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Album)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("1", "One"), track("2", "Two")]);
+}
+
+#[tokio::test]
+async fn a_drm_track_of_the_length_of_a_preview_is_checked_once() {
+    let set = lines(&[
+        track_line("1", "One", 30.0),
+        track_line("2", "Two", 200.0),
+        track_line("1", "One", 30.0),
+        set_line("Label EP", 3),
+    ]);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &format!("{}\n{}", drm_warning("1"), printing(&set))),
+        ("api.soundcloud.com/tracks", &drm_error(&["1"])),
+    ]));
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
     assert_eq!(found.tracks, [track("2", "Two")]);
-    assert_eq!(runs(&dir), [set_details()]);
+    assert_eq!(
+        runs(&dir),
+        [set_details(), with_formats(&track_urls(&["1"]))]
+    );
 }
 
 #[tokio::test]
@@ -757,12 +807,21 @@ async fn the_drm_warnings_of_a_run_that_failed_still_count() {
         track_line("2", "Two", 200.0),
         set_line("Label EP", 3),
     ]);
-    let script = format!("{}\n{}", drm_warning("2"), failing_after(&set));
-    let (_dir, path) = fake_yt_dlp(&script);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        (
+            "1:10",
+            &format!("{}\n{}", drm_warning("2"), failing_after(&set)),
+        ),
+        ("api.soundcloud.com/tracks", &drm_error(&["2"])),
+    ]));
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
     assert_eq!(found.tracks, [track("1", "One")]);
+    assert_eq!(
+        runs(&dir),
+        [set_details(), with_formats(&track_urls(&["2"]))]
+    );
 }
 
 #[tokio::test]
@@ -778,9 +837,25 @@ async fn a_set_of_drm_tracks_is_refused() {
         drm_warning("2"),
         printing(&set)
     );
-    let (_dir, path) = fake_yt_dlp(&script);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &script),
+        ("api.soundcloud.com/tracks", &drm_error(&["1", "2"])),
+    ]));
     let result = resolve_with(&path, set_link(), SearchKind::Album).await;
     assert!(matches!(result, Err(SoundcloudError::Drm)), "{result:?}");
+}
+
+#[tokio::test]
+async fn a_part_of_drm_tracks_does_not_end_the_set() {
+    let first = format!("{}\n{}", drm_warning("1"), part(1..=1, 180.0, 11));
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &first),
+        ("11:60", &part(11..=11, 180.0, 11)),
+        ("api.soundcloud.com/tracks", &drm_error(&["1"])),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=11));
+    assert!(parts.is_empty());
 }
 
 fn numbered(ids: RangeInclusive<usize>, duration: f64) -> Vec<String> {
@@ -1225,6 +1300,10 @@ fn known_stream_failures_are_told_and_not_retried() {
         (GEO, "this track is not available in the bot's country"),
         (
             DRM,
+            "this track is protected by DRM, the bot cannot play it",
+        ),
+        (
+            "echo 'ERROR: This format is DRM protected, Try selecting another format' >&2; exit 1",
             "this track is protected by DRM, the bot cannot play it",
         ),
     ] {

@@ -116,9 +116,9 @@ pub(super) enum RunError<E> {
     },
     /// A reason the source recognised in the error output, see `output`.
     Known(E),
-    /// `stderr` is redacted, it may go to the log. `stdout` is what it printed before it
-    /// failed: a run of several targets, or a playlist with an entry it could not read,
-    /// still prints the others.
+    /// `stderr` is redacted, it may go to the log. It holds the warnings of a run created
+    /// `with_warnings`. `stdout` is what it printed before it failed: a run of several
+    /// targets, or a playlist with an entry it could not read, still prints the others.
     Failed {
         status: ExitStatus,
         stderr: String,
@@ -130,7 +130,7 @@ pub(super) enum RunError<E> {
 #[derive(Debug)]
 pub(super) struct Printed {
     pub(super) stdout: Vec<u8>,
-    /// Its error output, redacted. Empty unless the run was created `with_warnings`.
+    /// Its error output, redacted. Holds warnings only for a run created `with_warnings`.
     pub(super) warnings: String,
 }
 
@@ -216,7 +216,8 @@ impl YtDlp {
             Collected::Done(output) => output,
             Collected::Stopped { mut stdout, stderr } => {
                 let stderr = redact(proxy.as_ref(), String::from_utf8_lossy(&stderr).trim());
-                debug!("yt-dlp lookup took too long, its errors so far: {stderr}");
+                let errors = without_warnings(&stderr);
+                debug!("yt-dlp lookup took too long, its errors so far: {errors}");
                 keep_whole_lines(&mut stdout);
                 return Err(RunError::Timeout { stdout });
             }
@@ -233,13 +234,14 @@ impl YtDlp {
         }
         let status = output.status;
         // A recognised reason is in the error itself, the full output only helps with debugging.
+        let errors = without_warnings(&stderr);
         match recognised(&stderr) {
             Some(known) => {
-                debug!("yt-dlp lookup failed with {status}: {stderr}");
+                debug!("yt-dlp lookup failed with {status}: {errors}");
                 Err(RunError::Known(known))
             }
             None => {
-                warn!("yt-dlp lookup failed with {status}: {stderr}");
+                warn!("yt-dlp lookup failed with {status}: {errors}");
                 Err(RunError::Failed {
                     status,
                     stderr,
@@ -310,6 +312,16 @@ impl YtDlp {
 }
 
 /// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
+/// The error output without the warnings of a run created `with_warnings`: two or more
+/// a track, they would hide the error in the log.
+fn without_warnings(stderr: &str) -> String {
+    stderr
+        .lines()
+        .filter(|line| !line.starts_with("WARNING:"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
     match proxy {
         Some(proxy) => proxy.redact(stderr),
