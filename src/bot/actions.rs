@@ -284,7 +284,7 @@ async fn find_sound(sources: &SourcesConfig, url: Url) -> Result<TrackRef, Strin
         SearchKind::Track,
         None,
         NonZeroUsize::MIN,
-        &sources::not_early,
+        None,
     )
     .await?;
     if found.playlist.is_some() {

@@ -1,24 +1,25 @@
 //! `!song add`: lookups run in the background and their tracks join the queue in the order
 //! of the commands, not in the order the lookups finish.
 
-use std::{mem, sync::Arc};
+use std::sync::Arc;
 
 use tokio::task::{AbortHandle, Id, JoinError};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::Bot;
 use crate::{
     chat,
     config::SourceKind,
     player::{Enqueued, QueueFull},
-    sources::{self, Found, Playlist, QueryType, SearchKind},
+    sources::{self, Early, Found, Playlist, QueryType, SearchKind},
     teamspeak::ReplyTo,
 };
 
 /// A `!song add` whose lookup runs in `Bot::lookups`, kept in the order of the commands.
 #[derive(Debug)]
 pub(super) struct Pending {
-    /// The lookup task, matched with the ID that `join_next_with_id` returns.
+    /// The lookup task, matched with the ID that `join_next_with_id` returns and the ID
+    /// its parts come with.
     task: AbortHandle,
     /// Where an error goes, the place the command came from.
     reply_to: ReplyTo,
@@ -35,13 +36,17 @@ pub(super) struct Pending {
 struct Queued {
     /// Tracks found, also those that did not fit.
     found: usize,
+    /// Tracks that went into the queue.
     added: usize,
+    /// The playlist of the first part.
     playlist: Option<Playlist>,
+    /// Set once the queue filled up, the lookup is stopped then.
     full: Option<QueueFull>,
 }
 
 impl Bot {
-    /// `!song add`. Starts the lookup, `lookup_done` queues the track in the order of the commands.
+    /// `!song add`. Starts the lookup, `lookup_part` and `lookup_done` queue its tracks in
+    /// the order of the commands.
     /// The lookup waits for a free slot first, so a burst of commands starts at most
     /// `sources.max_parallel_lookups` processes. A waiting lookup is only a sleeping task.
     pub(super) fn add(
@@ -58,17 +63,20 @@ impl Bot {
         let task = self.lookups.spawn(async move {
             // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
             let _slot = slots.acquire_owned().await.expect("never closed");
-            let task = tokio::task::id();
-            // Fails only when the bot is gone, and nobody waits for the part then.
-            let early = move |found| drop(sender.send((task, found)));
+            let id = tokio::task::id();
+            let early = move |found| {
+                // Fails only when the bot is gone, and nobody waits for the part then.
+                let _ = sender.send((id, found));
+            };
             let max_playlist_len = config.sources.max_playlist_len;
+            let early: Early<'_> = &early;
             sources::resolve(
                 &config.sources,
                 &query,
                 kind,
                 source,
                 max_playlist_len,
-                &early,
+                Some(early),
             )
             .await
         });
@@ -88,39 +96,40 @@ impl Bot {
     }
 
     fn store_part(&mut self, task: Id, found: Found) {
-        // A lookup cancelled by `!queue clear` or a full queue has no entry any more.
-        if let Some(entry) = self
-            .pending
+        match self.pending_mut(task) {
+            Some(entry) => entry.parts.push(found),
+            None => debug!("a part of lookup {task} came after it was stopped, it is dropped"),
+        }
+    }
+
+    fn pending_mut(&mut self, task: Id) -> Option<&mut Pending> {
+        self.pending
             .iter_mut()
             .find(|entry| entry.task.id() == task)
-        {
-            entry.parts.push(found);
-        }
     }
 
     /// Stores the result of a lookup, then queues every finished lookup at the front of
     /// `pending`. Errors and the summary of a playlist go to the place the command came from.
     pub(super) fn lookup_done(&mut self, joined: Result<(Id, Result<Found, String>), JoinError>) {
         // The parts a lookup sent are in the channel before its end is seen here, they
-        // come first.
+        // come first. They may belong to another lookup, so this always ends in `queue_ready`.
         while let Ok((task, found)) = self.early_parts.try_recv() {
             self.store_part(task, found);
         }
-        let (task, result) = match joined {
-            Ok(done) => done,
-            // Aborted by `!queue clear` or a full queue, which also removed the entry.
-            Err(err) if err.is_cancelled() => return,
+        match joined {
+            Ok((task, result)) => {
+                if let Some(entry) = self.pending_mut(task) {
+                    entry.result = Some(result);
+                }
+            }
+            // Stopped by `!queue clear` or a full queue, which also removed the entry.
+            Err(err) if err.is_cancelled() => {}
             Err(err) => {
                 warn!("lookup task panicked: {err}");
-                (err.id(), Err("the lookup failed".to_string()))
+                if let Some(entry) = self.pending_mut(err.id()) {
+                    entry.result = Some(Err("the lookup failed".to_string()));
+                }
             }
-        };
-        if let Some(entry) = self
-            .pending
-            .iter_mut()
-            .find(|entry| entry.task.id() == task)
-        {
-            entry.result = Some(result);
         }
         self.queue_ready();
     }
@@ -130,24 +139,27 @@ impl Bot {
     /// is stopped.
     fn queue_ready(&mut self) {
         while let Some(mut entry) = self.pending.pop_front() {
-            for found in mem::take(&mut entry.parts) {
+            for found in entry.parts.drain(..) {
                 self.enqueue_found(&mut entry.queued, found);
             }
-            let reply = if entry.queued.full.is_some() {
-                entry.task.abort();
-                entry.queued.reply()
-            } else {
-                match entry.result.take() {
-                    None => {
-                        self.pending.push_front(entry);
-                        return;
-                    }
-                    Some(Ok(found)) => {
-                        self.enqueue_found(&mut entry.queued, found);
-                        entry.queued.reply()
-                    }
-                    Some(Err(text)) => Some(text),
+            let reply = match entry.result.take() {
+                _ if entry.queued.full.is_some() => {
+                    entry.task.abort();
+                    entry.queued.reply()
                 }
+                None => {
+                    self.pending.push_front(entry);
+                    return;
+                }
+                Some(Ok(found)) => {
+                    self.enqueue_found(&mut entry.queued, found);
+                    entry.queued.reply()
+                }
+                // Parts that went out before the error are told with it.
+                Some(Err(text)) => Some(match entry.queued.reply() {
+                    Some(summary) => format!("{summary}, {text}"),
+                    None => text,
+                }),
             };
             if let Some(text) = reply {
                 self.say(entry.reply_to, text);
@@ -164,7 +176,9 @@ impl Bot {
         let Enqueued { added, full } = self.player.enqueue(tracks);
         queued.added += added;
         queued.full = full;
-        queued.playlist = queued.playlist.take().or(playlist);
+        if queued.playlist.is_none() {
+            queued.playlist = playlist;
+        }
         self.report();
         // During a goodbye the tracks only queued, they end it now.
         self.end_goodbye();

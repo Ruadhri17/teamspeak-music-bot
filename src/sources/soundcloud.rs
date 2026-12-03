@@ -235,7 +235,7 @@ pub async fn resolve(
     query: &QueryType,
     kind: SearchKind,
     max_playlist_len: NonZeroUsize,
-    early: Early<'_>,
+    early: Option<Early<'_>>,
 ) -> Result<Found, SoundcloudError> {
     match (query, kind) {
         (QueryType::Phrase(phrase), SearchKind::Track) => search(yt_dlp, phrase).await,
@@ -324,62 +324,88 @@ fn with_formats(yt_dlp: &Path) -> YtDlp {
     run
 }
 
-/// The tracks of a set in order, at most `limit` of them, read in parts. A part goes to
-/// `early` as soon as it is read when more follow, the last one is returned. A part with
-/// nothing to play does not end the set, the set is refused only when no part has a
-/// track. A part that cannot be read after others went out ends the set there.
+/// The tracks of a set in order, at most `limit` of them. With `early` they are read in
+/// parts: a part goes to `early` as soon as it is read when more follow, the last one is
+/// returned. A part with nothing to play does not end the set, the set is refused only
+/// when no part has a track. A part that cannot be read ends the set with its error, the
+/// bot tells it with what went out before.
 async fn set(
     yt_dlp: &Path,
     target: &str,
     limit: NonZeroUsize,
-    early: Early<'_>,
+    early: Option<Early<'_>>,
 ) -> Result<Found, SoundcloudError> {
+    let mut size = if early.is_some() {
+        FIRST_PART
+    } else {
+        limit.get()
+    };
     let mut first: usize = 1;
-    let mut size = FIRST_PART;
     let mut sent = None;
     let mut refused = None;
     loop {
         let last = limit.get().min(first.saturating_add(size - 1));
-        let (part, checked) = match read_part(yt_dlp, target, first, last).await {
+        let len = NonZeroUsize::new(last + 1 - first).expect("a part holds at least one track");
+        let (part, checked) = match read_part(yt_dlp, target, first, len).await {
             Ok(read) => read,
             Err(err) => {
                 if sent.is_some() {
-                    warn!("reading tracks {first} to {last} of a set failed, it ends there: {err}");
+                    warn!(
+                        "reading tracks {first} to {last} of {target} failed, the set ends there: {err}"
+                    );
                 }
-                return ended(sent, err);
+                return Err(err);
             }
         };
-        let more = last < limit.get() && part.total.is_some_and(|total| last < total);
-        let playlist = part.playlist();
-        match (part.finish(&checked), more) {
-            (Ok(found), true) => {
-                early(found);
-                sent = Some(playlist);
+        // Without a count, a part that still lists tracks may have more after it.
+        let more = last < limit.get()
+            && match part.total {
+                Some(total) => last < total,
+                None => !part.entries.is_empty(),
+            };
+        match part.finish(&checked) {
+            Ok(found) if !more => return Ok(found),
+            Ok(found) => {
+                sent = found.playlist.clone();
+                if let Some(early) = early {
+                    early(found);
+                }
             }
-            (Ok(found), false) => return Ok(found),
-            (Err(err), true) => {
+            Err(err) => {
+                left_out(target, first, last, &err);
+                if !more {
+                    return ended(sent, refused.unwrap_or(err));
+                }
                 refused.get_or_insert(err);
             }
-            (Err(err), false) => return ended(sent, refused.unwrap_or(err)),
         }
         first = last + 1;
         size = PART;
     }
 }
 
-/// The end of a set whose last part gave nothing: the reason when no part went out, else
-/// nothing more.
-fn ended(sent: Option<Playlist>, err: SoundcloudError) -> Result<Found, SoundcloudError> {
-    match sent {
-        None => Err(err),
-        Some(playlist) => Ok(Found {
-            tracks: Vec::new(),
-            playlist: Some(playlist),
-        }),
+/// A part of a set that gives nothing to play. A refusal is expected, any other error is
+/// worth a look.
+fn left_out(target: &str, first: usize, last: usize, err: &SoundcloudError) {
+    match err {
+        SoundcloudError::Preview | SoundcloudError::NoStream | SoundcloudError::NoResults => {
+            debug!("tracks {first} to {last} of {target} have nothing to play: {err}");
+        }
+        _ => warn!("tracks {first} to {last} of {target} are left out: {err:?}"),
     }
 }
 
-/// The tracks `first` to `last` of a set, without their formats: reading them takes a
+/// The end of a set whose last part gave nothing: the reason when no part went out, else
+/// nothing more.
+fn ended(sent: Option<Playlist>, err: SoundcloudError) -> Result<Found, SoundcloudError> {
+    let playlist = sent.ok_or(err)?;
+    Ok(Found {
+        tracks: Vec::new(),
+        playlist: Some(playlist),
+    })
+}
+
+/// `len` tracks of a set from `first` on, without their formats: reading them takes a
 /// request per format and track. So a geo-blocked track of a set is only told when it
 /// plays. A track `yt-dlp` could not read is left out. The output of the run that checks
 /// the tracks of the length of a preview comes with them, see `Set::finish`.
@@ -387,8 +413,9 @@ async fn read_part(
     yt_dlp: &Path,
     target: &str,
     first: usize,
-    last: usize,
+    len: NonZeroUsize,
 ) -> Result<(Set, Vec<u8>), SoundcloudError> {
+    let last = first + len.get() - 1;
     let mut run = YtDlp::new(yt_dlp);
     run.command
         .args(NO_FORMATS)
@@ -396,7 +423,6 @@ async fn read_part(
         .args(["--print", SET_LINE, "--print", TRACK_LINE])
         .arg("--playlist-items")
         .arg(format!("{first}:{last}"));
-    let len = NonZeroUsize::new(last + 1 - first).unwrap_or(NonZeroUsize::MIN);
     let lines = match run.output(&[target], per_track(len), no_reason).await {
         Ok(lines) => lines,
         // A track it could not read has no line, the others are there.
@@ -639,13 +665,6 @@ pub(super) struct Set {
 }
 
 impl Set {
-    fn playlist(&self) -> Playlist {
-        Playlist {
-            title: self.title.clone(),
-            total: self.total,
-        }
-    }
-
     /// The tracks to read with their formats before they are added.
     pub(super) fn doubtful(&self) -> Vec<String> {
         let mut seen = HashSet::new();
