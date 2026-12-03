@@ -9,7 +9,7 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP_TIMEOUT, RunError, StreamSpec, YtDlp};
+use super::yt_dlp::{self, LOOKUP, RunError, StreamSpec, YtDlp};
 use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
@@ -319,7 +319,7 @@ async fn lookup(
             .arg("--playlist-items")
             .arg(format!("1:{limit}"));
     }
-    Ok(run.output(&[target], LOOKUP_TIMEOUT, recognised).await?)
+    Ok(run.output(&[target], LOOKUP, recognised).await?)
 }
 
 impl From<RunError<Self>> for YoutubeError {

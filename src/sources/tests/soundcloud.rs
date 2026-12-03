@@ -3,6 +3,7 @@ use std::{
     io::Read,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use tempfile::TempDir;
@@ -15,8 +16,9 @@ use crate::{
     sources::{
         Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         soundcloud::{
-            InvalidId, LinkError, SoundcloudError, SoundcloudLink, TrackId, open, parse_expanded,
-            parse_link, parse_search, parse_set, parse_track, resolve,
+            CHECKED_LINE, InvalidId, LinkError, SET_LINE, SoundcloudError, SoundcloudLink,
+            TRACK_LINE, TrackId, open, parse_expanded, parse_link, parse_search, parse_set,
+            parse_track, resolve,
         },
     },
 };
@@ -171,44 +173,56 @@ fn track(id_text: &str, title: &str) -> TrackRef {
     }
 }
 
-fn entry(id: &str, title: &str, duration: f64) -> String {
+fn result(id: &str, title: &str, duration: f64) -> String {
     format!(r#"{{"_type": "url", "id": "{id}", "title": "{title}", "duration": {duration}}}"#)
 }
 
-fn list(title: &str, count: usize, entries: &[String]) -> String {
+fn results(entries: &[String]) -> String {
     format!(
-        r#"{{"_type": "playlist", "id": "1", "title": "{title}", "playlist_count": {count}, "entries": [{}]}}"#,
+        r#"{{"_type": "playlist", "id": "x", "title": "x", "entries": [{}]}}"#,
         entries.join(",")
     )
+}
+
+fn track_line(id: &str, title: &str, duration: f64) -> String {
+    format!(r#"{{"kind": "track", "id": "{id}", "title": "{title}", "duration": {duration}}}"#)
+}
+
+fn set_line(title: &str, count: usize) -> String {
+    format!(r#"{{"kind": "set", "title": "{title}", "count": {count}}}"#)
 }
 
 fn checked(id: &str, title: &str, formats: &[&str]) -> String {
     let formats: Vec<String> = formats
         .iter()
-        .map(|format| format!(r#"{{"format_id": "{format}"}}"#))
+        .map(|format| format!(r#""{format}""#))
         .collect();
     format!(
-        r#"{{"_type": "video", "id": "{id}", "title": "{title}", "duration": 30.0, "formats": [{}]}}"#,
+        r#"{{"kind": "checked", "id": "{id}", "title": "{title}", "formats": [{}]}}"#,
         formats.join(",")
     )
 }
 
-fn track_result(json: &str) -> Result<Found, SoundcloudError> {
-    parse_track(json.as_bytes())
+fn lines(lines: &[String]) -> String {
+    lines.join("\n")
+}
+
+fn track_result(output: &str) -> Result<Found, SoundcloudError> {
+    parse_track(output.as_bytes())
+}
+
+fn set_result(set: &str, checks: &str) -> Result<Found, SoundcloudError> {
+    parse_set(set.as_bytes())?.finish(checks.as_bytes())
 }
 
 #[test]
 fn search_gives_its_results_in_order() {
-    let json = list(
-        "daft punk",
-        4,
-        &[
-            entry("1", "Preview", 30.0),
-            entry("2", "Get Lucky", 246.381),
-            "null".to_owned(),
-            entry("3", "Other", 200.0),
-        ],
-    );
+    let json = results(&[
+        result("1", "Preview", 30.0),
+        result("2", "Get Lucky", 246.381),
+        "null".to_owned(),
+        result("3", "Other", 200.0),
+    ]);
     assert_eq!(
         parse_search(json.as_bytes()).unwrap(),
         [id("1"), id("2"), id("3")]
@@ -217,7 +231,7 @@ fn search_gives_its_results_in_order() {
 
 #[test]
 fn empty_search_is_no_results() {
-    for json in [list("x", 0, &[]), list("x", 1, &["null".to_owned()])] {
+    for json in [results(&[]), results(&["null".to_owned()])] {
         let result = parse_search(json.as_bytes());
         assert!(
             matches!(result, Err(SoundcloudError::NoResults)),
@@ -264,53 +278,42 @@ fn a_track_without_a_stream_is_refused() {
             "{formats:?}: {result:?}"
         );
     }
-    let json = r#"{"_type": "video", "id": "1", "title": "No formats"}"#;
-    assert!(matches!(track_result(json), Err(SoundcloudError::NoStream)));
+    let line = r#"{"kind": "checked", "id": "1", "title": "No formats", "formats": null}"#;
+    assert!(matches!(track_result(line), Err(SoundcloudError::NoStream)));
 }
 
 #[test]
 fn only_tracks_of_the_length_of_a_preview_are_doubtful() {
-    let json = list(
-        "Mix",
-        5,
-        &[
-            entry("1", "One", 120.5),
-            entry("2", "Maybe", 30.0),
-            entry("3", "Short", 29.999),
-            entry("4", "Long", 30.001),
-            "null".to_owned(),
-        ],
-    );
+    let set = lines(&[
+        track_line("1", "One", 120.5),
+        track_line("2", "Maybe", 30.0),
+        track_line("3", "Short", 29.999),
+        track_line("4", "Long", 30.001),
+        r#"{"kind": "track", "id": "5", "title": "Unknown", "duration": null}"#.to_owned(),
+        set_line("Mix", 5),
+    ]);
     assert_eq!(
-        parse_set(json.as_bytes()).unwrap().doubtful(),
+        parse_set(set.as_bytes()).unwrap().doubtful(),
         ["https://api.soundcloud.com/tracks/2"]
     );
 }
 
 #[test]
 fn a_set_keeps_its_order_without_the_tracks_it_cannot_play() {
-    let json = list(
-        "Chill Guitar",
-        55,
-        &[
-            entry("1", "One", 120.5),
-            "null".to_owned(),
-            entry("2", "Jingle", 30.0),
-            entry("3", "Preview", 30.0),
-            entry("4", "Unread", 30.0),
-            entry("5", "Five", 30.5),
-        ],
-    );
-    let checks = [
+    let set = lines(&[
+        track_line("1", "One", 120.5),
+        track_line("2", "Jingle", 30.0),
+        track_line("3", "Preview", 30.0),
+        track_line("4", "Unread", 30.0),
+        track_line("5", "Five", 30.5),
+        set_line("Chill Guitar", 55),
+    ]);
+    let checks = lines(&[
         checked("3", "Preview", &["hls_mp3_1_0_preview"]),
         checked("2", "Jingle", &["hls_aac_96k"]),
-    ]
-    .join("\n");
+    ]);
     assert_eq!(
-        parse_set(json.as_bytes())
-            .unwrap()
-            .finish(checks.as_bytes())
-            .unwrap(),
+        set_result(&set, &checks).unwrap(),
         Found {
             tracks: vec![track("1", "One"), track("2", "Jingle"), track("5", "Five")],
             playlist: Some(Playlist {
@@ -322,20 +325,32 @@ fn a_set_keeps_its_order_without_the_tracks_it_cannot_play() {
 }
 
 #[test]
-fn a_set_of_only_previews_is_refused() {
-    let json = list(
-        "Her Loss",
-        16,
-        &[entry("1", "A", 30.0), entry("2", "B", 30.0)],
+fn a_set_without_its_own_line_keeps_its_tracks() {
+    let set = track_line("1", "One", 120.5);
+    assert_eq!(
+        set_result(&set, "").unwrap(),
+        Found {
+            tracks: vec![track("1", "One")],
+            playlist: Some(Playlist {
+                title: String::new(),
+                total: None,
+            }),
+        }
     );
-    let checks = [
+}
+
+#[test]
+fn a_set_of_only_previews_is_refused() {
+    let set = lines(&[
+        track_line("1", "A", 30.0),
+        track_line("2", "B", 30.0),
+        set_line("Her Loss", 16),
+    ]);
+    let checks = lines(&[
         checked("1", "A", &["hls_mp3_1_0_preview"]),
         checked("2", "B", &["hls_mp3_1_0_preview"]),
-    ]
-    .join("\n");
-    let result = parse_set(json.as_bytes())
-        .unwrap()
-        .finish(checks.as_bytes());
+    ]);
+    let result = set_result(&set, &checks);
     assert!(
         matches!(result, Err(SoundcloudError::Preview)),
         "{result:?}"
@@ -344,15 +359,15 @@ fn a_set_of_only_previews_is_refused() {
 
 #[test]
 fn a_set_with_nothing_to_play_is_no_results() {
-    for json in [
-        list("Empty", 0, &[]),
-        list("Gone", 2, &["null".to_owned(), "null".to_owned()]),
-        list("Unread", 1, &[entry("1", "A", 30.0)]),
+    for set in [
+        set_line("Empty", 0),
+        String::new(),
+        lines(&[track_line("1", "A", 30.0), set_line("Unread", 1)]),
     ] {
-        let result = parse_set(json.as_bytes()).unwrap().finish(b"");
+        let result = set_result(&set, "");
         assert!(
             matches!(result, Err(SoundcloudError::NoResults)),
-            "{json}: {result:?}"
+            "{set}: {result:?}"
         );
     }
 }
@@ -360,9 +375,7 @@ fn a_set_with_nothing_to_play_is_no_results() {
 #[test]
 fn invalid_id_in_the_output_is_rejected() {
     for bad in ["", "abc", "1; rm -rf /", "-1"] {
-        let json = list("x", 1, &[entry(bad, "Song", 100.0)]);
-        let set = parse_set(json.as_bytes()).unwrap().finish(b"");
-        let search = parse_search(json.as_bytes());
+        let set = set_result(&track_line(bad, "Song", 100.0), "");
         let track = track_result(&checked(bad, "Song", &["hls_aac_96k"]));
         for result in [set, track] {
             assert!(
@@ -370,6 +383,7 @@ fn invalid_id_in_the_output_is_rejected() {
                 "{bad:?}: {result:?}"
             );
         }
+        let search = parse_search(results(&[result(bad, "Song", 100.0)]).as_bytes());
         assert!(
             matches!(search, Err(SoundcloudError::InvalidId(_))),
             "{bad:?}: {search:?}"
@@ -379,36 +393,51 @@ fn invalid_id_in_the_output_is_rejected() {
 
 #[test]
 fn unknown_shapes_are_json_errors() {
-    for json in [
+    for output in [
         "not json",
-        r#"{"_type": "url", "id": "1", "title": "x"}"#,
-        r#"{"_type": "playlist"}"#,
+        "NA",
+        r#"{"kind": "video", "id": "1", "title": "x"}"#,
+        r#"{"kind": "track", "id": "1"}"#,
         r#"{"id": "1", "title": "x"}"#,
     ] {
-        let track = track_result(json);
-        let set = parse_set(json.as_bytes()).map(|_| ());
+        let track = track_result(output);
+        let set = parse_set(output.as_bytes()).map(|_| ());
         assert!(
             matches!(track, Err(SoundcloudError::Json(_))),
-            "{json}: {track:?}"
+            "{output}: {track:?}"
         );
-        assert!(matches!(set, Err(SoundcloudError::Json(_))), "{json}");
+        assert!(matches!(set, Err(SoundcloudError::Json(_))), "{output}");
     }
-    let playlist = list("x", 0, &[]);
-    assert!(matches!(
-        track_result(&playlist),
-        Err(SoundcloudError::Json(_))
-    ));
-    let video = checked("1", "x", &[]);
-    assert!(matches!(
-        parse_set(video.as_bytes()).map(|_| ()),
-        Err(SoundcloudError::Json(_))
-    ));
-    assert!(matches!(
-        parse_set(list("x", 1, &[]).as_bytes())
-            .unwrap()
-            .finish(b"not json"),
-        Err(SoundcloudError::Json(_))
-    ));
+    for (track, set, checks) in [
+        (
+            track_line("1", "x", 1.0),
+            checked("1", "x", &[]),
+            String::new(),
+        ),
+        (
+            String::new(),
+            track_line("1", "x", 30.0),
+            track_line("1", "x", 30.0),
+        ),
+    ] {
+        assert!(matches!(
+            track_result(&track),
+            Err(SoundcloudError::Json(_))
+        ));
+        assert!(matches!(
+            set_result(&set, &checks),
+            Err(SoundcloudError::Json(_))
+        ));
+    }
+    for search in [
+        r#"{"_type": "video", "id": "1"}"#,
+        r#"{"_type": "playlist"}"#,
+    ] {
+        assert!(matches!(
+            parse_search(search.as_bytes()),
+            Err(SoundcloudError::Json(_))
+        ));
+    }
 }
 
 #[test]
@@ -462,8 +491,12 @@ fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
     super::fake_yt_dlp(&super::logged(script))
 }
 
-fn printing(json: &str) -> String {
-    format!("cat <<'EOF'\n{json}\nEOF")
+fn printing(output: &str) -> String {
+    format!("cat <<'EOF'\n{output}\nEOF")
+}
+
+fn failing_after(output: &str) -> String {
+    format!("{}\n{NOT_FOUND}", printing(output))
 }
 
 fn answering(cases: &[(&str, &str)]) -> String {
@@ -488,8 +521,11 @@ const GEO: &str = "echo 'ERROR: [soundcloud] This video is not available from yo
 const NO_FORMAT: &str = "echo 'ERROR: [soundcloud] 2033868592: Requested format is not available. Use --list-formats for a list of available formats' >&2; exit 1";
 const NOT_FOUND: &str = "echo 'ERROR: [soundcloud] x: HTTP Error 404: Not Found' >&2; exit 1";
 
-fn with_formats(target: &str) -> String {
-    format!("--ignore-config --no-warnings --dump-json -- {target}")
+fn with_formats(targets: &str) -> String {
+    format!(
+        "--ignore-config --no-warnings --simulate --output-na-placeholder null \
+         --print {CHECKED_LINE} -- {targets}"
+    )
 }
 
 fn phrase() -> QueryType {
@@ -498,15 +534,14 @@ fn phrase() -> QueryType {
 
 #[tokio::test]
 async fn phrase_is_a_quick_search_then_its_first_result_with_formats() {
-    let results = list(
-        "x",
-        2,
-        &[entry("22", "Get Lucky", 246.0), entry("33", "Other", 99.0)],
-    );
-    let track_json = checked("22", "Get Lucky", &["hls_aac_96k"]);
+    let found_results = results(&[
+        result("22", "Get Lucky", 246.0),
+        result("33", "Other", 99.0),
+    ]);
+    let line = checked("22", "Get Lucky", &["hls_aac_96k"]);
     let (dir, path) = fake_yt_dlp(&answering(&[
-        ("scsearch", &printing(&results)),
-        ("tracks/22", &printing(&track_json)),
+        ("scsearch", &printing(&found_results)),
+        ("tracks/22", &printing(&line)),
     ]));
     let found = resolve_with(&path, phrase(), SearchKind::Track)
         .await
@@ -523,18 +558,14 @@ async fn phrase_is_a_quick_search_then_its_first_result_with_formats() {
 
 #[tokio::test]
 async fn search_skips_the_results_it_cannot_play() {
-    let results = list(
-        "x",
-        4,
-        &[
-            entry("11", "Preview", 30.0),
-            entry("22", "Blocked", 200.0),
-            entry("33", "Gone", 200.0),
-            entry("44", "Get Lucky", 246.0),
-        ],
-    );
+    let found_results = results(&[
+        result("11", "Preview", 30.0),
+        result("22", "Blocked", 200.0),
+        result("33", "Gone", 200.0),
+        result("44", "Get Lucky", 246.0),
+    ]);
     let (dir, path) = fake_yt_dlp(&answering(&[
-        ("scsearch", &printing(&results)),
+        ("scsearch", &printing(&found_results)),
         (
             "tracks/11",
             &printing(&checked("11", "Preview", &["hls_mp3_1_0_preview"])),
@@ -555,13 +586,12 @@ async fn search_skips_the_results_it_cannot_play() {
 
 #[tokio::test]
 async fn search_with_nothing_to_play_tells_why_its_best_match_failed() {
-    let results = list(
-        "x",
-        2,
-        &[entry("11", "Blocked", 200.0), entry("22", "Preview", 30.0)],
-    );
+    let found_results = results(&[
+        result("11", "Blocked", 200.0),
+        result("22", "Preview", 30.0),
+    ]);
     let (_dir, path) = fake_yt_dlp(&answering(&[
-        ("scsearch", &printing(&results)),
+        ("scsearch", &printing(&found_results)),
         ("tracks/11", GEO),
         (
             "tracks/22",
@@ -594,8 +624,8 @@ fn track_link() -> QueryType {
 
 #[tokio::test]
 async fn a_track_link_is_read_with_its_formats() {
-    let json = checked("88335161", "Jingle", &["hls_aac_96k"]);
-    let (dir, path) = fake_yt_dlp(&printing(&json));
+    let line = checked("88335161", "Jingle", &["hls_aac_96k"]);
+    let (dir, path) = fake_yt_dlp(&printing(&line));
     let found = resolve_with(&path, track_link(), SearchKind::Track)
         .await
         .unwrap();
@@ -633,45 +663,46 @@ fn set_link() -> QueryType {
     QueryType::Link(Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar?si=x").unwrap())
 }
 
-const SET_DETAILS: &str = "--ignore-config --no-warnings --dump-single-json --ignore-no-formats-error \
-     --extractor-args soundcloud:formats=none --playlist-items 1:100 \
-     -- https://soundcloud.com/lofi_girl/sets/chill-guitar";
+fn set_details() -> String {
+    format!(
+        "--ignore-config --no-warnings --ignore-no-formats-error \
+         --extractor-args soundcloud:formats=none --simulate --output-na-placeholder null \
+         --print {SET_LINE} --print {TRACK_LINE} --playlist-items 1:100 \
+         -- https://soundcloud.com/lofi_girl/sets/chill-guitar"
+    )
+}
 
 #[tokio::test]
-async fn a_set_link_reads_the_details_without_formats() {
-    let json = list(
-        "Chill Guitar",
-        55,
-        &[entry("1", "One", 100.0), entry("2", "Two", 100.0)],
-    );
-    let (dir, path) = fake_yt_dlp(&printing(&json));
+async fn a_set_link_reads_its_tracks_without_formats() {
+    let set = lines(&[
+        track_line("1", "One", 100.0),
+        track_line("2", "Two", 100.0),
+        set_line("Chill Guitar", 55),
+    ]);
+    let (dir, path) = fake_yt_dlp(&printing(&set));
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
     assert_eq!(found.tracks.len(), 2);
-    assert_eq!(runs(&dir), [SET_DETAILS]);
+    assert_eq!(runs(&dir), [set_details()]);
 }
 
 #[tokio::test]
 async fn a_set_checks_its_doubtful_tracks_in_one_run() {
-    let json = list(
-        "Mix",
-        4,
-        &[
-            entry("11", "One", 100.0),
-            entry("22", "Jingle", 30.0),
-            entry("33", "Preview", 30.0),
-            entry("44", "Gone", 30.0),
-        ],
-    );
-    let checks = [
+    let set = lines(&[
+        track_line("11", "One", 100.0),
+        track_line("22", "Jingle", 30.0),
+        track_line("33", "Preview", 30.0),
+        track_line("44", "Gone", 30.0),
+        set_line("Mix", 4),
+    ]);
+    let checks = lines(&[
         checked("22", "Jingle", &["hls_aac_96k"]),
         checked("33", "Preview", &["hls_mp3_1_0_preview"]),
-    ]
-    .join("\n");
+    ]);
     let (dir, path) = fake_yt_dlp(&answering(&[
-        ("sets/chill-guitar", &printing(&json)),
-        ("tracks/22", &format!("{}\n{NOT_FOUND}", printing(&checks))),
+        ("sets/chill-guitar", &printing(&set)),
+        ("tracks/22", &failing_after(&checks)),
     ]));
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
@@ -680,7 +711,7 @@ async fn a_set_checks_its_doubtful_tracks_in_one_run() {
     assert_eq!(
         runs(&dir),
         [
-            SET_DETAILS.to_owned(),
+            set_details(),
             with_formats(
                 "https://api.soundcloud.com/tracks/22 https://api.soundcloud.com/tracks/33 \
                  https://api.soundcloud.com/tracks/44"
@@ -690,17 +721,47 @@ async fn a_set_checks_its_doubtful_tracks_in_one_run() {
 }
 
 #[tokio::test]
+async fn a_set_keeps_its_tracks_when_no_doubtful_one_can_be_checked() {
+    let set = lines(&[
+        track_line("11", "One", 180.0),
+        track_line("22", "Blocked", 30.0),
+        set_line("Mix", 2),
+    ]);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("sets/chill-guitar", &printing(&set)),
+        ("tracks/22", GEO),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("11", "One")]);
+}
+
+#[tokio::test]
+async fn a_set_keeps_its_tracks_when_checking_stalls() {
+    let set = lines(&[
+        track_line("11", "One", 180.0),
+        track_line("22", "Doubtful", 30.0),
+        set_line("Mix", 2),
+    ]);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("sets/chill-guitar", &printing(&set)),
+        ("tracks/22", "exec sleep 30"),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("11", "One")]);
+}
+
+#[tokio::test]
 async fn a_set_with_an_unreadable_track_gives_the_others() {
-    let json = list(
-        "Chill Guitar",
-        3,
-        &[
-            entry("1", "One", 100.0),
-            "null".to_owned(),
-            entry("3", "Three", 100.0),
-        ],
-    );
-    let (_dir, path) = fake_yt_dlp(&format!("{}\n{NOT_FOUND}", printing(&json)));
+    let set = lines(&[
+        track_line("1", "One", 100.0),
+        track_line("3", "Three", 100.0),
+        set_line("Chill Guitar", 3),
+    ]);
+    let (_dir, path) = fake_yt_dlp(&failing_after(&set));
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
@@ -726,6 +787,21 @@ async fn a_set_that_cannot_be_read_is_a_failure() {
     );
 }
 
+#[tokio::test]
+async fn a_set_that_stalls_ends_long_before_its_whole_time() {
+    let (_dir, path) = fake_yt_dlp(&format!(
+        "{}\nexec sleep 30",
+        printing(&track_line("1", "One", 100.0))
+    ));
+    let started = Instant::now();
+    let result = resolve_with(&path, set_link(), SearchKind::Track).await;
+    assert!(
+        matches!(result, Err(SoundcloudError::Timeout)),
+        "{result:?}"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
 fn short_link() -> QueryType {
     QueryType::Link(Url::parse("https://on.soundcloud.com/AbCd123").unwrap())
 }
@@ -747,13 +823,13 @@ async fn a_short_link_to_a_profile_is_refused_before_it_is_read() {
 
 #[tokio::test]
 async fn a_short_link_to_a_track_reads_the_track_it_leads_to() {
-    let track_json = checked("88335161", "Get Lucky", &["hls_aac_96k"]);
+    let line = checked("88335161", "Get Lucky", &["hls_aac_96k"]);
     let (dir, path) = fake_yt_dlp(&answering(&[
         (
             "on.soundcloud.com",
             &printing(&expanded("https://soundcloud.com/eldjkb/get-lucky")),
         ),
-        ("eldjkb/get-lucky", &printing(&track_json)),
+        ("eldjkb/get-lucky", &printing(&line)),
     ]));
     let found = resolve_with(&path, short_link(), SearchKind::Track)
         .await
@@ -885,6 +961,7 @@ async fn real_track_link_is_read_with_its_formats() {
 #[tokio::test]
 #[ignore = "runs yt-dlp and needs the network"]
 async fn real_set_gives_its_tracks() {
+    crate::sources::yt_dlp::use_real_timeouts();
     let url = Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar").unwrap();
     let found = resolve(
         Path::new("yt-dlp"),
@@ -905,7 +982,7 @@ async fn real_set_gives_its_tracks() {
 #[test]
 #[ignore = "runs yt-dlp and needs the network"]
 fn real_open_streams_audio() {
-    crate::sources::yt_dlp::use_real_start_timeout();
+    crate::sources::yt_dlp::use_real_timeouts();
     let mut data = vec![0u8; 4096];
     open_stream(Path::new("yt-dlp"))
         .read_exact(&mut data)
