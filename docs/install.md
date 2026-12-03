@@ -20,7 +20,7 @@ The script downloads the bot from the latest release, checks its SHA-256 sum and
 
 1. **Which programs to install or update.** Missing ones are already selected:
    - `ffmpeg`, from your package manager (apt, dnf or pacman). It decodes every track.
-   - `yt-dlp`, the latest release from GitHub. It finds and streams YouTube.
+   - `yt-dlp`, the latest release from GitHub. It finds and streams YouTube and SoundCloud.
    - `deno`, the latest release from GitHub. yt-dlp needs it to run the JavaScript of YouTube.
 
    Downloads from GitHub are checked against their published SHA-256 sums. The bot does not start without these three programs.
