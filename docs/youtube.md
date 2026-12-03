@@ -7,7 +7,7 @@ YouTube often blocks the addresses of data centers, so a bot on a VPS may fail w
 - [A proxy](#a-proxy) gives yt-dlp another address, for example through a VPN. The bot then plays without an account and with the fast default client.
 - [Cookies](#cookies) of a YouTube account. They are also the only way to play age-restricted videos.
 
-Both apply to YouTube only. SoundCloud is always reached directly, without the proxy and without an account.
+Both apply to YouTube only. The bot does not send SoundCloud through this proxy and gives it no cookies. A proxy set for the whole system (`https_proxy` in the environment of the service) still applies to yt-dlp, for SoundCloud too.
 
 ## A proxy
 
