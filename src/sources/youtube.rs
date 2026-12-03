@@ -326,7 +326,7 @@ impl From<RunError<Self>> for YoutubeError {
     fn from(err: RunError<Self>) -> Self {
         match err {
             RunError::Spawn(err) => Self::Spawn(err),
-            RunError::Timeout => Self::Timeout,
+            RunError::Timeout { .. } => Self::Timeout,
             RunError::Known(err) => err,
             RunError::Failed { status, stderr, .. } => Self::Failed { status, stderr },
         }

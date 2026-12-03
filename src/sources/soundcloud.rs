@@ -343,9 +343,11 @@ async fn set(yt_dlp: &Path, target: &str, limit: NonZeroUsize) -> Result<Found, 
         .await
     {
         Ok(lines) | Err(RunError::Failed { stdout: lines, .. }) => lines,
-        Err(RunError::Timeout) => {
-            warn!("checking {len} tracks of a set took too long, they are left out");
-            Vec::new()
+        Err(RunError::Timeout { stdout }) => {
+            warn!(
+                "checking {len} tracks of a set took too long, the ones not checked are left out"
+            );
+            stdout
         }
         Err(err) => return Err(err.into()),
     };
@@ -362,7 +364,7 @@ impl From<RunError<Self>> for SoundcloudError {
     fn from(err: RunError<Self>) -> Self {
         match err {
             RunError::Spawn(err) => Self::Spawn(err),
-            RunError::Timeout => Self::Timeout,
+            RunError::Timeout { .. } => Self::Timeout,
             RunError::Known(err) => err,
             RunError::Failed { status, stderr, .. } => Self::Failed { status, stderr },
         }
