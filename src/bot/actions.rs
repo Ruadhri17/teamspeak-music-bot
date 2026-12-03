@@ -278,8 +278,15 @@ impl Bot {
 /// One track from a link, of the service the link is from. A playlist gives its first track.
 async fn find_sound(sources: &SourcesConfig, url: Url) -> Result<TrackRef, String> {
     let query = QueryType::Link(url);
-    let found =
-        sources::resolve(sources, &query, SearchKind::Track, None, NonZeroUsize::MIN).await?;
+    let found = sources::resolve(
+        sources,
+        &query,
+        SearchKind::Track,
+        None,
+        NonZeroUsize::MIN,
+        &sources::not_early,
+    )
+    .await?;
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first track plays");
     }

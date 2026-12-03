@@ -27,7 +27,7 @@ use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, StreamSpec, 
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Found, Location, Playlist, QueryType, SearchKind, TrackRef},
+    sources::{Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef},
 };
 
 /// Hosts that `sources/mod.rs` sends here. Compared exactly, a lookalike host never passes.
@@ -68,6 +68,11 @@ const LENGTH_TOLERANCE: f64 = 0.001;
 /// Reading a track of a set takes about 0.35 s, checking one with its formats about 1 s,
 /// this leaves room for a slow answer. A run that stalls ends sooner, see `per_track`.
 const SET_TRACK_TIME: Duration = Duration::from_secs(1);
+/// The tracks of a set read in its first part: few, so they play within seconds.
+const FIRST_PART: usize = 10;
+/// The tracks of a set read in each later part. Every part reads the set again, a larger
+/// part spreads that.
+const PART: usize = 50;
 /// There are no clients to change, a second attempt only helps with a passing failure.
 const OPEN_ATTEMPTS: u32 = 2;
 /// The best stream, never the original upload (`download`, may be a large WAV) or a
@@ -230,6 +235,7 @@ pub async fn resolve(
     query: &QueryType,
     kind: SearchKind,
     max_playlist_len: NonZeroUsize,
+    early: Early<'_>,
 ) -> Result<Found, SoundcloudError> {
     match (query, kind) {
         (QueryType::Phrase(phrase), SearchKind::Track) => search(yt_dlp, phrase).await,
@@ -243,7 +249,7 @@ pub async fn resolve(
             };
             match link {
                 SoundcloudLink::Track(target) => track(yt_dlp, &target).await,
-                SoundcloudLink::Set(target) => set(yt_dlp, &target, max_playlist_len).await,
+                SoundcloudLink::Set(target) => set(yt_dlp, &target, max_playlist_len, early).await,
                 SoundcloudLink::Short(_) => Err(LinkError::NotTrackOrSet.into()),
             }
         }
@@ -318,19 +324,80 @@ fn with_formats(yt_dlp: &Path) -> YtDlp {
     run
 }
 
-/// The tracks of a set in order, without their formats: reading them takes a request
-/// per format and track. So a geo-blocked track of a set is only told when it plays.
-/// A track `yt-dlp` could not read is left out, and so is a track of the length of a
-/// preview that its formats do not show playable.
-async fn set(yt_dlp: &Path, target: &str, limit: NonZeroUsize) -> Result<Found, SoundcloudError> {
+/// The tracks of a set in order, at most `limit` of them, read in parts. A part goes to
+/// `early` as soon as it is read when more follow, the last one is returned. A part with
+/// nothing to play does not end the set, the set is refused only when no part has a
+/// track. A part that cannot be read after others went out ends the set there.
+async fn set(
+    yt_dlp: &Path,
+    target: &str,
+    limit: NonZeroUsize,
+    early: Early<'_>,
+) -> Result<Found, SoundcloudError> {
+    let mut first: usize = 1;
+    let mut size = FIRST_PART;
+    let mut sent = None;
+    let mut refused = None;
+    loop {
+        let last = limit.get().min(first.saturating_add(size - 1));
+        let (part, checked) = match read_part(yt_dlp, target, first, last).await {
+            Ok(read) => read,
+            Err(err) => {
+                if sent.is_some() {
+                    warn!("reading tracks {first} to {last} of a set failed, it ends there: {err}");
+                }
+                return ended(sent, err);
+            }
+        };
+        let more = last < limit.get() && part.total.is_some_and(|total| last < total);
+        let playlist = part.playlist();
+        match (part.finish(&checked), more) {
+            (Ok(found), true) => {
+                early(found);
+                sent = Some(playlist);
+            }
+            (Ok(found), false) => return Ok(found),
+            (Err(err), true) => {
+                refused.get_or_insert(err);
+            }
+            (Err(err), false) => return ended(sent, refused.unwrap_or(err)),
+        }
+        first = last + 1;
+        size = PART;
+    }
+}
+
+/// The end of a set whose last part gave nothing: the reason when no part went out, else
+/// nothing more.
+fn ended(sent: Option<Playlist>, err: SoundcloudError) -> Result<Found, SoundcloudError> {
+    match sent {
+        None => Err(err),
+        Some(playlist) => Ok(Found {
+            tracks: Vec::new(),
+            playlist: Some(playlist),
+        }),
+    }
+}
+
+/// The tracks `first` to `last` of a set, without their formats: reading them takes a
+/// request per format and track. So a geo-blocked track of a set is only told when it
+/// plays. A track `yt-dlp` could not read is left out. The output of the run that checks
+/// the tracks of the length of a preview comes with them, see `Set::finish`.
+async fn read_part(
+    yt_dlp: &Path,
+    target: &str,
+    first: usize,
+    last: usize,
+) -> Result<(Set, Vec<u8>), SoundcloudError> {
     let mut run = YtDlp::new(yt_dlp);
     run.command
         .args(NO_FORMATS)
         .args(PRINTING)
         .args(["--print", SET_LINE, "--print", TRACK_LINE])
         .arg("--playlist-items")
-        .arg(format!("1:{limit}"));
-    let lines = match run.output(&[target], per_track(limit), no_reason).await {
+        .arg(format!("{first}:{last}"));
+    let len = NonZeroUsize::new(last + 1 - first).unwrap_or(NonZeroUsize::MIN);
+    let lines = match run.output(&[target], per_track(len), no_reason).await {
         Ok(lines) => lines,
         // A track it could not read has no line, the others are there.
         Err(RunError::Failed { stdout, .. }) if !stdout.is_empty() => stdout,
@@ -339,7 +406,7 @@ async fn set(yt_dlp: &Path, target: &str, limit: NonZeroUsize) -> Result<Found, 
     let set = parse_set(&lines)?;
     let doubtful = set.doubtful();
     let Some(len) = NonZeroUsize::new(doubtful.len()) else {
-        return set.finish(b"");
+        return Ok((set, Vec::new()));
     };
     let targets: Vec<&str> = doubtful.iter().map(String::as_str).collect();
     // Doubtful tracks that were not checked are left out, the rest of the set stays.
@@ -356,7 +423,7 @@ async fn set(yt_dlp: &Path, target: &str, limit: NonZeroUsize) -> Result<Found, 
         }
         Err(err) => return Err(err.into()),
     };
-    set.finish(&checked)
+    Ok((set, checked))
 }
 
 /// For a run over several tracks: a reason in the error output belongs to one of them,
@@ -572,6 +639,13 @@ pub(super) struct Set {
 }
 
 impl Set {
+    fn playlist(&self) -> Playlist {
+        Playlist {
+            title: self.title.clone(),
+            total: self.total,
+        }
+    }
+
     /// The tracks to read with their formats before they are added.
     pub(super) fn doubtful(&self) -> Vec<String> {
         let mut seen = HashSet::new();

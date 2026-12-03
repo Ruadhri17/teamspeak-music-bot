@@ -202,6 +202,12 @@ impl Harness {
         }
     }
 
+    pub async fn next_part(&mut self) {
+        let (task, found) = self.bot.early_parts.recv().await.unwrap();
+        self.bot.lookup_part(task, found);
+        self.bot.end_turn();
+    }
+
     pub fn playing(&self) -> Option<&str> {
         self.bot.player.playing()
     }

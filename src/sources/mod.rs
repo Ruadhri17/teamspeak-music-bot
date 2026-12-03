@@ -59,7 +59,7 @@ impl TrackRef {
 /// What a lookup found: one track, or the tracks of a playlist in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
-    /// Never empty.
+    /// Never empty, except at the end of a lookup that sent parts to its `Early`.
     pub tracks: Vec<TrackRef>,
     /// `Some` when the query was a playlist.
     pub playlist: Option<Playlist>,
@@ -73,6 +73,13 @@ impl Found {
         }
     }
 }
+
+/// Takes the tracks a long lookup has ready before it ends, in order: they can play
+/// while it reads the rest. The tracks it returns come after them.
+pub type Early<'a> = &'a (dyn Fn(Found) + Send + Sync);
+
+/// For a lookup whose tracks are only wanted at its end.
+pub fn not_early(_: Found) {}
 
 /// A playlist the tracks of a `Found` come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +197,7 @@ pub async fn resolve(
     kind: SearchKind,
     source: Option<SourceKind>,
     max_playlist_len: NonZeroUsize,
+    early: Early<'_>,
 ) -> Result<Found, String> {
     let link = match query {
         QueryType::Link(url) => link_source(url),
@@ -203,7 +211,8 @@ pub async fn resolve(
             .await
             .map_err(|err| err.to_string()),
         SourceKind::Soundcloud => {
-            soundcloud::resolve(&sources.youtube.yt_dlp_path, query, kind, max_playlist_len)
+            let yt_dlp = &sources.youtube.yt_dlp_path;
+            soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
                 .await
                 .map_err(|err| err.to_string())
         }

@@ -35,7 +35,7 @@ use lookups::Pending;
 use settings::Reload;
 use tokio::{
     sync::{Semaphore, mpsc, watch},
-    task::{AbortHandle, JoinSet},
+    task::{AbortHandle, Id, JoinSet},
     time::{Instant, sleep_until},
 };
 
@@ -61,6 +61,11 @@ pub struct Bot {
     lookups: JoinSet<Result<Found, String>>,
     /// The lookups in the order of the commands, a finished one waits for those before it.
     pending: VecDeque<Pending>,
+    /// The parts a long lookup has ready before it ends, by the ID of its task. Unbounded:
+    /// a lookup sends a few parts and must not wait for the bot.
+    early_parts: mpsc::UnboundedReceiver<(Id, Found)>,
+    /// Given to every lookup of `!song add`, for `early_parts`.
+    early_sender: mpsc::UnboundedSender<(Id, Found)>,
     /// Lets `sources.max_parallel_lookups` lookups run at once, the others wait in order.
     lookup_slots: Arc<Semaphore>,
     /// From the client: chat messages with commands.
@@ -114,6 +119,7 @@ impl Bot {
         location: ConfigLocation,
     ) -> Self {
         let current = Arc::clone(&config.borrow());
+        let (early_sender, early_parts) = mpsc::unbounded_channel();
         let mut bot = Self {
             player: Player::new(control, launcher, Arc::clone(&current)),
             events: Events::new(&current.events, Instant::now()),
@@ -124,6 +130,8 @@ impl Bot {
             queue_waits_for_welcome: false,
             lookups: JoinSet::new(),
             pending: VecDeque::new(),
+            early_parts,
+            early_sender,
             lookup_slots: Arc::new(Semaphore::new(current.sources.max_parallel_lookups.get())),
             teamspeak_events,
             client_events,
@@ -153,6 +161,8 @@ impl Bot {
                 Some(event) = self.client_events.recv() => self.client_event(event),
                 ended = self.player.ended() => self.finished(ended),
                 Some(joined) = self.lookups.join_next_with_id() => self.lookup_done(joined),
+                // Never `None`, the bot keeps a sender.
+                Some((task, found)) = self.early_parts.recv() => self.lookup_part(task, found),
                 Some(joined) = self.sound_lookups.join_next_with_id() => self.sound_found(joined),
                 // SIGHUP has nobody to answer, the result goes to the log. It waits in the
                 // channel while a reload or a set runs, see `config_busy`.
