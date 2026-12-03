@@ -82,10 +82,13 @@ pub(super) enum RunError<E> {
     Timeout,
     /// A reason the source recognised in the error output, see `output`.
     Known(E),
-    /// `stderr` is redacted, it may go to the log.
+    /// `stderr` is redacted, it may go to the log. `stdout` is what it printed before it
+    /// failed: a run of several targets, or a playlist with an entry it could not read,
+    /// still prints the others.
     Failed {
         status: ExitStatus,
         stderr: String,
+        stdout: Vec<u8>,
     },
 }
 
@@ -118,12 +121,12 @@ impl YtDlp {
         self.proxy = Some(proxy.clone());
     }
 
-    /// Runs it to the end and returns what it printed. The process is stopped when this
-    /// is dropped: on timeout or when the task of the lookup is aborted. `recognised`
-    /// finds a reason in the error output that the chat can be told as it is.
+    /// Runs it to the end on `targets` and returns what it printed. The process is
+    /// stopped when this is dropped: on timeout or when the task of the lookup is aborted.
+    /// `recognised` finds a reason in the error output that the chat can be told as it is.
     pub(super) async fn output<E>(
         self,
-        target: &str,
+        targets: &[&str],
         timeout: Duration,
         recognised: fn(&str) -> Option<E>,
     ) -> Result<Vec<u8>, RunError<E>> {
@@ -134,7 +137,7 @@ impl YtDlp {
         } = self;
         command
             .arg("--")
-            .arg(target)
+            .args(targets)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -160,7 +163,11 @@ impl YtDlp {
             }
             None => {
                 warn!("yt-dlp lookup failed with {status}: {stderr}");
-                Err(RunError::Failed { status, stderr })
+                Err(RunError::Failed {
+                    status,
+                    stderr,
+                    stdout: output.stdout,
+                })
             }
         }
     }
