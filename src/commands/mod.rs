@@ -23,7 +23,8 @@ const QUEUE_COMMANDS: &str = "!queue show|remove|clear|help";
 const BOT_COMMANDS: &str = "!bot summon|volume|ping|config|help";
 const CONFIG_COMMANDS: &str = "!bot config list|get|set|reload|help";
 
-const ADD_USAGE: &str = "!song add [--track|--album|--playlist] [--source <name>] <link | phrase>";
+const ADD_USAGE: &str =
+    "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
 const VOLUME_USAGE: &str = "!bot volume [0-100]";
 const SHOW_USAGE: &str = "!queue show|display [page]";
 const REMOVE_USAGE: &str = "!queue remove <number>|last";
@@ -42,7 +43,7 @@ Available commands:
 // One line per command, well under the 1024 character limit of a TeamSpeak message.
 const SONG_HELP: &str = "\
 Available commands:
-!song add [--track|--album|--playlist] [--source <name>] <link | phrase> - add to the queue
+!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase> - add to the queue
 !song pause|stop - pause the current song
 !song resume - continue playing
 !song next|skip - skip to the next song
@@ -50,7 +51,7 @@ Available commands:
 !song add --help - more about adding";
 
 const ADD_HELP: &str = "\
-usage: !song add [--track|--album|--playlist] [--source <name>] <link | phrase>
+usage: !song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>
 A link plays what it points to and takes no flags, a phrase is searched.
 --source tidal|spotify|youtube|soundcloud|local - where to search, default from the config
 --track|--album|--playlist - what a phrase looks for, default --track";
@@ -81,13 +82,13 @@ pub enum Command {
     Ping,
     /// `!help`, a bare prefix, or `help` / `--help` after it. The text is the chat reply.
     Help(&'static str),
-    /// `!song add [flags] <link | phrase>`.
+    /// `!song add <link>`, or `!song add [flags] <phrase>`.
     Add {
         /// A link or a search phrase, `sources` decides which.
         query: QueryType,
-        /// `None` means `sources.default` from the config.
+        /// Always `None` for a link. For a phrase `None` means `sources.default`.
         source: Option<SourceKind>,
-        /// Ignored for links, they carry their own type.
+        /// Always the default for a link, it carries its own type.
         kind: SearchKind,
     },
     /// `!song pause`, `!song stop`.
@@ -233,15 +234,31 @@ fn parse_add(mut words: &[&str]) -> CommandResult {
     if text.is_empty() {
         return Err(CommandError::Usage(ADD_USAGE));
     }
-    let query = parse_query(text);
-    if matches!(query, QueryType::Link(_)) && (source.is_some() || kind.is_some()) {
+    if flag_after_link(words) {
         return Err(CommandError::FlagsWithLink);
     }
-    Ok(Command::Add {
-        query,
-        source,
-        kind: kind.unwrap_or_default(),
-    })
+    match parse_query(text) {
+        QueryType::Link(_) if source.is_some() || kind.is_some() => {
+            Err(CommandError::FlagsWithLink)
+        }
+        query => Ok(Command::Add {
+            query,
+            source,
+            kind: kind.unwrap_or_default(),
+        }),
+    }
+}
+
+/// A link followed by a flag. The whole text would be searched as a phrase, flag and all.
+fn flag_after_link(words: &[&str]) -> bool {
+    let Some(flag) = words.iter().position(|word| word.starts_with("--")) else {
+        return false;
+    };
+    let before = words[..flag].join(" ");
+    matches!(
+        parse_query(strip_bbcode(&before).trim()),
+        QueryType::Link(_)
+    )
 }
 
 /// Removes the `[URL]` tag that TeamSpeak 3 puts around a link filling the whole text.

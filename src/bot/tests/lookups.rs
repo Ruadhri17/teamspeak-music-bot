@@ -225,7 +225,7 @@ async fn a_link_with_a_flag_is_refused_before_a_lookup() {
         h.send("!song add --source local https://www.youtube.com/watch?v=aaaaaaaaaaa"),
         reply("flags are only for search phrases, add a link without them")
     );
-    assert!(h.is_idle());
+    assert!(h.bot.pending.is_empty());
 }
 
 #[tokio::test]

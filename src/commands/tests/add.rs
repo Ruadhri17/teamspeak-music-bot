@@ -80,9 +80,25 @@ fn a_link_takes_no_flags() {
         "!song add --album https://www.youtube.com/playlist?list=PL1234567890",
         "!song add --playlist youtu.be/5NV6Rdv1a3I",
         "!song add --source local --track https://example.com/song",
+        "!song add --track [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL]",
+        "!song add https://youtu.be/5NV6Rdv1a3I --album",
+        "!song add [URL]https://youtu.be/5NV6Rdv1a3I[/URL] --playlist",
+        "!song add [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL] --source youtube",
     ] {
         assert_eq!(err(text), CommandError::FlagsWithLink, "{text}");
     }
+}
+
+#[test]
+fn a_path_after_the_local_source_is_not_a_link() {
+    assert_eq!(
+        ok("!song add --source local albums/discovery/one.mp3"),
+        add(
+            "albums/discovery/one.mp3",
+            Some(SourceKind::Local),
+            SearchKind::Track
+        )
+    );
 }
 
 #[test]
@@ -205,7 +221,7 @@ fn flags_after_the_phrase_are_part_of_it() {
 #[test]
 fn missing_query() {
     let usage = CommandError::Usage(
-        "!song add [--track|--album|--playlist] [--source <name>] <link | phrase>",
+        "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
     );
     assert_eq!(err("!song add"), usage);
     assert_eq!(err("!song add --album"), usage);
@@ -215,7 +231,7 @@ fn missing_query() {
 #[test]
 fn empty_url_tag_is_missing_query() {
     let usage = CommandError::Usage(
-        "!song add [--track|--album|--playlist] [--source <name>] <link | phrase>",
+        "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
     );
     assert_eq!(err("!song add [URL][/URL]"), usage);
     assert_eq!(err("!song add [URL=]text[/URL]"), usage);

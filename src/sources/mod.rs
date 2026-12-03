@@ -181,9 +181,8 @@ pub fn lookup_changed(old: &SourcesConfig, new: &SourcesConfig, url: &Url) -> bo
 }
 
 /// Turns a query into a track, or the tracks of an album or a playlist, at most
-/// `max_playlist_len` of them. The source is `source` (`--source`), else the service of
-/// a link, else `sources.default`: the default is for search phrases, a link says where
-/// it is from. `Err` is safe to show on the chat.
+/// `max_playlist_len` of them. A link goes to its service, a phrase to `source`
+/// (`--source`). Without either, `sources.default`. `Err` is safe to show on the chat.
 pub async fn resolve(
     sources: &SourcesConfig,
     query: &QueryType,
@@ -191,11 +190,11 @@ pub async fn resolve(
     source: Option<SourceKind>,
     max_playlist_len: NonZeroUsize,
 ) -> Result<Found, String> {
-    let link = match query {
+    let source = match query {
         QueryType::Link(url) => link_source(url),
-        QueryType::Phrase(_) => None,
+        QueryType::Phrase(_) => source,
     };
-    match source.or(link).unwrap_or(sources.default) {
+    match source.unwrap_or(sources.default) {
         SourceKind::Tidal | SourceKind::Spotify => {
             Err("this source is not supported yet".to_string())
         }
