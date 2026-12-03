@@ -154,21 +154,25 @@ impl Bot {
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
     /// audio launcher and the log through the channel. Only the sounds of events that
-    /// changed are prepared again, the others stay ready. A change of `sources` also looks
-    /// up again the links whose lookup failed, the cause may be fixed now.
+    /// changed are prepared again, the others stay ready. A change of what a link's lookup
+    /// runs with looks up again the links not found yet: a failed lookup may work now, one
+    /// in progress runs with the old settings.
     pub(super) fn apply_config(&mut self, config: Config) {
         let old = self.config();
         let config = Arc::new(config);
         self.player.apply_config(&config);
         self.events.apply_config(&config.events);
         self.config.send_replace(Arc::clone(&config));
-        let sources_changed = old.sources != config.sources;
+        // Sounds are links of YouTube or SoundCloud, both run what `sources.youtube` sets.
+        // The other settings of `sources` (the default, the playlist limit) do not apply to
+        // a sound, which is always one track of the service of its link.
+        let lookup_changed = old.sources.youtube != config.sources.youtube;
         for trigger in Trigger::ALL {
             let sound = &config.events.event(trigger).sound;
             let changed = *sound != old.events.event(trigger).sound;
-            let failed_link =
+            let not_found =
                 matches!(sound, Some(Sound::Link(_))) && !self.sounds.contains_key(&trigger);
-            if changed || (sources_changed && failed_link) {
+            if changed || (lookup_changed && not_found) {
                 self.prepare_sound(trigger);
             }
         }
