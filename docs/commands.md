@@ -108,11 +108,12 @@ YouTube links:
 SoundCloud links:
 
 - `soundcloud.com/<artist>/<track>` adds one track.
-- `soundcloud.com/<artist>/sets/<name>` adds the whole album or playlist, with the same limit of songs as on YouTube.
-- Short links from the SoundCloud app (`on.soundcloud.com/...`) work too.
+- `soundcloud.com/<artist>/sets/<name>` adds the whole album or playlist, with the same limit of songs as on YouTube. Tracks of the set that SoundCloud does not give out (deleted or private ones) are skipped, and the bot says how many songs it added, e.g. `added 2 of 3 songs from ...`.
+- Short links from the SoundCloud app (`on.soundcloud.com/...`) work too, when they lead to a track or a set. A short link to a profile is refused like the profile itself.
 - Private links (with a secret token, `.../s-...`) are refused. Links to a profile or another page of the site (`soundcloud.com/<artist>`, `/discover`, ...) are refused too, they are not a track or a set.
-- Tracks for SoundCloud Go+ subscribers only offer a **30-second preview**. The bot refuses such a track (`only a 30-second preview of this track is available`) and leaves it out of a set.
-- Tracks the artist made unavailable in the bot's country are refused (`this track is not available in the bot's country`).
+- Tracks for SoundCloud Go+ subscribers only offer a **30-second preview**. The bot refuses such a track (`only a 30-second preview of this track is available`) and leaves it out of a set and of search results. A track that is really 30 seconds long plays.
+- Tracks the artist made unavailable in the bot's country are refused (`this track is not available in the bot's country`). In a set the bot finds out only when the track's turn comes: it says so and plays the next one.
+- Tracks without a stream the bot can play, for example with only the original upload, are refused (`SoundCloud offers no stream of this track the bot can play`).
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
