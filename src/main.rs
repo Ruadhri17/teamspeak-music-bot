@@ -58,7 +58,7 @@ async fn main() -> anyhow::Result<()> {
 fn use_proxy(config: &mut Config, secrets: &Secrets) {
     config.sources.youtube.proxy = secrets.youtube.proxy.clone();
     if let Some(proxy) = &config.sources.youtube.proxy {
-        info!("yt-dlp goes through the proxy {}", proxy.redacted());
+        info!("YouTube goes through the proxy {}", proxy.redacted());
     }
 }
 
@@ -75,7 +75,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         if name == "ffmpeg" && ffmpeg_too_old(&version) {
             warn!(
                 "ffmpeg {version} is too old: local files and the sounds of events need \
-                 ffmpeg {MIN_FFMPEG_MAJOR}.0 or newer, YouTube works"
+                 ffmpeg {MIN_FFMPEG_MAJOR}.0 or newer, YouTube and SoundCloud work"
             );
         }
     }
