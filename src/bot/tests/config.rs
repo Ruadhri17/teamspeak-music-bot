@@ -383,9 +383,26 @@ async fn a_lookup_in_progress_stays_when_settings_it_does_not_use_change() {
     write(&h, |config| {
         config.sources.max_playlist_len = 7.try_into().unwrap();
         config.sources.default = SourceKind::Local;
+        let client = config.sources.youtube.player_clients[0].clone();
+        config.sources.youtube.player_clients.push(client);
     });
     reload(&mut h).await;
     assert_eq!(h.bot.sound_tasks[&Trigger::Party].id(), party);
+}
+
+#[tokio::test]
+async fn a_youtube_lookup_in_progress_starts_again_with_new_clients() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let mut h = Harness::with_config(|config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let party = h.bot.sound_tasks[&Trigger::Party].id();
+    write(&h, |config| {
+        let client = config.sources.youtube.player_clients[0].clone();
+        config.sources.youtube.player_clients.push(client);
+    });
+    reload(&mut h).await;
+    assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), party);
 }
 
 #[tokio::test]

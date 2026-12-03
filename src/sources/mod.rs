@@ -5,6 +5,7 @@
 //!   the `Location` of a track. A closed set of sources, so a `match`, not a trait.
 //! - `parse_query`: link or search phrase, links checked against each source allow-list of hosts
 //! - `link_source`: the source a link belongs to, chosen by its host
+//! - `lookup_changed`: whether a new config changes how a link is looked up
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
 //! - `yt_dlp`: the runner of YouTube and SoundCloud
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
@@ -165,6 +166,17 @@ pub fn link_source(url: &Url) -> Option<SourceKind> {
         Some(SourceKind::Soundcloud)
     } else {
         None
+    }
+}
+
+/// Whether looking up the link `url` runs with other settings under `new` than under
+/// `old`, see `resolve`. YouTube runs `yt-dlp` with all its settings, SoundCloud only
+/// takes its path. A link of no known host is refused before anything runs.
+pub fn lookup_changed(old: &SourcesConfig, new: &SourcesConfig, url: &Url) -> bool {
+    match link_source(url) {
+        Some(SourceKind::Youtube) => old.youtube != new.youtube,
+        Some(SourceKind::Soundcloud) => old.youtube.yt_dlp_path != new.youtube.yt_dlp_path,
+        _ => false,
     }
 }
 
