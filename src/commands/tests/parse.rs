@@ -86,6 +86,7 @@ fn error_messages_are_ascii_and_short() {
         err("!song add --source tidal --source youtube x"),
         err("!song add --album --playlist x"),
         err("!song add --source deezer x"),
+        err("!song add --album https://youtu.be/5NV6Rdv1a3I"),
         err("!queue remove abc"),
         err("!sond add x"),
     ];

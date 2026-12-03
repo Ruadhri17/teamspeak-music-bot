@@ -28,6 +28,10 @@ pub enum CommandError {
     #[error("use only one of --track, --album, --playlist")]
     ConflictingKinds,
 
+    /// A link says where it is from and what it points to, a flag could only disagree.
+    #[error("flags are only for search phrases, add a link without them")]
+    FlagsWithLink,
+
     #[error("unknown source {}, try: tidal, spotify, youtube, soundcloud, local", chat::escape(.0))]
     UnknownSource(String),
 

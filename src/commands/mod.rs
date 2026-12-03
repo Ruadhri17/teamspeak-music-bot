@@ -51,7 +51,7 @@ Available commands:
 
 const ADD_HELP: &str = "\
 usage: !song add [--track|--album|--playlist] [--source <name>] <link | phrase>
-A link plays what it points to, a phrase is searched.
+A link plays what it points to and takes no flags, a phrase is searched.
 --source tidal|spotify|youtube|soundcloud|local - where to search, default from the config
 --track|--album|--playlist - what a phrase looks for, default --track";
 
@@ -233,8 +233,12 @@ fn parse_add(mut words: &[&str]) -> CommandResult {
     if text.is_empty() {
         return Err(CommandError::Usage(ADD_USAGE));
     }
+    let query = parse_query(text);
+    if matches!(query, QueryType::Link(_)) && (source.is_some() || kind.is_some()) {
+        return Err(CommandError::FlagsWithLink);
+    }
     Ok(Command::Add {
-        query: parse_query(text),
+        query,
         source,
         kind: kind.unwrap_or_default(),
     })
