@@ -10,7 +10,11 @@ use super::{
     harness::{Harness, on_channel},
     lookups::{is_running, wait_for},
 };
-use crate::sources::Found;
+use crate::{
+    config::{Destination, Event, Sound},
+    events::{Action, Trigger},
+    sources::Found,
+};
 
 const SCRIPT: &str = r#"
 for arg; do target=$arg; done
@@ -26,6 +30,7 @@ case "$*" in
         echo $$ > "$dir/rest.pid"
         wait_for go
         if [ -e "$dir/fail" ]; then echo "ERROR: [soundcloud] 11: HTTP Error 404: Not Found" >&2; exit 1; fi
+        if [ -e "$dir/fail_once" ] && [ ! -e "$dir/failed" ]; then touch "$dir/failed"; echo "ERROR: [soundcloud] 11: HTTP Error 503" >&2; exit 1; fi
         for i in 11 12 13 14 15 16 17 18 19 20; do track $i; done
         set_line ;;
     *)
@@ -217,4 +222,36 @@ async fn a_stopped_lookup_does_not_hold_back_a_part_of_another() {
     assert_eq!(h.playing(), Some("t1"));
     release(&h, "go");
     h.settle().await;
+}
+
+#[tokio::test]
+async fn a_later_part_is_tried_again_once() {
+    let mut h = Harness::with_yt_dlp(SCRIPT);
+    release(&h, "fail_once");
+    release(&h, "go");
+    assert_eq!(
+        h.add_outbox(SET).await,
+        on_channel("added 20 songs from Mix")
+    );
+    assert_eq!(h.queued().len(), 19);
+}
+
+#[tokio::test]
+async fn a_later_part_does_not_end_a_goodbye() {
+    let mut h = Harness::with_yt_dlp_in(SCRIPT, |config, dir| {
+        config.events.on_alone = Event {
+            delay: Duration::from_secs(60),
+            sound: Some(Sound::File(dir.join("bye.wav"))),
+            move_to: Some(Destination::Home),
+            ..Event::default()
+        };
+    });
+    assert_eq!(h.send(SET), None);
+    h.next_part().await;
+    assert_eq!(h.playing(), Some("t1"));
+    h.run(&[Action::Run(Trigger::Alone)]);
+    assert_eq!(h.sound(), Some("bye.wav"));
+    release(&h, "go");
+    h.settle().await;
+    assert_eq!(h.sound(), Some("bye.wav"));
 }

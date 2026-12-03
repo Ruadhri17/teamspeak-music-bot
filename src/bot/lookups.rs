@@ -169,6 +169,7 @@ impl Bot {
 
     /// Queues the tracks of one part of a lookup.
     fn enqueue_found(&mut self, queued: &mut Queued, Found { tracks, playlist }: Found) {
+        let first = queued.found == 0;
         queued.found += tracks.len();
         if queued.full.is_some() {
             return;
@@ -180,8 +181,11 @@ impl Bot {
             queued.playlist = playlist;
         }
         self.report();
-        // During a goodbye the tracks only queued, they end it now.
-        self.end_goodbye();
+        // During a goodbye the tracks only queued, the first ones of a command end it now.
+        // Later parts of a long lookup belong to a command given before the goodbye.
+        if first {
+            self.end_goodbye();
+        }
     }
 }
 
