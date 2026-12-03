@@ -5,6 +5,8 @@
 //!   takes one (see `STREAM_FORMAT`). A single track is read with its formats, only they
 //!   tell a preview from a track that is 30 s long, and a geo block from a track that
 //!   plays. A set is read without them, see `set`.
+//! - A track whose stream is encrypted (DRM) is refused, the bot does not get around it.
+//!   Many label tracks are, the whole track or its preview.
 //! - The search of `yt-dlp` finds only tracks, an album or a playlist is added by its link.
 //! - A set is read with the details of each track (about 0.35 s per track), its entries
 //!   in a quick run have no titles.
@@ -23,7 +25,7 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, StreamSpec, YtDlp};
+use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, Printed, RunError, StreamSpec, YtDlp};
 use crate::{
     audio::AudioInput,
     process::Stopper,
@@ -83,7 +85,8 @@ const ORIGINAL_FORMAT: &str = "download";
 /// What the id of a preview format holds, see `STREAM_FORMAT`.
 const PREVIEW_FORMAT: &str = "preview";
 /// Only the details of a track, no request for the stream of each format. It also turns
-/// a geo block into a warning, so a run with it never tells one.
+/// a geo block and DRM into a warning, so a run with it never fails on one. Only the DRM
+/// one names its track, see `drm_protected`.
 const NO_FORMATS: [&str; 3] = [
     "--ignore-no-formats-error",
     "--extractor-args",
@@ -102,6 +105,8 @@ pub(super) const TRACK_LINE: &str =
 /// A track with its formats, see `Line::Checked`.
 pub(super) const CHECKED_LINE: &str =
     r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "formats": %(formats.:.format_id)j}"#;
+/// What `yt-dlp` says of a track with only encrypted streams, in lowercase.
+const DRM_REASON: &str = "this video is drm protected";
 
 /// Never contains the rejected text, the message may go to the chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -226,6 +231,9 @@ pub enum SoundcloudError {
     NoStream,
     #[error("this track is not available in the bot's country")]
     GeoBlocked,
+    /// Only encrypted streams.
+    #[error("this track is protected by DRM, the bot cannot play it")]
+    Drm,
 }
 
 /// Finds the track or the tracks of a set, at most `max_playlist_len` of them. `kind`
@@ -297,6 +305,7 @@ async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
             Err(
                 err @ (SoundcloudError::Preview
                 | SoundcloudError::NoStream
+                | SoundcloudError::Drm
                 | SoundcloudError::GeoBlocked
                 | SoundcloudError::Failed { .. }),
             ) => {
@@ -396,7 +405,10 @@ async fn set(
 /// worth a look.
 fn left_out(target: &str, first: usize, last: usize, err: &SoundcloudError) {
     match err {
-        SoundcloudError::Preview | SoundcloudError::NoStream | SoundcloudError::NoResults => {
+        SoundcloudError::Preview
+        | SoundcloudError::NoStream
+        | SoundcloudError::Drm
+        | SoundcloudError::NoResults => {
             debug!("tracks {first} to {last} of {target} have nothing to play: {err}");
         }
         _ => warn!("tracks {first} to {last} of {target} are left out: {err:?}"),
@@ -415,8 +427,9 @@ fn ended(sent: Option<Playlist>, err: SoundcloudError) -> Result<Found, Soundclo
 
 /// `len` tracks of a set from `first` on, without their formats: reading them takes a
 /// request per format and track. So a geo-blocked track of a set is only told when it
-/// plays. A track `yt-dlp` could not read is left out. The output of the run that checks
-/// the tracks of the length of a preview comes with them, see `Set::finish`.
+/// plays, a DRM one is told by a warning. A track `yt-dlp` could not read is left out.
+/// The output of the run that checks the tracks of the length of a preview comes with
+/// them, see `Set::finish`.
 async fn read_part(
     yt_dlp: &Path,
     target: &str,
@@ -424,20 +437,27 @@ async fn read_part(
     len: NonZeroUsize,
 ) -> Result<(Set, Vec<u8>), SoundcloudError> {
     let last = first + len.get() - 1;
-    let mut run = YtDlp::new(yt_dlp);
+    let mut run = YtDlp::with_warnings(yt_dlp);
     run.command
         .args(NO_FORMATS)
         .args(PRINTING)
         .args(["--print", SET_LINE, "--print", TRACK_LINE])
         .arg("--playlist-items")
         .arg(format!("{first}:{last}"));
-    let lines = match run.output(&[target], per_track(len), no_reason).await {
-        Ok(lines) => lines,
+    let printed = match run
+        .output_with_warnings(&[target], per_track(len), no_reason)
+        .await
+    {
+        Ok(printed) => printed,
         // A track it could not read has no line, the others are there.
-        Err(RunError::Failed { stdout, .. }) if !stdout.is_empty() => stdout,
+        Err(RunError::Failed { stdout, stderr, .. }) if !stdout.is_empty() => Printed {
+            stdout,
+            warnings: stderr,
+        },
         Err(err) => return Err(err.into()),
     };
-    let set = parse_set(&lines)?;
+    let mut set = parse_set(&printed.stdout)?;
+    set.protected = drm_protected(&printed.warnings);
     let doubtful = set.doubtful();
     let Some(len) = NonZeroUsize::new(doubtful.len()) else {
         return Ok((set, Vec::new()));
@@ -482,6 +502,8 @@ fn recognised(stderr: &str) -> Option<SoundcloudError> {
     let stderr = stderr.to_ascii_lowercase();
     if is_geo_blocked(&stderr) {
         Some(SoundcloudError::GeoBlocked)
+    } else if stderr.contains(DRM_REASON) {
+        Some(SoundcloudError::Drm)
     } else if has_no_stream(&stderr) {
         Some(SoundcloudError::NoStream)
     } else {
@@ -494,16 +516,30 @@ fn is_geo_blocked(stderr: &str) -> bool {
     stderr.contains("not available from your location")
 }
 
-/// What `yt-dlp` says when a track has no format (a DRM one is left out) or
-/// `STREAM_FORMAT` leaves none. `stderr` is in lowercase.
+/// What `yt-dlp` says when a track has no format or `STREAM_FORMAT` leaves none.
+/// `stderr` is in lowercase.
 fn has_no_stream(stderr: &str) -> bool {
     [
         "requested format is not available",
         "no video formats found",
-        "drm protected",
     ]
     .iter()
     .any(|reason| stderr.contains(reason))
+}
+
+/// The ids of the tracks that the warnings of a run call DRM protected, from lines like
+/// `WARNING: [soundcloud] 123: This video is DRM protected`. A line without a valid id
+/// counts for no track.
+pub(super) fn drm_protected(warnings: &str) -> HashSet<String> {
+    warnings
+        .lines()
+        .filter_map(|line| {
+            let (_, named) = line.split_once("] ")?;
+            let (id, reason) = named.split_once(": ")?;
+            let protected = reason.to_ascii_lowercase().starts_with(DRM_REASON);
+            (protected && id.parse::<TrackId>().is_ok()).then(|| id.to_owned())
+        })
+        .collect()
 }
 
 /// A search from a quick run (`--dump-single-json`), told apart by `_type`. Any other
@@ -651,6 +687,7 @@ pub(super) fn parse_set(output: &[u8]) -> Result<Set, SoundcloudError> {
         title: String::new(),
         total: None,
         entries: Vec::new(),
+        protected: HashSet::new(),
     };
     for line in lines(output) {
         match line? {
@@ -670,23 +707,27 @@ pub(super) struct Set {
     title: String,
     total: Option<usize>,
     entries: Vec<Entry>,
+    /// The ids of the tracks the run warned are DRM protected, see `drm_protected`.
+    pub(super) protected: HashSet<String>,
 }
 
 impl Set {
-    /// The tracks to read with their formats before they are added.
+    /// The tracks to read with their formats before they are added. A DRM one is left
+    /// out without it.
     pub(super) fn doubtful(&self) -> Vec<String> {
         let mut seen = HashSet::new();
         self.entries
             .iter()
+            .filter(|entry| !self.protected.contains(&entry.id))
             .filter(|entry| entry.may_be_preview() && seen.insert(entry.id.as_str()))
             .filter_map(|entry| entry.id.parse::<TrackId>().ok())
             .map(TrackId::url)
             .collect()
     }
 
-    /// The tracks in order, without the doubtful ones that `checked` (the lines of a run
-    /// with `CHECKED_LINE`) does not show playable. A track missing from it could not be
-    /// read.
+    /// The tracks in order, without the DRM ones and the doubtful ones that `checked`
+    /// (the lines of a run with `CHECKED_LINE`) does not show playable. A track missing
+    /// from it could not be read.
     pub(super) fn finish(self, checked: &[u8]) -> Result<Found, SoundcloudError> {
         let mut by_id = HashMap::new();
         for line in lines(checked) {
@@ -701,6 +742,10 @@ impl Set {
         let mut refused = None;
         let mut tracks = Vec::with_capacity(read);
         for entry in self.entries {
+            if self.protected.contains(&entry.id) {
+                refused.get_or_insert(SoundcloudError::Drm);
+                continue;
+            }
             if entry.may_be_preview() {
                 // A set may hold a track more than once.
                 match by_id.get(&entry.id).map(Checked::playable) {
