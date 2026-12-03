@@ -7,7 +7,9 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::{
+    fs::Permissions,
     io::{self, Read},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, ChildStdout, ExitStatus, Stdio},
     sync::mpsc::{self as sync_mpsc, RecvTimeoutError},
@@ -177,8 +179,10 @@ impl YtDlp {
             cookies,
             proxy,
         } = self;
+        // Mode `0700`, the audio of the bot is no one else's: `tempfile` follows the umask.
         let workdir = tempfile::Builder::new()
             .prefix("tsmusic-yt-dlp-")
+            .permissions(Permissions::from_mode(0o700))
             .tempdir()?;
         let mut child = command
             .current_dir(workdir.path())
