@@ -76,7 +76,8 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 ### `!song add`
 
 ```text
-!song add [--track | --album | --playlist] [--source <source>] <link | search phrase>
+!song add <link>
+!song add [--track | --album | --playlist] [--source <source>] <search phrase>
 ```
 
 Examples:
@@ -94,7 +95,7 @@ Examples:
 !song add https://soundcloud.com/<artist>/sets/<name>
 ```
 
-**Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist` (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
+**Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist`, before or after it (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
 
 YouTube links:
 
