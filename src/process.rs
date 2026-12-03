@@ -208,32 +208,30 @@ impl TermOnDrop {
     ) -> io::Result<Collected> {
         let deadline = tokio::time::Instant::now() + total;
         let (child, mut stdout, mut stderr) = self.pipes();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out, mut err) = (Vec::with_capacity(8192), Vec::new());
         let (mut out_open, mut err_open) = (true, true);
-        let (mut out_chunk, mut err_chunk) = ([0; 8192], [0; 8192]);
         while out_open || err_open {
             let wake = deadline.min(tokio::time::Instant::now() + silence);
-            // `read` is cancel safe: a read that loses the race has taken nothing.
+            // `read_buf` is cancel safe: a read that loses the race has taken nothing.
             tokio::select! {
-                read = stdout.read(&mut out_chunk), if out_open => match read? {
-                    0 => out_open = false,
-                    read => out.extend_from_slice(&out_chunk[..read]),
-                },
-                read = stderr.read(&mut err_chunk), if err_open => match read? {
-                    0 => err_open = false,
-                    read => err.extend_from_slice(&err_chunk[..read]),
-                },
-                () = tokio::time::sleep_until(wake) => return Ok(Collected::Stopped { stdout: out }),
+                read = stdout.read_buf(&mut out), if out_open => out_open = read? > 0,
+                read = stderr.read_buf(&mut err), if err_open => err_open = read? > 0,
+                () = tokio::time::sleep_until(wake) => {
+                    return Ok(Collected::Stopped { stdout: out, stderr: err });
+                }
             }
         }
-        match tokio::time::timeout_at(deadline, child.wait()).await {
-            Ok(status) => Ok(Collected::Done(Output {
-                status: status?,
+        let Ok(status) = tokio::time::timeout_at(deadline, child.wait()).await else {
+            return Ok(Collected::Stopped {
                 stdout: out,
                 stderr: err,
-            })),
-            Err(_) => Ok(Collected::Stopped { stdout: out }),
-        }
+            });
+        };
+        Ok(Collected::Done(Output {
+            status: status?,
+            stdout: out,
+            stderr: err,
+        }))
     }
 
     fn pipes(&mut self) -> (&mut Child, ChildStdout, ChildStderr) {
@@ -253,6 +251,7 @@ pub enum Collected {
     Stopped {
         /// What it printed until then.
         stdout: Vec<u8>,
+        stderr: Vec<u8>,
     },
 }
 
@@ -414,6 +413,76 @@ while :; do sleep 0.05; done"#;
         child.wait().unwrap();
         stop(&mut child);
         assert_eq!(child.try_wait().unwrap().unwrap().code(), Some(3));
+    }
+
+    async fn collected_within(body: &str, total: u64, silence: u64) -> (Collected, Duration) {
+        let script = Script::new(body);
+        let mut child = TermOnDrop::new(
+            tokio::process::Command::from(script.command())
+                .spawn()
+                .unwrap(),
+        );
+        let started = Instant::now();
+        let collected = child
+            .output_within(Duration::from_millis(total), Duration::from_millis(silence))
+            .await
+            .unwrap();
+        (collected, started.elapsed())
+    }
+
+    #[tokio::test]
+    async fn output_within_collects_a_process_that_ends() {
+        let (collected, _) = collected_within("echo out; echo err >&2; exit 4", 5000, 5000).await;
+        let Collected::Done(output) = collected else {
+            panic!("{collected:?}");
+        };
+        assert_eq!(output.status.code(), Some(4));
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+    }
+
+    #[tokio::test]
+    async fn output_within_stops_a_silent_process_and_keeps_its_output() {
+        let (collected, elapsed) =
+            collected_within("echo out; echo err >&2; exec sleep 30", 10_000, 200).await;
+        let Collected::Stopped { stdout, stderr } = collected else {
+            panic!("{collected:?}");
+        };
+        assert_eq!(stdout, b"out\n");
+        assert_eq!(stderr, b"err\n");
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn output_within_takes_errors_as_progress() {
+        let (collected, _) = collected_within(
+            "for i in 1 2 3 4 5 6; do sleep 0.1; echo $i >&2; done; echo done",
+            10_000,
+            300,
+        )
+        .await;
+        assert!(matches!(collected, Collected::Done(_)), "{collected:?}");
+    }
+
+    #[tokio::test]
+    async fn output_within_stops_a_process_that_never_falls_silent_when_its_time_is_up() {
+        let (collected, elapsed) =
+            collected_within("while :; do echo x; sleep 0.05; done", 400, 300).await;
+        assert!(
+            matches!(collected, Collected::Stopped { .. }),
+            "{collected:?}"
+        );
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+    }
+
+    #[tokio::test]
+    async fn output_within_stops_a_process_that_closed_its_output_but_runs_on() {
+        let (collected, elapsed) = collected_within("exec >&- 2>&-; sleep 30", 400, 300).await;
+        assert!(
+            matches!(collected, Collected::Stopped { .. }),
+            "{collected:?}"
+        );
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
     }
 
     #[tokio::test]

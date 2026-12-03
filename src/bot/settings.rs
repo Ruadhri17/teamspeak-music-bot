@@ -167,14 +167,14 @@ impl Bot {
         for trigger in Trigger::ALL {
             let sound = &config.events.event(trigger).sound;
             let changed = *sound != old.events.event(trigger).sound;
-            let looked_up_again = match sound {
+            let lookup_changed = match sound {
                 Some(Sound::Link(url)) => {
-                    !self.sounds.contains_key(&trigger)
-                        && sources::lookup_changed(&old.sources, &config.sources, url)
+                    sources::lookup_changed(&old.sources, &config.sources, url)
                 }
-                _ => false,
+                Some(Sound::File(_)) | None => false,
             };
-            if changed || looked_up_again {
+            let not_found = !self.sounds.contains_key(&trigger);
+            if changed || (lookup_changed && not_found) {
                 self.prepare_sound(trigger);
             }
         }
