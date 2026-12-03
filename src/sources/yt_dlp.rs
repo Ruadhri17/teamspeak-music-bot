@@ -51,6 +51,7 @@ impl Limits {
         }
     }
 }
+
 /// Seconds `yt-dlp` waits for a silent connection while streaming before it gives up,
 /// so a stalled stream ends (and is retried or fails) instead of playing silence forever.
 const STREAM_SOCKET_TIMEOUT: &str = "20";
@@ -177,19 +178,16 @@ impl YtDlp {
             .stderr(Stdio::piped());
         let mut child = TermOnDrop::new(Command::from(command).spawn().map_err(RunError::Spawn)?);
 
-        let output = match child
+        let collected = child
             .output_within(limits.total, limits.silence)
             .await
-            .map_err(RunError::Spawn)?
-        {
+            .map_err(RunError::Spawn)?;
+        let output = match collected {
             Collected::Done(output) => output,
-            Collected::Stopped { mut stdout } => {
-                // The last line may be cut in the middle.
-                let whole = stdout
-                    .iter()
-                    .rposition(|&byte| byte == b'\n')
-                    .map_or(0, |end| end + 1);
-                stdout.truncate(whole);
+            Collected::Stopped { mut stdout, stderr } => {
+                let stderr = redact(proxy.as_ref(), String::from_utf8_lossy(&stderr).trim());
+                debug!("yt-dlp lookup took too long, its errors so far: {stderr}");
+                keep_whole_lines(&mut stdout);
                 return Err(RunError::Timeout { stdout });
             }
         };
@@ -467,4 +465,13 @@ impl Drop for Running {
         // Stops `yt-dlp` if the track was skipped and reaps it to avoid a zombie process.
         process::stop(&mut self.child);
     }
+}
+
+/// Drops a last line that was cut in the middle.
+fn keep_whole_lines(output: &mut Vec<u8>) {
+    let whole = output
+        .iter()
+        .rposition(|&byte| byte == b'\n')
+        .map_or(0, |end| end + 1);
+    output.truncate(whole);
 }

@@ -176,7 +176,7 @@ pub fn lookup_changed(old: &SourcesConfig, new: &SourcesConfig, url: &Url) -> bo
     match link_source(url) {
         Some(SourceKind::Youtube) => old.youtube != new.youtube,
         Some(SourceKind::Soundcloud) => old.youtube.yt_dlp_path != new.youtube.yt_dlp_path,
-        _ => false,
+        Some(SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local) | None => false,
     }
 }
 
