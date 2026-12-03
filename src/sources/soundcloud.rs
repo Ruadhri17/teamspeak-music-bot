@@ -327,8 +327,8 @@ fn with_formats(yt_dlp: &Path) -> YtDlp {
 /// The tracks of a set in order, at most `limit` of them. With `early` they are read in
 /// parts: a part goes to `early` as soon as it is read when more follow, the last one is
 /// returned. A part with nothing to play does not end the set, the set is refused only
-/// when no part has a track. A part that cannot be read ends the set with its error, the
-/// bot tells it with what went out before.
+/// when no part has a track. A later part that cannot be read is tried once more, then
+/// ends the set with its error, the bot tells it with what went out before.
 async fn set(
     yt_dlp: &Path,
     target: &str,
@@ -346,10 +346,18 @@ async fn set(
     loop {
         let last = limit.get().min(first.saturating_add(size - 1));
         let len = NonZeroUsize::new(last + 1 - first).expect("a part holds at least one track");
-        let (part, checked) = match read_part(yt_dlp, target, first, len).await {
+        let read = match read_part(yt_dlp, target, first, len).await {
+            // A passing failure of a later part would cut the set short, it is tried again.
+            Err(err) if first > 1 => {
+                warn!("reading tracks {first} to {last} of {target} failed, trying again: {err}");
+                read_part(yt_dlp, target, first, len).await
+            }
+            read => read,
+        };
+        let (part, checked) = match read {
             Ok(read) => read,
             Err(err) => {
-                if sent.is_some() {
+                if first > 1 {
                     warn!(
                         "reading tracks {first} to {last} of {target} failed, the set ends there: {err}"
                     );

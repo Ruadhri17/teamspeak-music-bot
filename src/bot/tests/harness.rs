@@ -58,6 +58,10 @@ impl Harness {
     }
 
     pub fn with_yt_dlp_and(script: &str, edit: impl FnOnce(&mut Config)) -> Self {
+        Self::with_yt_dlp_in(script, |config, _| edit(config))
+    }
+
+    pub fn with_yt_dlp_in(script: &str, edit: impl FnOnce(&mut Config, &Path)) -> Self {
         let scripts = tempfile::tempdir().unwrap();
         let path = scripts.path().join("yt-dlp");
         let source = scripts.path().join("yt-dlp.src");
@@ -70,10 +74,10 @@ impl Harness {
         assert!(copied.success());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
 
-        let mut harness = Self::with_config(|config| {
+        let mut harness = Self::with_config_in(|config, dir| {
             config.sources.default = SourceKind::Youtube;
             config.sources.youtube.yt_dlp_path = path;
-            edit(config);
+            edit(config, dir);
         });
         harness.scripts = Some(scripts);
         harness
