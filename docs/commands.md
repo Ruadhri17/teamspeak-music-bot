@@ -49,11 +49,11 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 
 | Command | What it does |
 | --- | --- |
-| `!song add <link>` | Adds whatever the link points to (a track, an album or a playlist) |
+| `!song add <link>` | Adds whatever the link points to (a track, an album or a playlist). A link takes no flags |
 | `!song add <search phrase>` | Searches for a track and adds the first result |
 | `!song add --album <search phrase>` | Searches for an album and adds all its tracks |
 | `!song add --playlist <search phrase>` | Searches public playlists and adds all tracks of the first result |
-| `!song add --source <source> ...` | Uses the given source instead of the default one |
+| `!song add --source <source> <search phrase>` | Searches the given source instead of the default one |
 | `!song stop` / `!song pause` | Pauses the current song; the queue is kept |
 | `!song resume` | Resumes the paused song, or starts the next one in the queue |
 | `!song next` / `!song skip` | Skips to the next song in the queue |
@@ -94,7 +94,7 @@ Examples:
 !song add https://soundcloud.com/<artist>/sets/<name>
 ```
 
-**Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. You don't need any flags for links. An album or playlist link adds all its tracks in the original order.
+**Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist` (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
 
 YouTube links:
 
