@@ -116,6 +116,7 @@ SoundCloud links:
 - Tracks for SoundCloud Go+ subscribers only offer a **30-second preview**. The bot refuses such a track (`only a 30-second preview of this track is available`) and leaves it out of a set and of search results. A track that is really 30 seconds long plays.
 - Tracks the artist made unavailable in the bot's country are refused (`this track is not available in the bot's country`). In a set the bot finds out only when the track's turn comes: it says so and plays the next one.
 - Tracks without a stream the bot can play, for example with only the original upload, are refused (`SoundCloud offers no stream of this track the bot can play`).
+- Tracks that SoundCloud gives out only encrypted (DRM), common with record labels, are refused (`this track is protected by DRM, the bot cannot play it`). They are left out of a set and of search results.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
