@@ -10,7 +10,12 @@
 //!   in a quick run have no titles.
 
 use std::{
-    collections::HashMap, io, num::NonZeroUsize, path::Path, process::ExitStatus, str::FromStr,
+    collections::{HashMap, HashSet},
+    io,
+    num::NonZeroUsize,
+    path::Path,
+    process::ExitStatus,
+    str::FromStr,
     time::Duration,
 };
 
@@ -569,9 +574,10 @@ pub(super) struct Set {
 impl Set {
     /// The tracks to read with their formats before they are added.
     pub(super) fn doubtful(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
         self.entries
             .iter()
-            .filter(|entry| entry.may_be_preview())
+            .filter(|entry| entry.may_be_preview() && seen.insert(entry.id.as_str()))
             .filter_map(|entry| entry.id.parse::<TrackId>().ok())
             .map(TrackId::url)
             .collect()
@@ -581,12 +587,11 @@ impl Set {
     /// with `CHECKED_LINE`) does not show playable. A track missing from it could not be
     /// read.
     pub(super) fn finish(self, checked: &[u8]) -> Result<Found, SoundcloudError> {
-        let mut verdicts = HashMap::new();
+        let mut by_id = HashMap::new();
         for line in lines(checked) {
             match line? {
                 Line::Checked(checked) => {
-                    let verdict = checked.playable();
-                    verdicts.insert(checked.id, verdict);
+                    by_id.insert(checked.id.clone(), checked);
                 }
                 Line::Set { .. } | Line::Track(_) => return Err(unexpected()),
             }
@@ -596,7 +601,8 @@ impl Set {
         let mut tracks = Vec::with_capacity(read);
         for entry in self.entries {
             if entry.may_be_preview() {
-                match verdicts.remove(&entry.id) {
+                // A set may hold a track more than once.
+                match by_id.get(&entry.id).map(Checked::playable) {
                     Some(Ok(())) => {}
                     Some(Err(err)) => {
                         refused.get_or_insert(err);

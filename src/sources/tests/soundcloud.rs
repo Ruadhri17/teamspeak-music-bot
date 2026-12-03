@@ -755,6 +755,43 @@ async fn a_set_keeps_its_tracks_when_checking_stalls() {
 }
 
 #[tokio::test]
+async fn a_track_a_set_holds_twice_is_checked_once_and_kept_twice() {
+    let set = lines(&[
+        track_line("11", "One", 180.0),
+        track_line("22", "Jingle", 30.0),
+        track_line("33", "Two", 180.0),
+        track_line("22", "Jingle", 30.0),
+        set_line("Mix", 4),
+    ]);
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("sets/chill-guitar", &printing(&set)),
+        (
+            "tracks/22",
+            &printing(&checked("22", "Jingle", &["hls_aac_96k"])),
+        ),
+    ]));
+    let found = resolve_with(&path, set_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(
+        found.tracks,
+        [
+            track("11", "One"),
+            track("22", "Jingle"),
+            track("33", "Two"),
+            track("22", "Jingle")
+        ]
+    );
+    assert_eq!(
+        runs(&dir),
+        [
+            set_details(),
+            with_formats("https://api.soundcloud.com/tracks/22")
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_stalled_check_keeps_the_tracks_checked_before_it() {
     let set = lines(&[
         track_line("11", "One", 180.0),
