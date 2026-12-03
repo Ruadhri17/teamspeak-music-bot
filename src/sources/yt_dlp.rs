@@ -126,13 +126,29 @@ pub(super) enum RunError<E> {
     },
 }
 
+/// What a run that succeeded printed.
+#[derive(Debug)]
+pub(super) struct Printed {
+    pub(super) stdout: Vec<u8>,
+    /// Its error output, redacted. Empty unless the run was created `with_warnings`.
+    pub(super) warnings: String,
+}
+
 impl YtDlp {
     /// The options of every run. Lookups and streams alike, `yt-dlp` and its `deno` run
     /// behind the audio clock.
     pub(super) fn new(path: &Path) -> Self {
+        let mut run = Self::with_warnings(path);
+        run.command.arg("--no-warnings");
+        run
+    }
+
+    /// A run whose warnings are read, see `output_with_warnings`. Every other run leaves
+    /// them out, they would only fill the log.
+    pub(super) fn with_warnings(path: &Path) -> Self {
         let mut command = std::process::Command::new(path);
         process::lower_priority(&mut command);
-        command.args(["--ignore-config", "--no-warnings"]);
+        command.arg("--ignore-config");
         Self {
             command,
             cookies: None,
@@ -165,6 +181,20 @@ impl YtDlp {
         limits: Limits,
         recognised: fn(&str) -> Option<E>,
     ) -> Result<Vec<u8>, RunError<E>> {
+        let printed = self
+            .output_with_warnings(targets, limits, recognised)
+            .await?;
+        Ok(printed.stdout)
+    }
+
+    /// `output` with the error output of a run that succeeded too, for a run created
+    /// `with_warnings`.
+    pub(super) async fn output_with_warnings<E>(
+        self,
+        targets: &[&str],
+        limits: Limits,
+        recognised: fn(&str) -> Option<E>,
+    ) -> Result<Printed, RunError<E>> {
         let YtDlp {
             mut command,
             cookies: _cookies,
@@ -191,14 +221,17 @@ impl YtDlp {
                 return Err(RunError::Timeout { stdout });
             }
         };
-        if output.status.success() {
-            return Ok(output.stdout);
-        }
-        let status = output.status;
         let stderr = redact(
             proxy.as_ref(),
             String::from_utf8_lossy(&output.stderr).trim(),
         );
+        if output.status.success() {
+            return Ok(Printed {
+                stdout: output.stdout,
+                warnings: stderr,
+            });
+        }
+        let status = output.status;
         // A recognised reason is in the error itself, the full output only helps with debugging.
         match recognised(&stderr) {
             Some(known) => {

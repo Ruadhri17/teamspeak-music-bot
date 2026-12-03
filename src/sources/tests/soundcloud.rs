@@ -19,8 +19,8 @@ use crate::{
         Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         soundcloud::{
             CHECKED_LINE, InvalidId, LinkError, SET_LINE, SoundcloudError, SoundcloudLink,
-            TRACK_LINE, TrackId, open, parse_expanded, parse_link, parse_search, parse_set,
-            parse_track, resolve,
+            TRACK_LINE, TrackId, drm_protected, open, parse_expanded, parse_link, parse_search,
+            parse_set, parse_track, resolve,
         },
     },
 };
@@ -525,6 +525,11 @@ const SEARCH: &str =
 const GEO: &str = "echo 'ERROR: [soundcloud] This video is not available from your location due to geo restriction' >&2; exit 1";
 const NO_FORMAT: &str = "echo 'ERROR: [soundcloud] 2033868592: Requested format is not available. Use --list-formats for a list of available formats' >&2; exit 1";
 const NOT_FOUND: &str = "echo 'ERROR: [soundcloud] x: HTTP Error 404: Not Found' >&2; exit 1";
+const DRM: &str = "echo 'ERROR: [soundcloud] 1: This video is DRM protected' >&2; exit 1";
+
+fn drm_warning(id: &str) -> String {
+    format!("echo 'WARNING: [soundcloud] {id}: This video is DRM protected' >&2")
+}
 
 fn with_formats(targets: &str) -> String {
     format!(
@@ -650,6 +655,7 @@ async fn a_track_link_the_bot_cannot_play_is_refused() {
         ),
         (GEO.to_owned(), "geo"),
         (NO_FORMAT.to_owned(), "no stream"),
+        (DRM.to_owned(), "drm"),
         (NOT_FOUND.to_owned(), "failed"),
     ] {
         let (_dir, path) = fake_yt_dlp(&script);
@@ -658,6 +664,7 @@ async fn a_track_link_the_bot_cannot_play_is_refused() {
             "preview" => matches!(result, Err(SoundcloudError::Preview)),
             "geo" => matches!(result, Err(SoundcloudError::GeoBlocked)),
             "no stream" => matches!(result, Err(SoundcloudError::NoStream)),
+            "drm" => matches!(result, Err(SoundcloudError::Drm)),
             _ => matches!(result, Err(SoundcloudError::Failed { .. })),
         };
         assert!(expected, "{check}: {result:?}");
@@ -674,7 +681,7 @@ fn set_details() -> String {
 
 fn set_part(items: &str) -> String {
     format!(
-        "--ignore-config --no-warnings --ignore-no-formats-error \
+        "--ignore-config --ignore-no-formats-error \
          --extractor-args soundcloud:formats=none --simulate --output-na-placeholder null \
          --print {SET_LINE} --print {TRACK_LINE} --playlist-items {items} \
          -- https://soundcloud.com/lofi_girl/sets/chill-guitar"
@@ -694,6 +701,86 @@ async fn a_set_link_reads_its_tracks_without_formats() {
         .unwrap();
     assert_eq!(found.tracks.len(), 2);
     assert_eq!(runs(&dir), [set_details()]);
+}
+
+#[test]
+fn drm_warnings_name_their_tracks() {
+    let warnings = "WARNING: [soundcloud] 11: This video is DRM protected\n\
+                    WARNING: No video formats found!\n\
+                    WARNING: Requested format is not available\n\
+                    WARNING: [soundcloud] x: This video is DRM protected\n\
+                    WARNING: [soundcloud] 22: HTTP Error 404, This video is DRM protected\n\
+                    WARNING: [soundcloud] 33: this video is drm protected";
+    let mut ids: Vec<String> = drm_protected(warnings).into_iter().collect();
+    ids.sort();
+    assert_eq!(ids, ["11", "33"]);
+    assert!(drm_protected("").is_empty());
+}
+
+#[tokio::test]
+async fn the_drm_tracks_of_a_set_are_left_out() {
+    let set = lines(&[
+        track_line("1", "One", 200.0),
+        track_line("2", "Two", 200.0),
+        track_line("3", "Three", 200.0),
+        set_line("Label EP", 3),
+    ]);
+    let script = format!("{}\n{}", drm_warning("2"), printing(&set));
+    let (dir, path) = fake_yt_dlp(&script);
+    let found = resolve_with(&path, set_link(), SearchKind::Album)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("1", "One"), track("3", "Three")]);
+    assert_eq!(runs(&dir), [set_details()]);
+}
+
+#[tokio::test]
+async fn a_drm_track_of_the_length_of_a_preview_is_not_checked() {
+    let set = lines(&[
+        track_line("1", "One", 30.0),
+        track_line("2", "Two", 200.0),
+        set_line("Label EP", 2),
+    ]);
+    let script = format!("{}\n{}", drm_warning("1"), printing(&set));
+    let (dir, path) = fake_yt_dlp(&script);
+    let found = resolve_with(&path, set_link(), SearchKind::Album)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("2", "Two")]);
+    assert_eq!(runs(&dir), [set_details()]);
+}
+
+#[tokio::test]
+async fn the_drm_warnings_of_a_run_that_failed_still_count() {
+    let set = lines(&[
+        track_line("1", "One", 200.0),
+        track_line("2", "Two", 200.0),
+        set_line("Label EP", 3),
+    ]);
+    let script = format!("{}\n{}", drm_warning("2"), failing_after(&set));
+    let (_dir, path) = fake_yt_dlp(&script);
+    let found = resolve_with(&path, set_link(), SearchKind::Album)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("1", "One")]);
+}
+
+#[tokio::test]
+async fn a_set_of_drm_tracks_is_refused() {
+    let set = lines(&[
+        track_line("1", "One", 200.0),
+        track_line("2", "Two", 200.0),
+        set_line("Label EP", 2),
+    ]);
+    let script = format!(
+        "{}\n{}\n{}",
+        drm_warning("1"),
+        drm_warning("2"),
+        printing(&set)
+    );
+    let (_dir, path) = fake_yt_dlp(&script);
+    let result = resolve_with(&path, set_link(), SearchKind::Album).await;
+    assert!(matches!(result, Err(SoundcloudError::Drm)), "{result:?}");
 }
 
 fn numbered(ids: RangeInclusive<usize>, duration: f64) -> Vec<String> {
@@ -1136,6 +1223,10 @@ fn known_stream_failures_are_told_and_not_retried() {
             "SoundCloud offers no stream of this track the bot can play",
         ),
         (GEO, "this track is not available in the bot's country"),
+        (
+            DRM,
+            "this track is protected by DRM, the bot cannot play it",
+        ),
     ] {
         let (dir, path) = fake_yt_dlp(script);
         let err = open_stream(&path).read_to_end(&mut Vec::new()).unwrap_err();
@@ -1244,6 +1335,22 @@ async fn real_set_of_previews_is_refused() {
     )
     .await;
     assert!(matches!(found, Err(SoundcloudError::Preview)), "{found:?}");
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_set_of_drm_tracks_is_refused() {
+    crate::sources::yt_dlp::use_real_timeouts();
+    let url = Url::parse("https://soundcloud.com/filthonacid/sets/ghosts-of-amsterdam").unwrap();
+    let found = resolve(
+        Path::new("yt-dlp"),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        NonZeroUsize::new(3).unwrap(),
+        None,
+    )
+    .await;
+    assert!(matches!(found, Err(SoundcloudError::Drm)), "{found:?}");
 }
 
 #[test]
