@@ -3,6 +3,7 @@ use std::{
     io::Read,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -14,7 +15,7 @@ use crate::{
     audio::AudioInput,
     process::Stopper,
     sources::{
-        Found, Location, Playlist, QueryType, SearchKind, TrackRef,
+        Found, Location, Playlist, QueryType, SearchKind, TrackRef, not_early,
         soundcloud::{
             CHECKED_LINE, InvalidId, LinkError, SET_LINE, SoundcloudError, SoundcloudLink,
             TRACK_LINE, TrackId, open, parse_expanded, parse_link, parse_search, parse_set,
@@ -512,7 +513,7 @@ async fn resolve_with(
     query: QueryType,
     kind: SearchKind,
 ) -> Result<Found, SoundcloudError> {
-    resolve(path, &query, kind, LIMIT).await
+    resolve(path, &query, kind, LIMIT, &not_early).await
 }
 
 const SEARCH: &str =
@@ -664,10 +665,14 @@ fn set_link() -> QueryType {
 }
 
 fn set_details() -> String {
+    set_part("1:10")
+}
+
+fn set_part(items: &str) -> String {
     format!(
         "--ignore-config --no-warnings --ignore-no-formats-error \
          --extractor-args soundcloud:formats=none --simulate --output-na-placeholder null \
-         --print {SET_LINE} --print {TRACK_LINE} --playlist-items 1:100 \
+         --print {SET_LINE} --print {TRACK_LINE} --playlist-items {items} \
          -- https://soundcloud.com/lofi_girl/sets/chill-guitar"
     )
 }
@@ -677,7 +682,7 @@ async fn a_set_link_reads_its_tracks_without_formats() {
     let set = lines(&[
         track_line("1", "One", 100.0),
         track_line("2", "Two", 100.0),
-        set_line("Chill Guitar", 55),
+        set_line("Chill Guitar", 2),
     ]);
     let (dir, path) = fake_yt_dlp(&printing(&set));
     let found = resolve_with(&path, set_link(), SearchKind::Album)
@@ -685,6 +690,110 @@ async fn a_set_link_reads_its_tracks_without_formats() {
         .unwrap();
     assert_eq!(found.tracks.len(), 2);
     assert_eq!(runs(&dir), [set_details()]);
+}
+
+fn numbered(ids: std::ops::RangeInclusive<usize>, duration: f64) -> Vec<String> {
+    ids.map(|id| track_line(&id.to_string(), &format!("t{id}"), duration))
+        .collect()
+}
+
+fn numbered_tracks(ids: std::ops::RangeInclusive<usize>) -> Vec<TrackRef> {
+    ids.map(|id| track(&id.to_string(), &format!("t{id}")))
+        .collect()
+}
+
+fn part(ids: std::ops::RangeInclusive<usize>, duration: f64, count: usize) -> String {
+    let mut part = numbered(ids, duration);
+    part.push(set_line("Mix", count));
+    printing(&lines(&part))
+}
+
+async fn resolve_in_parts(
+    path: &Path,
+    limit: usize,
+) -> (Result<Found, SoundcloudError>, Vec<Found>) {
+    let parts = Mutex::new(Vec::new());
+    let early = |found: Found| parts.lock().unwrap().push(found);
+    let limit = NonZeroUsize::new(limit).unwrap();
+    let found = resolve(path, &set_link(), SearchKind::Track, limit, &early).await;
+    (found, parts.into_inner().unwrap())
+}
+
+#[tokio::test]
+async fn a_long_set_sends_its_first_part_before_it_reads_the_rest() {
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &part(1..=10, 180.0, 25)),
+        ("11:60", &part(11..=25, 180.0, 25)),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    let found = found.unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].tracks, numbered_tracks(1..=10));
+    assert_eq!(found.tracks, numbered_tracks(11..=25));
+    let mix = Playlist {
+        title: "Mix".to_owned(),
+        total: Some(25),
+    };
+    assert_eq!(parts[0].playlist.as_ref(), Some(&mix));
+    assert_eq!(found.playlist, Some(mix));
+    assert_eq!(runs(&dir), [set_part("1:10"), set_part("11:60")]);
+}
+
+#[tokio::test]
+async fn a_set_in_parts_stops_at_the_limit() {
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &part(1..=10, 180.0, 25)),
+        ("11:15", &part(11..=15, 180.0, 25)),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 15).await;
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=15));
+    assert_eq!(parts.len(), 1);
+    assert_eq!(runs(&dir), [set_part("1:10"), set_part("11:15")]);
+}
+
+#[tokio::test]
+async fn a_part_with_nothing_to_play_does_not_end_the_set() {
+    let checks = lines(&[
+        checked("1", "t1", &["hls_mp3_1_0_preview"]),
+        checked("2", "t2", &["hls_mp3_1_0_preview"]),
+    ]);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &part(1..=2, 30.0, 12)),
+        ("11:60", &part(11..=12, 180.0, 12)),
+        ("api.soundcloud.com/tracks", &printing(&checks)),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=12));
+    assert!(parts.is_empty());
+}
+
+#[tokio::test]
+async fn a_set_of_previews_in_every_part_is_refused() {
+    let checks = lines(&[
+        checked("1", "t1", &["hls_mp3_1_0_preview"]),
+        checked("11", "t11", &["hls_mp3_1_0_preview"]),
+    ]);
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &part(1..=1, 30.0, 11)),
+        ("11:60", &part(11..=11, 30.0, 11)),
+        ("api.soundcloud.com/tracks", &printing(&checks)),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert!(matches!(found, Err(SoundcloudError::Preview)), "{found:?}");
+    assert!(parts.is_empty());
+}
+
+#[tokio::test]
+async fn a_part_that_fails_after_one_went_out_ends_the_set_there() {
+    let (_dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &part(1..=10, 180.0, 25)),
+        ("11:60", NOT_FOUND),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    let found = found.unwrap();
+    assert!(found.tracks.is_empty());
+    assert_eq!(found.playlist.unwrap().total, Some(25));
+    assert_eq!(parts.len(), 1);
 }
 
 #[tokio::test]
@@ -1040,6 +1149,7 @@ async fn real_set_gives_its_tracks() {
         &QueryType::Link(url),
         SearchKind::Track,
         NonZeroUsize::new(3).unwrap(),
+        &not_early,
     )
     .await
     .unwrap();
@@ -1052,6 +1162,37 @@ async fn real_set_gives_its_tracks() {
 
 #[tokio::test]
 #[ignore = "runs yt-dlp and needs the network"]
+async fn real_set_is_read_in_parts() {
+    crate::sources::yt_dlp::use_real_timeouts();
+    let url = Url::parse("https://soundcloud.com/nocopyrightsounds/sets/ncs-best-of-2024").unwrap();
+    let started = Instant::now();
+    let first = Mutex::new(None);
+    let early = |found: Found| {
+        first
+            .lock()
+            .unwrap()
+            .get_or_insert((started.elapsed(), found.tracks.len()));
+    };
+    let found = resolve(
+        Path::new("yt-dlp"),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        NonZeroUsize::new(15).unwrap(),
+        &early,
+    )
+    .await
+    .unwrap();
+    let (after, len) = first.into_inner().unwrap().unwrap();
+    println!(
+        "first part of {len} tracks after {after:?}, the rest after {:?}",
+        started.elapsed()
+    );
+    assert_eq!(len, 10);
+    assert_eq!(found.tracks.len(), 5);
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
 async fn real_set_of_previews_is_refused() {
     crate::sources::yt_dlp::use_real_timeouts();
     let url = Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar").unwrap();
@@ -1060,6 +1201,7 @@ async fn real_set_of_previews_is_refused() {
         &QueryType::Link(url),
         SearchKind::Track,
         NonZeroUsize::new(3).unwrap(),
+        &not_early,
     )
     .await;
     assert!(matches!(found, Err(SoundcloudError::Preview)), "{found:?}");
