@@ -1034,6 +1034,26 @@ async fn real_track_link_is_read_with_its_formats() {
 #[ignore = "runs yt-dlp and needs the network"]
 async fn real_set_gives_its_tracks() {
     crate::sources::yt_dlp::use_real_timeouts();
+    let url = Url::parse("https://soundcloud.com/nocopyrightsounds/sets/ncs-best-of-2024").unwrap();
+    let found = resolve(
+        Path::new("yt-dlp"),
+        &QueryType::Link(url),
+        SearchKind::Track,
+        NonZeroUsize::new(3).unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.tracks.len(), 3);
+    assert!(found.tracks.iter().all(|track| !track.title.is_empty()));
+    let playlist = found.playlist.unwrap();
+    assert!(!playlist.title.is_empty());
+    assert!(playlist.total.unwrap() > 3);
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_set_of_previews_is_refused() {
+    crate::sources::yt_dlp::use_real_timeouts();
     let url = Url::parse("https://soundcloud.com/lofi_girl/sets/chill-guitar").unwrap();
     let found = resolve(
         Path::new("yt-dlp"),
@@ -1042,13 +1062,7 @@ async fn real_set_gives_its_tracks() {
         NonZeroUsize::new(3).unwrap(),
     )
     .await;
-    match found {
-        Ok(found) => {
-            assert_eq!(found.playlist.unwrap().title, "Chill Guitar");
-            assert!(found.tracks.iter().all(|track| !track.title.is_empty()));
-        }
-        Err(err) => assert!(matches!(err, SoundcloudError::Preview), "{err:?}"),
-    }
+    assert!(matches!(found, Err(SoundcloudError::Preview)), "{found:?}");
 }
 
 #[test]
