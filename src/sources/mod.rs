@@ -75,11 +75,9 @@ impl Found {
 }
 
 /// Takes the tracks a long lookup has ready before it ends, in order: they can play
-/// while it reads the rest. The tracks it returns come after them.
-pub type Early<'a> = &'a (dyn Fn(Found) + Send + Sync);
-
-/// For a lookup whose tracks are only wanted at its end.
-pub fn not_early(_: Found) {}
+/// while it reads the rest. The tracks it returns come after them. Without one, a lookup
+/// returns all its tracks at its end.
+pub type Early<'a> = &'a (dyn Fn(Found) + Sync);
 
 /// A playlist the tracks of a `Found` come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +195,7 @@ pub async fn resolve(
     kind: SearchKind,
     source: Option<SourceKind>,
     max_playlist_len: NonZeroUsize,
-    early: Early<'_>,
+    early: Option<Early<'_>>,
 ) -> Result<Found, String> {
     let link = match query {
         QueryType::Link(url) => link_source(url),

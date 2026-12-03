@@ -2,6 +2,7 @@ use std::{
     fs,
     io::Read,
     num::NonZeroUsize,
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
@@ -15,7 +16,7 @@ use crate::{
     audio::AudioInput,
     process::Stopper,
     sources::{
-        Found, Location, Playlist, QueryType, SearchKind, TrackRef, not_early,
+        Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         soundcloud::{
             CHECKED_LINE, InvalidId, LinkError, SET_LINE, SoundcloudError, SoundcloudLink,
             TRACK_LINE, TrackId, open, parse_expanded, parse_link, parse_search, parse_set,
@@ -508,12 +509,15 @@ fn answering(cases: &[(&str, &str)]) -> String {
     format!("case \"$*\" in\n{cases}*) exit 1 ;;\nesac")
 }
 
+fn ignored(_: Found) {}
+
 async fn resolve_with(
     path: &Path,
     query: QueryType,
     kind: SearchKind,
 ) -> Result<Found, SoundcloudError> {
-    resolve(path, &query, kind, LIMIT, &not_early).await
+    let early: Early<'_> = &ignored;
+    resolve(path, &query, kind, LIMIT, Some(early)).await
 }
 
 const SEARCH: &str =
@@ -692,17 +696,17 @@ async fn a_set_link_reads_its_tracks_without_formats() {
     assert_eq!(runs(&dir), [set_details()]);
 }
 
-fn numbered(ids: std::ops::RangeInclusive<usize>, duration: f64) -> Vec<String> {
+fn numbered(ids: RangeInclusive<usize>, duration: f64) -> Vec<String> {
     ids.map(|id| track_line(&id.to_string(), &format!("t{id}"), duration))
         .collect()
 }
 
-fn numbered_tracks(ids: std::ops::RangeInclusive<usize>) -> Vec<TrackRef> {
+fn numbered_tracks(ids: RangeInclusive<usize>) -> Vec<TrackRef> {
     ids.map(|id| track(&id.to_string(), &format!("t{id}")))
         .collect()
 }
 
-fn part(ids: std::ops::RangeInclusive<usize>, duration: f64, count: usize) -> String {
+fn part(ids: RangeInclusive<usize>, duration: f64, count: usize) -> String {
     let mut part = numbered(ids, duration);
     part.push(set_line("Mix", count));
     printing(&lines(&part))
@@ -714,8 +718,9 @@ async fn resolve_in_parts(
 ) -> (Result<Found, SoundcloudError>, Vec<Found>) {
     let parts = Mutex::new(Vec::new());
     let early = |found: Found| parts.lock().unwrap().push(found);
+    let early: Early<'_> = &early;
     let limit = NonZeroUsize::new(limit).unwrap();
-    let found = resolve(path, &set_link(), SearchKind::Track, limit, &early).await;
+    let found = resolve(path, &set_link(), SearchKind::Track, limit, Some(early)).await;
     (found, parts.into_inner().unwrap())
 }
 
@@ -784,16 +789,50 @@ async fn a_set_of_previews_in_every_part_is_refused() {
 }
 
 #[tokio::test]
-async fn a_part_that_fails_after_one_went_out_ends_the_set_there() {
+async fn a_part_that_fails_after_one_went_out_ends_the_set_with_its_error() {
     let (_dir, path) = fake_yt_dlp(&answering(&[
         ("1:10", &part(1..=10, 180.0, 25)),
         ("11:60", NOT_FOUND),
     ]));
     let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert!(
+        matches!(found, Err(SoundcloudError::Failed { .. })),
+        "{found:?}"
+    );
+    assert_eq!(parts.len(), 1);
+}
+
+#[tokio::test]
+async fn a_set_without_a_count_is_read_until_a_part_lists_nothing() {
+    let unknown = r#"{"kind": "set", "title": "Mix", "count": null}"#.to_owned();
+    let mut first = numbered(1..=10, 180.0);
+    first.push(unknown.clone());
+    let mut second = numbered(11..=15, 180.0);
+    second.push(unknown.clone());
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("61:100", &printing(&unknown)),
+        ("1:10", &printing(&lines(&first))),
+        ("11:60", &printing(&lines(&second))),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
     let found = found.unwrap();
     assert!(found.tracks.is_empty());
-    assert_eq!(found.playlist.unwrap().total, Some(25));
-    assert_eq!(parts.len(), 1);
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1].tracks, numbered_tracks(11..=15));
+    assert_eq!(
+        runs(&dir),
+        [set_part("1:10"), set_part("11:60"), set_part("61:100")]
+    );
+}
+
+#[tokio::test]
+async fn a_set_nobody_takes_parts_of_is_read_in_one_run() {
+    let (dir, path) = fake_yt_dlp(&answering(&[("1:100", &part(1..=25, 180.0, 25))]));
+    let found = resolve(&path, &set_link(), SearchKind::Track, LIMIT, None)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, numbered_tracks(1..=25));
+    assert_eq!(runs(&dir), [set_part("1:100")]);
 }
 
 #[tokio::test]
@@ -1149,7 +1188,7 @@ async fn real_set_gives_its_tracks() {
         &QueryType::Link(url),
         SearchKind::Track,
         NonZeroUsize::new(3).unwrap(),
-        &not_early,
+        None,
     )
     .await
     .unwrap();
@@ -1178,7 +1217,7 @@ async fn real_set_is_read_in_parts() {
         &QueryType::Link(url),
         SearchKind::Track,
         NonZeroUsize::new(15).unwrap(),
-        &early,
+        Some(&early),
     )
     .await
     .unwrap();
@@ -1201,7 +1240,7 @@ async fn real_set_of_previews_is_refused() {
         &QueryType::Link(url),
         SearchKind::Track,
         NonZeroUsize::new(3).unwrap(),
-        &not_early,
+        None,
     )
     .await;
     assert!(matches!(found, Err(SoundcloudError::Preview)), "{found:?}");

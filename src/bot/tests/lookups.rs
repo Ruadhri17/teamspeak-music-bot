@@ -23,7 +23,7 @@ fn harness() -> Harness {
     Harness::with_yt_dlp(SCRIPT)
 }
 
-async fn wait_for(path: &Path) -> String {
+pub(super) async fn wait_for(path: &Path) -> String {
     let start = Instant::now();
     loop {
         if let Ok(text) = fs::read_to_string(path)
@@ -39,7 +39,7 @@ async fn wait_for(path: &Path) -> String {
     }
 }
 
-fn is_running(pid: &str) -> bool {
+pub(super) fn is_running(pid: &str) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         Ok(stat) => stat
             .rsplit(") ")
