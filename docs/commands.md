@@ -57,7 +57,7 @@ Commands from other channels are rejected with a short message. `!help`, `!bot p
 | `!song stop` / `!song pause` | Pauses the current song; the queue is kept |
 | `!song resume` | Resumes the paused song, or starts the next one in the queue |
 | `!song next` / `!song skip` | Skips to the next song in the queue |
-| `!song current` | Shows the song that is playing now |
+| `!song current` | Shows the song that is playing now, its source and how far it has played |
 | `!queue show` / `!queue display` | Shows the current song and the numbered queue |
 | `!queue remove <number>` | Removes the song with that number from the queue |
 | `!queue remove last` | Removes the last song in the queue |
@@ -159,7 +159,7 @@ Both commands do the same thing: they skip the current song, including one that 
 
 ### `!song current`
 
-Replies with the name of the song that is playing now, with `(paused)` after it when it is paused, or `nothing is playing`.
+Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube and SoundCloud do, a live stream and a local file do not. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
 
 Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue show` shows the same names.
 
