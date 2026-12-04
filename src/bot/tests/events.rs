@@ -792,7 +792,7 @@ async fn song_start_fills_in_the_artist_and_the_track() {
     );
     assert_eq!(
         h.send("!song current").as_deref(),
-        Some("Daft Punk, Pharrell Williams - Get Lucky")
+        Some("Daft Punk, Pharrell Williams - Get Lucky (YouTube, 0:00)")
     );
 }
 

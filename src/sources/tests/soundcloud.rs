@@ -173,6 +173,14 @@ fn track(id_text: &str, title: &str) -> TrackRef {
         location: Location::Soundcloud(id(id_text)),
         title: title.to_owned(),
         artist: None,
+        duration: None,
+    }
+}
+
+fn lasting(seconds: f64, track: TrackRef) -> TrackRef {
+    TrackRef {
+        duration: Some(Duration::from_secs_f64(seconds)),
+        ..track
     }
 }
 
@@ -318,7 +326,11 @@ fn a_set_keeps_its_order_without_the_tracks_it_cannot_play() {
     assert_eq!(
         set_result(&set, &checks).unwrap(),
         Found {
-            tracks: vec![track("1", "One"), track("2", "Jingle"), track("5", "Five")],
+            tracks: vec![
+                lasting(120.5, track("1", "One")),
+                lasting(30.0, track("2", "Jingle")),
+                lasting(30.5, track("5", "Five"))
+            ],
             playlist: Some(Playlist {
                 title: "Chill Guitar".to_owned(),
                 total: Some(55),
@@ -333,7 +345,7 @@ fn a_set_without_its_own_line_keeps_its_tracks() {
     assert_eq!(
         set_result(&set, "").unwrap(),
         Found {
-            tracks: vec![track("1", "One")],
+            tracks: vec![lasting(120.5, track("1", "One"))],
             playlist: Some(Playlist {
                 title: String::new(),
                 total: None,
@@ -751,7 +763,13 @@ async fn the_drm_tracks_of_a_set_are_left_out() {
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("1", "One"), track("3", "Three")]);
+    assert_eq!(
+        found.tracks,
+        [
+            lasting(200.0, track("1", "One")),
+            lasting(200.0, track("3", "Three"))
+        ]
+    );
     assert_eq!(
         runs(&dir),
         [set_details(), with_formats(&track_urls(&["2"]))]
@@ -775,7 +793,13 @@ async fn a_track_with_a_drm_warning_and_plain_streams_too_plays() {
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("1", "One"), track("2", "Two")]);
+    assert_eq!(
+        found.tracks,
+        [
+            lasting(200.0, track("1", "One")),
+            lasting(200.0, track("2", "Two"))
+        ]
+    );
 }
 
 #[tokio::test]
@@ -793,7 +817,7 @@ async fn a_drm_track_of_the_length_of_a_preview_is_checked_once() {
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("2", "Two")]);
+    assert_eq!(found.tracks, [lasting(200.0, track("2", "Two"))]);
     assert_eq!(
         runs(&dir),
         [set_details(), with_formats(&track_urls(&["1"]))]
@@ -817,7 +841,7 @@ async fn the_drm_warnings_of_a_run_that_failed_still_count() {
     let found = resolve_with(&path, set_link(), SearchKind::Album)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("1", "One")]);
+    assert_eq!(found.tracks, [lasting(200.0, track("1", "One"))]);
     assert_eq!(
         runs(&dir),
         [set_details(), with_formats(&track_urls(&["2"]))]
@@ -854,7 +878,7 @@ async fn a_part_of_drm_tracks_does_not_end_the_set() {
         ("api.soundcloud.com/tracks", &drm_error(&["1"])),
     ]));
     let (found, parts) = resolve_in_parts(&path, 100).await;
-    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=11));
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=11, 180.0));
     assert!(parts.is_empty());
 }
 
@@ -863,8 +887,8 @@ fn numbered(ids: RangeInclusive<usize>, duration: f64) -> Vec<String> {
         .collect()
 }
 
-fn numbered_tracks(ids: RangeInclusive<usize>) -> Vec<TrackRef> {
-    ids.map(|id| track(&id.to_string(), &format!("t{id}")))
+fn numbered_tracks(ids: RangeInclusive<usize>, duration: f64) -> Vec<TrackRef> {
+    ids.map(|id| lasting(duration, track(&id.to_string(), &format!("t{id}"))))
         .collect()
 }
 
@@ -895,8 +919,8 @@ async fn a_long_set_sends_its_first_part_before_it_reads_the_rest() {
     let (found, parts) = resolve_in_parts(&path, 100).await;
     let found = found.unwrap();
     assert_eq!(parts.len(), 1);
-    assert_eq!(parts[0].tracks, numbered_tracks(1..=10));
-    assert_eq!(found.tracks, numbered_tracks(11..=25));
+    assert_eq!(parts[0].tracks, numbered_tracks(1..=10, 180.0));
+    assert_eq!(found.tracks, numbered_tracks(11..=25, 180.0));
     let mix = Playlist {
         title: "Mix".to_owned(),
         total: Some(25),
@@ -913,7 +937,7 @@ async fn a_set_in_parts_stops_at_the_limit() {
         ("11:15", &part(11..=15, 180.0, 25)),
     ]));
     let (found, parts) = resolve_in_parts(&path, 15).await;
-    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=15));
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=15, 180.0));
     assert_eq!(parts.len(), 1);
     assert_eq!(runs(&dir), [set_part("1:10"), set_part("11:15")]);
 }
@@ -930,7 +954,7 @@ async fn a_part_with_nothing_to_play_does_not_end_the_set() {
         ("api.soundcloud.com/tracks", &printing(&checks)),
     ]));
     let (found, parts) = resolve_in_parts(&path, 100).await;
-    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=12));
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=12, 180.0));
     assert!(parts.is_empty());
 }
 
@@ -980,7 +1004,7 @@ async fn a_set_without_a_count_is_read_until_a_part_lists_nothing() {
     let found = found.unwrap();
     assert!(found.tracks.is_empty());
     assert_eq!(parts.len(), 2);
-    assert_eq!(parts[1].tracks, numbered_tracks(11..=15));
+    assert_eq!(parts[1].tracks, numbered_tracks(11..=15, 180.0));
     assert_eq!(
         runs(&dir),
         [set_part("1:10"), set_part("11:60"), set_part("61:100")]
@@ -993,7 +1017,7 @@ async fn a_set_nobody_takes_parts_of_is_read_in_one_run() {
     let found = resolve(&path, &set_link(), SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
-    assert_eq!(found.tracks, numbered_tracks(1..=25));
+    assert_eq!(found.tracks, numbered_tracks(1..=25, 180.0));
     assert_eq!(runs(&dir), [set_part("1:100")]);
 }
 
@@ -1017,7 +1041,13 @@ async fn a_set_checks_its_doubtful_tracks_in_one_run() {
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("11", "One"), track("22", "Jingle")]);
+    assert_eq!(
+        found.tracks,
+        [
+            lasting(100.0, track("11", "One")),
+            lasting(30.0, track("22", "Jingle"))
+        ]
+    );
     assert_eq!(
         runs(&dir),
         [
@@ -1044,7 +1074,7 @@ async fn a_set_keeps_its_tracks_when_no_doubtful_one_can_be_checked() {
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("11", "One")]);
+    assert_eq!(found.tracks, [lasting(180.0, track("11", "One"))]);
 }
 
 #[tokio::test]
@@ -1061,7 +1091,7 @@ async fn a_set_keeps_its_tracks_when_checking_stalls() {
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("11", "One")]);
+    assert_eq!(found.tracks, [lasting(180.0, track("11", "One"))]);
 }
 
 #[tokio::test]
@@ -1086,10 +1116,10 @@ async fn a_track_a_set_holds_twice_is_checked_once_and_kept_twice() {
     assert_eq!(
         found.tracks,
         [
-            track("11", "One"),
-            track("22", "Jingle"),
-            track("33", "Two"),
-            track("22", "Jingle")
+            lasting(180.0, track("11", "One")),
+            lasting(30.0, track("22", "Jingle")),
+            lasting(180.0, track("33", "Two")),
+            lasting(30.0, track("22", "Jingle"))
         ]
     );
     assert_eq!(
@@ -1120,7 +1150,13 @@ async fn a_stalled_check_keeps_the_tracks_checked_before_it() {
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("11", "One"), track("22", "Jingle")]);
+    assert_eq!(
+        found.tracks,
+        [
+            lasting(180.0, track("11", "One")),
+            lasting(30.0, track("22", "Jingle"))
+        ]
+    );
 }
 
 #[tokio::test]
@@ -1133,7 +1169,7 @@ async fn errors_of_unreadable_tracks_keep_a_set_from_stalling() {
     let found = resolve_with(&path, set_link(), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(found.tracks, [track("6", "Six")]);
+    assert_eq!(found.tracks, [lasting(100.0, track("6", "Six"))]);
 }
 
 #[tokio::test]
@@ -1150,7 +1186,10 @@ async fn a_set_with_an_unreadable_track_gives_the_others() {
     assert_eq!(
         found,
         Found {
-            tracks: vec![track("1", "One"), track("3", "Three")],
+            tracks: vec![
+                lasting(100.0, track("1", "One")),
+                lasting(100.0, track("3", "Three"))
+            ],
             playlist: Some(Playlist {
                 title: "Chill Guitar".to_owned(),
                 total: Some(3),
@@ -1346,6 +1385,7 @@ async fn real_track_link_is_read_with_its_formats() {
         found.tracks[0].location,
         Location::Soundcloud(id("88335161"))
     );
+    assert!(found.tracks[0].duration.is_some());
 }
 
 #[tokio::test]
@@ -1364,6 +1404,7 @@ async fn real_set_gives_its_tracks() {
     .unwrap();
     assert_eq!(found.tracks.len(), 3);
     assert!(found.tracks.iter().all(|track| !track.title.is_empty()));
+    assert!(found.tracks.iter().all(|track| track.duration.is_some()));
     let playlist = found.playlist.unwrap();
     assert!(!playlist.title.is_empty());
     assert!(playlist.total.unwrap() > 3);

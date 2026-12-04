@@ -27,7 +27,7 @@ use crate::{
     player::{Ended, Launcher, Notice, Player},
     sources::{Found, TrackRef},
     teamspeak::{
-        AudioControl, ClientEvent, CurrentChannel, ReplyTo, TeamspeakEvent, TeamspeakRequest,
+        AudioControl, ClientEvent, CurrentChannel, Heard, ReplyTo, TeamspeakEvent, TeamspeakRequest,
     },
 };
 use actions::SoundLookup;
@@ -74,6 +74,8 @@ pub struct Bot {
     client_events: mpsc::UnboundedReceiver<ClientEvent>,
     /// To the client: chat messages, moving the bot and the like.
     teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
+    /// How far the client has sent the heard stream, for `!song current`.
+    heard: watch::Receiver<Heard>,
     /// Requests collected while one event is handled, sent in order after it.
     outbox: Vec<TeamspeakRequest>,
     /// The running config, `!bot config reload` and SIGHUP replace it. The TeamSpeak
@@ -98,6 +100,8 @@ pub struct BotChannels {
     pub teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
     /// Volume, pause and the streams to drop, for the client.
     pub control: watch::Sender<AudioControl>,
+    /// How far the client has sent the heard stream.
+    pub heard: watch::Receiver<Heard>,
     /// The running config, the others hold its receivers.
     pub config: watch::Sender<Arc<Config>>,
     /// SIGHUP from `main`.
@@ -112,6 +116,7 @@ impl Bot {
             client_events,
             teamspeak_requests,
             control,
+            heard,
             config,
             reload_requests,
         }: BotChannels,
@@ -136,6 +141,7 @@ impl Bot {
             teamspeak_events,
             client_events,
             teamspeak_requests,
+            heard,
             outbox: Vec::new(),
             config,
             location,

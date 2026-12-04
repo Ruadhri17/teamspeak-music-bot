@@ -18,7 +18,7 @@ use crate::{
     process::Stopper,
     secrets::{Proxy, Secret},
     sources::{
-        Found, Location, Playlist, QueryType, SearchKind, TrackRef,
+        Found, Location, Playlist, QueryType, SearchKind, TrackRef, length,
         youtube::{
             Clients, InvalidId, LinkError, PlaylistId, VideoId, YoutubeError, YoutubeLink, open,
             open_with, parse_link, parse_output, resolve, resolve_with, yt_dlp_command,
@@ -266,6 +266,14 @@ fn track(id: &str, title: &str) -> TrackRef {
         location: Location::Youtube(id.parse().unwrap()),
         title: title.to_owned(),
         artist: None,
+        duration: None,
+    }
+}
+
+fn lasting(seconds: u64, track: TrackRef) -> TrackRef {
+    TrackRef {
+        duration: Some(Duration::from_secs(seconds)),
+        ..track
     }
 }
 
@@ -286,7 +294,7 @@ fn video_output_gives_its_track() {
     let found = parse_output(VIDEO_JSON.as_bytes()).unwrap();
     assert_eq!(
         found.tracks,
-        [track("5NV6Rdv1a3I", "Daft Punk - Get Lucky")]
+        [lasting(249, track("5NV6Rdv1a3I", "Daft Punk - Get Lucky"))]
     );
     assert_eq!(found.playlist, None);
 }
@@ -355,7 +363,7 @@ fn real_playlist_shape_is_understood() {
     let json = r#"{"_type": "playlist", "id": "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI", "title": "Popular Music Videos", "playlist_count": 182, "availability": "public", "entries": [{"_type": "url", "ie_key": "Youtube", "id": "fOT0BUpITw8", "title": "BELLAKEO", "url": "https://www.youtube.com/watch?v=fOT0BUpITw8", "duration": 235, "live_status": null, "availability": null}]}"#;
     assert_eq!(
         parse_output(json.as_bytes()).unwrap().tracks,
-        [track("fOT0BUpITw8", "BELLAKEO")]
+        [lasting(235, track("fOT0BUpITw8", "BELLAKEO"))]
     );
 }
 
@@ -462,6 +470,7 @@ async fn real_link_gives_its_video() {
         tracks[0].location,
         Location::Youtube("5NV6Rdv1a3I".parse().unwrap())
     );
+    assert!(tracks[0].duration.is_some());
 }
 
 #[tokio::test]
@@ -517,6 +526,7 @@ async fn real_playlist_gives_its_videos() {
     .tracks;
     assert!(tracks.len() > 1, "{}", tracks.len());
     assert!(tracks.iter().all(|track| !track.title.is_empty()));
+    assert!(tracks.iter().all(|track| track.duration.is_some()));
 }
 
 #[tokio::test]
@@ -678,7 +688,10 @@ JSON"#
         .await
         .unwrap()
         .tracks;
-    assert_eq!(tracks, [track("5NV6Rdv1a3I", "Daft Punk - Get Lucky")]);
+    assert_eq!(
+        tracks,
+        [lasting(249, track("5NV6Rdv1a3I", "Daft Punk - Get Lucky"))]
+    );
 
     let runs = runs(&dir);
     assert_eq!(runs.len(), 2);
@@ -1709,4 +1722,27 @@ fn an_album_playlist_title_gives_the_album_name() {
             name
         );
     }
+}
+
+#[test]
+fn a_length_that_is_missing_zero_or_not_a_number_is_none() {
+    assert_eq!(length(Some(249.5)), Some(Duration::from_millis(249_500)));
+    for seconds in [
+        None,
+        Some(0.0),
+        Some(-1.0),
+        Some(f64::NAN),
+        Some(f64::INFINITY),
+    ] {
+        assert_eq!(length(seconds), None, "{seconds:?}");
+    }
+}
+
+#[test]
+fn a_video_without_a_length_has_none() {
+    let json = r#"{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Live", "duration": null}"#;
+    assert_eq!(
+        parse_output(json.as_bytes()).unwrap().tracks,
+        [track("5NV6Rdv1a3I", "Live")]
+    );
 }

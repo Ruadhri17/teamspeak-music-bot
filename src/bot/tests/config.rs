@@ -306,6 +306,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
         location: Location::File(h.dir.path().join("bye.wav")),
         title: "old".into(),
         artist: None,
+        duration: None,
     };
     h.bot
         .sound_lookups

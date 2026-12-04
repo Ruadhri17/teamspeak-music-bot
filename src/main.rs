@@ -29,7 +29,7 @@ use config::{Config, ConfigLocation, LogLevel};
 use deps::{MIN_FFMPEG_MAJOR, check_cookies, check_dependencies, ffmpeg_too_old};
 use player::AudioLauncher;
 use secrets::Secrets;
-use teamspeak::{AudioControl, Client, ClientChannels};
+use teamspeak::{AudioControl, Client, ClientChannels, Heard};
 use tokio::{
     signal::unix::{SignalKind, signal},
     sync::{mpsc, watch},
@@ -101,6 +101,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     let (frames_tx, frames_rx) = mpsc::channel(audio::frames_in(config.audio.max_buffer));
 
     let (control_tx, control_rx) = watch::channel(AudioControl::default());
+    let (heard_tx, heard_rx) = watch::channel(Heard::default());
     // From here on the running config, the actors read it from the channel.
     let (config_tx, config_rx) = watch::channel(Arc::new(config));
     tokio::spawn(logging::follow(config_rx.clone(), log, log_level));
@@ -111,6 +112,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         requests: requests_rx,
         frames: frames_rx,
         control: control_rx,
+        heard: heard_tx,
         config: config_rx.clone(),
     };
     let client = Client::new(&secrets.teamspeak, channels, shutdown.clone())?;
@@ -122,6 +124,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
             client_events: client_events_rx,
             teamspeak_requests: requests_tx,
             control: control_tx,
+            heard: heard_rx,
             config: config_tx,
             reload_requests: reload_rx,
         },

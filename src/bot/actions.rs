@@ -59,6 +59,7 @@ impl Bot {
                     title: file_title(&path),
                     location: Location::File(path),
                     artist: None,
+                    duration: None,
                 };
                 self.sounds.insert(trigger, track);
             }

@@ -1,12 +1,13 @@
 //! A chat message to a command: parsing, permissions, running it on the player and the
 //! reply. Success is silent, except for informational commands.
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, time::Duration};
 
 use tracing::debug;
 
 use super::Bot;
 use crate::{
+    audio::FRAME_DURATION,
     chat,
     commands::Command,
     permissions::{self, Role},
@@ -119,16 +120,29 @@ impl Bot {
         }
     }
 
-    /// `!song current`. Always replies (informational command).
-    // TODO: source and position in time, once sources give that.
+    /// `!song current`. Always replies (informational command). The position counts the
+    /// frames the client sent, so it is what the channel has heard.
     fn current(&self) -> String {
-        match self.player.current() {
-            None => "nothing is playing".to_string(),
-            Some(current) if current.paused => {
-                format!("{} (paused)", chat::escape(&current.track.display_name()))
-            }
-            Some(current) => chat::escape(&current.track.display_name()).into_owned(),
-        }
+        let Some(current) = self.player.current() else {
+            return "nothing is playing".to_string();
+        };
+        let heard = *self.heard.borrow();
+        let frames = if heard.stream == current.stream {
+            u32::try_from(heard.frames).unwrap_or(u32::MAX)
+        } else {
+            0
+        };
+        let position = clock(FRAME_DURATION.saturating_mul(frames));
+        let time = match current.track.duration {
+            Some(duration) => format!("{position} / {}", clock(duration)),
+            None => position,
+        };
+        let paused = if current.paused { ", paused" } else { "" };
+        format!(
+            "{} ({}, {time}{paused})",
+            chat::escape(&current.track.display_name()),
+            current.track.location.source_name()
+        )
     }
 
     /// `!queue show [page]`. Always replies (informational command), in one message.
@@ -178,5 +192,16 @@ impl Bot {
         self.pending.clear();
         self.player.clear();
         self.report();
+    }
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour on, in whole seconds.
+pub(super) fn clock(time: Duration) -> String {
+    let seconds = time.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
     }
 }

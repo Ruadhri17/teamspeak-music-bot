@@ -79,6 +79,15 @@ impl Default for AudioControl {
     }
 }
 
+/// How far the stream heard last has played, in frames sent, for `!song current`. Only
+/// sent frames count: a pause or a reconnect holds it, and a stream still gathering its
+/// start buffer has not begun.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Heard {
+    pub stream: u64,
+    pub frames: u64,
+}
+
 pub struct Client {
     connection: Connection,
     /// Chat messages to the rest of the bot.
@@ -94,6 +103,7 @@ pub struct Client {
     metrics: AudioMetrics,
     metrics_interval: Duration,
     control: watch::Receiver<AudioControl>,
+    heard: watch::Sender<Heard>,
     /// Volume and Opus for the frame that goes out.
     output: Output,
     /// A frame went out since the last end-of-speech packet.
@@ -129,6 +139,8 @@ pub struct ClientChannels {
     pub frames: mpsc::Receiver<Frame>,
     /// Volume, pause and the streams to drop, set by the player.
     pub control: watch::Receiver<AudioControl>,
+    /// How far the heard stream has played, for the bot.
+    pub heard: watch::Sender<Heard>,
     /// The running config, replaced by a reload.
     pub config: watch::Receiver<Arc<Config>>,
 }
@@ -144,6 +156,7 @@ impl Client {
             requests,
             frames,
             control,
+            heard,
             config: running,
         }: ClientChannels,
         shutdown: CancellationToken,
@@ -162,6 +175,7 @@ impl Client {
             metrics: AudioMetrics::default(),
             metrics_interval: config.logging.metrics_interval,
             control,
+            heard,
             output: Output::new(config.audio.bitrate, config.audio.complexity)
                 .map_err(TeamspeakError::Encoder)?,
             talking: false,
@@ -494,6 +508,7 @@ impl Client {
         } else {
             match self.frames.next(control.min_stream_id, self.talking) {
                 Some(mut pcm) => {
+                    self.heard.send_replace(self.frames.heard());
                     let started = std::time::Instant::now();
                     let encoded = self.output.encode(&mut pcm, control.volume);
                     self.metrics.sent(started.elapsed());

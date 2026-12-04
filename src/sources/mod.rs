@@ -22,6 +22,7 @@ use std::{
     fs::File,
     num::NonZeroUsize,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use soundcloud::TrackId;
@@ -43,6 +44,15 @@ pub struct TrackRef {
     pub title: String,
     /// The performers, joined with `, `, when the source knows them.
     pub artist: Option<String>,
+    /// How long it plays, when the source knows. A live stream and a local file have none.
+    pub duration: Option<Duration>,
+}
+
+/// A length in seconds from `yt-dlp`, `None` when it is missing, zero or not a number.
+fn length(seconds: Option<f64>) -> Option<Duration> {
+    seconds
+        .filter(|seconds| *seconds > 0.0)
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
 impl TrackRef {

@@ -41,6 +41,7 @@ pub fn resolve(music_dir: &Path, query: &str) -> Result<TrackRef, LocalError> {
         location: Location::Local(relative),
         title,
         artist: None,
+        duration: None,
     })
 }
 
