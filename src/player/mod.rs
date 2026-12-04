@@ -71,6 +71,8 @@ pub struct Enqueued {
 pub struct Current<'a> {
     pub track: &'a TrackRef,
     pub paused: bool,
+    /// Its frames carry this stream, see `teamspeak::Heard`.
+    pub stream: u64,
 }
 
 pub struct Player {
@@ -177,16 +179,19 @@ impl Player {
             return Some(Current {
                 track: &tail.track,
                 paused: self.control.borrow().paused,
+                stream: tail.id.0,
             });
         }
         match &self.state {
             State::Playing(playback) if playback.kind == Kind::Track => Some(Current {
                 track: &playback.track,
                 paused: false,
+                stream: playback.id.0,
             }),
             State::Paused(playback) => Some(Current {
                 track: &playback.track,
                 paused: true,
+                stream: playback.id.0,
             }),
             _ => None,
         }

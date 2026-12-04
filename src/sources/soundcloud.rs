@@ -29,7 +29,7 @@ use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, Printed, RunError, Str
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef},
+    sources::{Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef, length},
 };
 
 /// Hosts that `sources/mod.rs` sends here. Compared exactly, a lookalike host never passes.
@@ -104,8 +104,7 @@ pub(super) const SET_LINE: &str =
 pub(super) const TRACK_LINE: &str =
     r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j}"#;
 /// A track with its formats, see `Line::Checked`.
-pub(super) const CHECKED_LINE: &str =
-    r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "formats": %(formats.:.format_id)j}"#;
+pub(super) const CHECKED_LINE: &str = r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "formats": %(formats.:.format_id)j}"#;
 /// What `yt-dlp` says of a track with an encrypted stream and no other format, in
 /// lowercase. Without `NO_FORMATS` only a track whose streams are all encrypted.
 const DRM_REASON: &str = "this video is drm protected";
@@ -588,6 +587,7 @@ struct Entry {
 struct Checked {
     id: String,
     title: String,
+    duration: Option<f64>,
     /// The ids of the formats.
     formats: Option<Vec<String>>,
 }
@@ -624,11 +624,12 @@ impl Checked {
 /// The title as the user wrote it, it often holds the artist too. The artist fields are
 /// not reliable on SoundCloud, sometimes they hold the user who uploaded it. The id is
 /// checked again, the output of `yt-dlp` is not trusted.
-fn track_ref(id: &str, title: String) -> Result<TrackRef, InvalidId> {
+fn track_ref(id: &str, title: String, duration: Option<f64>) -> Result<TrackRef, InvalidId> {
     Ok(TrackRef {
         location: Location::Soundcloud(id.parse()?),
         title,
         artist: None,
+        duration: length(duration),
     })
 }
 
@@ -675,7 +676,11 @@ pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
     match lines(output).next().ok_or_else(unexpected)?? {
         Line::Checked(checked) => {
             checked.playable()?;
-            Ok(Found::track(track_ref(&checked.id, checked.title)?))
+            Ok(Found::track(track_ref(
+                &checked.id,
+                checked.title,
+                checked.duration,
+            )?))
         }
         Line::Set { .. } | Line::Track(_) => Err(unexpected()),
     }
@@ -760,7 +765,7 @@ impl Set {
                     None => continue,
                 }
             }
-            tracks.push(track_ref(&entry.id, entry.title)?);
+            tracks.push(track_ref(&entry.id, entry.title, entry.duration)?);
         }
         if tracks.len() < read {
             debug!("{} tracks left out of the set", read - tracks.len());

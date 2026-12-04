@@ -271,7 +271,7 @@ async fn an_album_search_adds_the_album() {
     );
     assert_eq!(
         h.send("!song current").as_deref(),
-        Some("Daft Punk - One More Time")
+        Some("Daft Punk - One More Time (YouTube, 0:00)")
     );
     assert_eq!(h.queued().len(), 1);
 }

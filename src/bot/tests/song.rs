@@ -59,7 +59,7 @@ async fn finished_with_an_empty_queue_goes_idle_once_heard() {
     let id = h.current_id();
     h.finish_current();
     assert!(!h.is_idle());
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     h.played(id);
     assert!(h.is_idle());
     assert_eq!(h.send("!song current"), reply("nothing is playing"));
@@ -73,10 +73,10 @@ async fn current_is_the_heard_track_until_its_end_went_out() {
     let a = h.current_id();
     h.finish_current();
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     assert_eq!(h.send("!queue show"), reply("Now: a\nNext: b\n1. c"));
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     assert_eq!(h.send("!queue show"), reply("Now: b\n1. c"));
 }
 
@@ -89,7 +89,7 @@ async fn next_during_the_end_of_a_track_skips_only_that_end() {
     assert_eq!(h.send("!song next"), None);
     assert_eq!(h.current_id(), b);
     assert_eq!(h.control().min_stream_id, b.0);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     assert_eq!(h.queued(), ["c"]);
 }
 
@@ -112,15 +112,15 @@ async fn short_tracks_are_heard_in_order() {
     let b = h.current_id();
     h.finish_current();
     assert_eq!(h.playing(), Some("c"));
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     assert_eq!(
         h.send("!queue show"),
         reply("Now: a\nNext: b\nthe queue is empty")
     );
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     h.played(b);
-    assert_eq!(h.send("!song current"), reply("c"));
+    assert_eq!(h.send("!song current"), reply("c (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -213,7 +213,10 @@ async fn finished_while_paused_waits_idle_and_stays_paused() {
     h.send("!song pause");
     h.finish_current();
     assert!(h.control().paused);
-    assert_eq!(h.send("!song current"), reply("a (paused)"));
+    assert_eq!(
+        h.send("!song current"),
+        reply("a (local file, 0:00, paused)")
+    );
     assert_eq!(h.queued(), ["b"]);
 }
 
@@ -239,11 +242,14 @@ async fn add_after_finishing_while_paused_keeps_the_pause() {
     assert!(h.control().paused);
     assert_eq!(h.playing(), None);
     assert_eq!(h.queued(), ["b"]);
-    assert_eq!(h.send("!song current"), reply("a (paused)"));
+    assert_eq!(
+        h.send("!song current"),
+        reply("a (local file, 0:00, paused)")
+    );
     assert_eq!(h.send("!song resume"), None);
     assert!(!h.control().paused);
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -254,11 +260,14 @@ async fn pause_holds_the_end_of_the_last_track() {
     h.finish_current();
     assert_eq!(h.send("!song pause"), None);
     assert!(h.control().paused);
-    assert_eq!(h.send("!song current"), reply("a (paused)"));
+    assert_eq!(
+        h.send("!song current"),
+        reply("a (local file, 0:00, paused)")
+    );
     assert!(!h.bot.player.is_playing());
     assert_eq!(h.send("!song resume"), None);
     assert!(!h.control().paused);
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     h.played(a);
     assert!(h.is_idle());
 }
@@ -282,7 +291,7 @@ async fn an_end_heard_before_the_end_of_decoding_moves_on_to_the_next_song() {
     h.played(a);
     h.finish_current_id(a);
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     assert_eq!(h.send("!queue show"), reply("Now: b\nthe queue is empty"));
 }
 
@@ -328,10 +337,10 @@ async fn a_failed_track_is_heard_to_its_end_before_the_next() {
     let a = h.current_id();
     h.fail_current("playback failed");
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     assert_eq!(h.control().min_stream_id, 0);
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -340,7 +349,7 @@ async fn next_during_the_rest_of_a_failed_track_skips_only_the_rest() {
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
     h.fail_current("playback failed");
     assert_eq!(h.send("!song next"), None);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     assert_eq!(h.queued(), ["c"]);
 }
 
@@ -355,7 +364,7 @@ async fn a_track_whose_thread_panicked_is_dropped_and_the_next_starts() {
         end_frame: false,
     });
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     assert!(h.control().min_stream_id > a.0);
 }
 
@@ -386,7 +395,7 @@ async fn two_streams_heard_at_once_leave_nothing_waiting() {
     h.finish_current();
     let b = h.current_id();
     h.played(b);
-    assert_eq!(h.send("!song current"), reply("b"));
+    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
     h.finish_current_id(b);
     assert!(h.is_idle());
     assert_eq!(h.send("!song current"), reply("nothing is playing"));
@@ -401,7 +410,7 @@ async fn a_tail_and_the_next_heard_at_once_move_on_to_the_third() {
     h.played(b);
     h.finish_current_id(b);
     assert_eq!(h.playing(), Some("c"));
-    assert_eq!(h.send("!song current"), reply("c"));
+    assert_eq!(h.send("!song current"), reply("c (local file, 0:00)"));
 }
 
 #[tokio::test]

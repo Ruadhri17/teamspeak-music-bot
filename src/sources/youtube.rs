@@ -14,7 +14,9 @@ use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
     process::Stopper,
-    sources::{Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy},
+    sources::{
+        Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy, length,
+    },
 };
 
 const YT_VIDEO_URL: &str = "https://www.youtube.com/watch?v=";
@@ -452,6 +454,9 @@ struct Entry {
     artists: Option<Vec<String>>,
     #[serde(default)]
     channel: Option<String>,
+    /// In seconds, `None` for a live stream.
+    #[serde(default)]
+    duration: Option<f64>,
 }
 
 /// The results of an album or playlist search, see `search_list`.
@@ -515,6 +520,7 @@ impl Entry {
             track,
             artists,
             channel,
+            duration,
             ..
         } = self;
         let artist = artists
@@ -534,6 +540,7 @@ impl Entry {
             location: Location::Youtube(id.parse()?),
             title,
             artist,
+            duration: length(duration),
         })
     }
 }

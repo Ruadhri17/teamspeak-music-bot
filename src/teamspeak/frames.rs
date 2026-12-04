@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 
 use tokio::sync::mpsc;
 
+use super::Heard;
 use crate::audio::{FRAME_SAMPLES, Frame};
 
 pub type Pcm = Box<[f32; FRAME_SAMPLES]>;
@@ -27,6 +28,8 @@ pub struct Frames {
     /// The stream of the last frame that went out while its end has not, for telling a
     /// buffer that ran dry from one whose audio is over.
     open: Option<u64>,
+    /// The stream of the last frame that went out and how many of its frames did.
+    heard: Heard,
 }
 
 impl Frames {
@@ -37,6 +40,7 @@ impl Frames {
             start: start.max(1),
             ended: Vec::new(),
             open: None,
+            heard: Heard::default(),
         }
     }
 
@@ -53,6 +57,7 @@ impl Frames {
             match frame {
                 Frame::Audio { stream, pcm } => {
                     self.open = Some(stream);
+                    self.count(stream);
                     return Some(pcm);
                 }
                 Frame::End { stream } => {
@@ -81,6 +86,19 @@ impl Frames {
             && let Some(frame) = self.pop(min_stream_id)
         {
             self.held.push_back(frame);
+        }
+    }
+
+    /// How far the stream of the last frame that went out has played.
+    pub fn heard(&self) -> Heard {
+        self.heard
+    }
+
+    fn count(&mut self, stream: u64) {
+        if self.heard.stream == stream {
+            self.heard.frames += 1;
+        } else {
+            self.heard = Heard { stream, frames: 1 };
         }
     }
 

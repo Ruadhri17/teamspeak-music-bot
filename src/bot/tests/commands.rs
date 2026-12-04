@@ -1,19 +1,79 @@
+use std::time::Duration;
+
 use super::harness::{Harness, author, on_channel, reply};
 use crate::{
+    bot::dispatch::clock,
     chat::MAX_MESSAGE_LEN,
     config::Volume,
     permissions::Role,
-    teamspeak::{ReplyTo, TeamspeakRequest},
+    teamspeak::{Heard, ReplyTo, TeamspeakRequest},
 };
+
+fn heard_for(seconds: u64) -> u64 {
+    seconds * 50
+}
+
+#[tokio::test]
+async fn current_tells_how_far_the_heard_stream_played() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3"]).await;
+    let stream = h.current_id().0;
+    h.heard.send_replace(Heard {
+        stream,
+        frames: heard_for(83),
+    });
+    assert_eq!(h.send("!song current"), reply("a (local file, 1:23)"));
+    h.heard.send_replace(Heard {
+        stream: stream + 1,
+        frames: heard_for(83),
+    });
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+}
+
+const LONG_TRACK: &str =
+    r#"printf '{"_type": "video", "id": "aaaaaaaaaaa", "title": "Long Mix", "duration": 3725.4}'"#;
+
+#[tokio::test]
+async fn current_tells_the_length_when_the_source_knows_it() {
+    let mut h = Harness::with_yt_dlp(LONG_TRACK);
+    h.add(&["long mix"]).await;
+    let stream = h.current_id().0;
+    h.heard.send_replace(Heard {
+        stream,
+        frames: heard_for(65),
+    });
+    h.send("!song pause");
+    assert_eq!(
+        h.send("!song current"),
+        reply("Long Mix (YouTube, 1:05 / 1:02:05, paused)")
+    );
+}
+
+#[test]
+fn clock_shows_minutes_and_hours() {
+    for (seconds, shown) in [
+        (0.0, "0:00"),
+        (59.9, "0:59"),
+        (61.0, "1:01"),
+        (3599.0, "59:59"),
+        (3600.0, "1:00:00"),
+        (36_061.0, "10:01:01"),
+    ] {
+        assert_eq!(clock(Duration::from_secs_f64(seconds)), shown);
+    }
+}
 
 #[tokio::test]
 async fn current_in_every_state() {
     let mut h = Harness::new();
     assert_eq!(h.send("!song current"), reply("nothing is playing"));
     h.add(&["a.mp3"]).await;
-    assert_eq!(h.send("!song current"), reply("a"));
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
     h.send("!song pause");
-    assert_eq!(h.send("!song current"), reply("a (paused)"));
+    assert_eq!(
+        h.send("!song current"),
+        reply("a (local file, 0:00, paused)")
+    );
 }
 
 #[tokio::test]
@@ -179,7 +239,10 @@ async fn titles_cannot_format_the_chat() {
         reply("Now: a\n1. \\[url=https\\]x\\[b\\]")
     );
     h.track_heard();
-    assert_eq!(h.send("!song current"), reply("\\[url=https\\]x\\[b\\]"));
+    assert_eq!(
+        h.send("!song current"),
+        reply("\\[url=https\\]x\\[b\\] (local file, 0:00)")
+    );
 }
 
 #[tokio::test]

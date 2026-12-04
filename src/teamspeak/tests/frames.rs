@@ -2,7 +2,10 @@ use tokio::sync::mpsc;
 
 use crate::{
     audio::{FRAME_SAMPLES, Frame},
-    teamspeak::frames::{Frames, Pcm},
+    teamspeak::{
+        Heard,
+        frames::{Frames, Pcm},
+    },
 };
 
 fn audio(stream: u64, n: u16) -> Frame {
@@ -121,4 +124,49 @@ fn a_stream_without_its_end_is_still_playing() {
     tx.try_send(end(1)).unwrap();
     assert_eq!(n(frames.next(0, true)), None);
     assert!(!frames.mid_stream(0));
+}
+
+#[test]
+fn heard_counts_the_frames_sent_of_the_last_stream() {
+    let (mut frames, _tx) = frames(1, vec![audio(1, 1), audio(1, 2), end(1), audio(2, 3)]);
+    assert_eq!(frames.heard(), Heard::default());
+    frames.next(0, false);
+    frames.next(0, true);
+    assert_eq!(
+        frames.heard(),
+        Heard {
+            stream: 1,
+            frames: 2
+        }
+    );
+    frames.next(0, true);
+    assert_eq!(
+        frames.heard(),
+        Heard {
+            stream: 2,
+            frames: 1
+        }
+    );
+}
+
+#[test]
+fn heard_stays_during_a_pause_and_skips_stopped_streams() {
+    let (mut frames, _tx) = frames(1, vec![audio(1, 1), audio(1, 2), audio(2, 3)]);
+    frames.next(0, false);
+    frames.hold(2);
+    assert_eq!(
+        frames.heard(),
+        Heard {
+            stream: 1,
+            frames: 1
+        }
+    );
+    frames.next(2, false);
+    assert_eq!(
+        frames.heard(),
+        Heard {
+            stream: 2,
+            frames: 1
+        }
+    );
 }
