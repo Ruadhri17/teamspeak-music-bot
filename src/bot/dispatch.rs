@@ -7,7 +7,6 @@ use tracing::debug;
 
 use super::Bot;
 use crate::{
-    audio::FRAME_DURATION,
     chat,
     commands::Command,
     permissions::{self, Role},
@@ -126,23 +125,18 @@ impl Bot {
         let Some(current) = self.player.current() else {
             return "nothing is playing".to_string();
         };
-        let heard = *self.heard.borrow();
-        let frames = if heard.stream == current.stream {
-            u32::try_from(heard.frames).unwrap_or(u32::MAX)
-        } else {
-            0
-        };
-        let position = clock(FRAME_DURATION.saturating_mul(frames));
+        let position = clock(self.heard.borrow().played(current.stream));
         let time = match current.track.duration {
             Some(duration) => format!("{position} / {}", clock(duration)),
             None => position,
         };
+        let source = current.track.location.source_name();
         let paused = if current.paused { ", paused" } else { "" };
-        format!(
-            "{} ({}, {time}{paused})",
-            chat::escape(&current.track.display_name()),
-            current.track.location.source_name()
-        )
+        let details = format!(" ({source}, {time}{paused})");
+        // A title too long for one message is cut, so the details still show.
+        let room = chat::MAX_MESSAGE_LEN - details.len();
+        let name = chat::fit(&current.track.display_name(), usize::MAX, room);
+        name + &details
     }
 
     /// `!queue show [page]`. Always replies (informational command), in one message.
@@ -197,8 +191,8 @@ impl Bot {
 
 /// `m:ss`, or `h:mm:ss` from an hour on, in whole seconds.
 pub(super) fn clock(time: Duration) -> String {
-    let seconds = time.as_secs();
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let total = time.as_secs();
+    let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
     if hours > 0 {
         format!("{hours}:{minutes:02}:{seconds:02}")
     } else {

@@ -9,14 +9,12 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP, RunError, StreamSpec, YtDlp};
+use super::yt_dlp::{self, LOOKUP, RunError, StreamSpec, YtDlp, length};
 use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
     process::Stopper,
-    sources::{
-        Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy, length,
-    },
+    sources::{Found, Location, Playlist, QueryType, SearchKind, TrackRef, cookies::CookieCopy},
 };
 
 const YT_VIDEO_URL: &str = "https://www.youtube.com/watch?v=";
@@ -521,7 +519,7 @@ impl Entry {
             artists,
             channel,
             duration,
-            ..
+            live_status,
         } = self;
         let artist = artists
             .unwrap_or_default()
@@ -540,7 +538,8 @@ impl Entry {
             location: Location::Youtube(id.parse()?),
             title,
             artist,
-            duration: length(duration),
+            // A live stream has no end, whatever `yt-dlp` says.
+            duration: length(duration).filter(|_| live_status != Some(LiveStatus::IsLive)),
         })
     }
 }

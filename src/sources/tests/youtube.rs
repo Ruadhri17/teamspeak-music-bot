@@ -18,11 +18,12 @@ use crate::{
     process::Stopper,
     secrets::{Proxy, Secret},
     sources::{
-        Found, Location, Playlist, QueryType, SearchKind, TrackRef, length,
+        Found, Location, Playlist, QueryType, SearchKind, TrackRef,
         youtube::{
             Clients, InvalidId, LinkError, PlaylistId, VideoId, YoutubeError, YoutubeLink, open,
             open_with, parse_link, parse_output, resolve, resolve_with, yt_dlp_command,
         },
+        yt_dlp::length,
     },
 };
 
@@ -450,6 +451,7 @@ async fn real_search_finds_a_video() {
     assert_eq!(tracks.len(), 1);
     assert!(matches!(tracks[0].location, Location::Youtube(_)));
     assert!(!tracks[0].title.is_empty());
+    assert!(tracks[0].duration.is_some());
 }
 
 #[tokio::test]
@@ -491,6 +493,7 @@ async fn real_album_search_gives_the_album_with_its_artist() {
         found.tracks[0].display_name(),
         "Daft Punk - Give Life Back to Music"
     );
+    assert!(found.tracks.iter().all(|track| track.duration.is_some()));
 }
 
 #[tokio::test]
@@ -1741,6 +1744,15 @@ fn a_length_that_is_missing_zero_or_not_a_number_is_none() {
 #[test]
 fn a_video_without_a_length_has_none() {
     let json = r#"{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Live", "duration": null}"#;
+    assert_eq!(
+        parse_output(json.as_bytes()).unwrap().tracks,
+        [track("5NV6Rdv1a3I", "Live")]
+    );
+}
+
+#[test]
+fn a_live_stream_has_no_length() {
+    let json = r#"{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Live", "live_status": "is_live", "duration": 240}"#;
     assert_eq!(
         parse_output(json.as_bytes()).unwrap().tracks,
         [track("5NV6Rdv1a3I", "Live")]

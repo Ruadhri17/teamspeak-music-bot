@@ -9,7 +9,7 @@
 
 use std::collections::VecDeque;
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::Heard;
 use crate::audio::{FRAME_SAMPLES, Frame};
@@ -28,19 +28,20 @@ pub struct Frames {
     /// The stream of the last frame that went out while its end has not, for telling a
     /// buffer that ran dry from one whose audio is over.
     open: Option<u64>,
-    /// The stream of the last frame that went out and how many of its frames did.
-    heard: Heard,
+    /// The stream of the last frame that went out and how many of its frames did, for
+    /// the bot.
+    heard: watch::Sender<Heard>,
 }
 
 impl Frames {
-    pub fn new(channel: mpsc::Receiver<Frame>, start: usize) -> Self {
+    pub fn new(channel: mpsc::Receiver<Frame>, start: usize, heard: watch::Sender<Heard>) -> Self {
         Self {
             channel,
             held: VecDeque::new(),
             start: start.max(1),
             ended: Vec::new(),
             open: None,
-            heard: Heard::default(),
+            heard,
         }
     }
 
@@ -89,17 +90,14 @@ impl Frames {
         }
     }
 
-    /// How far the stream of the last frame that went out has played.
-    pub fn heard(&self) -> Heard {
-        self.heard
-    }
-
-    fn count(&mut self, stream: u64) {
-        if self.heard.stream == stream {
-            self.heard.frames += 1;
-        } else {
-            self.heard = Heard { stream, frames: 1 };
-        }
+    fn count(&self, stream: u64) {
+        self.heard.send_modify(|heard| {
+            if heard.stream == stream {
+                heard.frames += 1;
+            } else {
+                *heard = Heard { stream, frames: 1 };
+            }
+        });
     }
 
     /// The streams heard to their end since the last call, oldest first.

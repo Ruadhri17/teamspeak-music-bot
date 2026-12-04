@@ -4,7 +4,7 @@ use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
 
 use crate::{
-    audio::{AudioInput, PlayResult},
+    audio::{AudioInput, FRAME_DURATION, PlayResult},
     bot::{Bot, BotChannels},
     config::{Config, ConfigLocation, SourceKind},
     events::Action,
@@ -35,7 +35,7 @@ pub struct Harness {
     pub dir: TempDir,
     pub scripts: Option<TempDir>,
     control: watch::Receiver<AudioControl>,
-    pub heard: watch::Sender<Heard>,
+    heard: watch::Sender<Heard>,
     pub config: watch::Receiver<Arc<Config>>,
     _reload_requests: mpsc::Sender<()>,
     _teamspeak_events: mpsc::Sender<TeamspeakEvent>,
@@ -226,6 +226,14 @@ impl Harness {
 
     pub fn is_idle(&self) -> bool {
         self.bot.player.is_idle()
+    }
+
+    pub fn heard_for(&self, stream: u64, seconds: u64) {
+        let per_second = 1000 / FRAME_DURATION.as_millis() as u64;
+        self.heard.send_replace(Heard {
+            stream,
+            frames: seconds * per_second,
+        });
     }
 
     pub fn current_id(&self) -> PlaybackId {
