@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 /// A value filled in when an event runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placeholder {
-    /// The song that started, as `!song current` shows it.
+    /// The full name of the song that started.
     Song,
     /// The performers of the song, empty when the source does not know them.
     Artist,
