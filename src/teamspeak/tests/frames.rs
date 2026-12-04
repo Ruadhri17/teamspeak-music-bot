@@ -1,4 +1,4 @@
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     audio::{FRAME_SAMPLES, Frame},
@@ -20,11 +20,24 @@ fn end(stream: u64) -> Frame {
 }
 
 fn frames(start: usize, queued: Vec<Frame>) -> (Frames, mpsc::Sender<Frame>) {
+    let (frames, tx, _) = counting(start, queued);
+    (frames, tx)
+}
+
+fn counting(
+    start: usize,
+    queued: Vec<Frame>,
+) -> (Frames, mpsc::Sender<Frame>, watch::Receiver<Heard>) {
     let (tx, rx) = mpsc::channel(64);
     for frame in queued {
         tx.try_send(frame).unwrap();
     }
-    (Frames::new(rx, start), tx)
+    let (heard_tx, heard_rx) = watch::channel(Heard::default());
+    (Frames::new(rx, start, heard_tx), tx, heard_rx)
+}
+
+fn heard(stream: u64, frames: u64) -> Heard {
+    Heard { stream, frames }
 }
 
 fn n(pcm: Option<Pcm>) -> Option<u16> {
@@ -128,45 +141,32 @@ fn a_stream_without_its_end_is_still_playing() {
 
 #[test]
 fn heard_counts_the_frames_sent_of_the_last_stream() {
-    let (mut frames, _tx) = frames(1, vec![audio(1, 1), audio(1, 2), end(1), audio(2, 3)]);
-    assert_eq!(frames.heard(), Heard::default());
+    let (mut frames, _tx, heard_rx) =
+        counting(1, vec![audio(1, 1), audio(1, 2), end(1), audio(2, 3)]);
+    assert_eq!(*heard_rx.borrow(), Heard::default());
     frames.next(0, false);
     frames.next(0, true);
-    assert_eq!(
-        frames.heard(),
-        Heard {
-            stream: 1,
-            frames: 2
-        }
-    );
+    assert_eq!(*heard_rx.borrow(), heard(1, 2));
     frames.next(0, true);
-    assert_eq!(
-        frames.heard(),
-        Heard {
-            stream: 2,
-            frames: 1
-        }
-    );
+    assert_eq!(*heard_rx.borrow(), heard(2, 1));
 }
 
 #[test]
 fn heard_stays_during_a_pause_and_skips_stopped_streams() {
-    let (mut frames, _tx) = frames(1, vec![audio(1, 1), audio(1, 2), audio(2, 3)]);
+    let (mut frames, _tx, heard_rx) = counting(1, vec![audio(1, 1), audio(1, 2), audio(2, 3)]);
     frames.next(0, false);
     frames.hold(2);
-    assert_eq!(
-        frames.heard(),
-        Heard {
-            stream: 1,
-            frames: 1
-        }
-    );
+    assert_eq!(*heard_rx.borrow(), heard(1, 1));
     frames.next(2, false);
-    assert_eq!(
-        frames.heard(),
-        Heard {
-            stream: 2,
-            frames: 1
-        }
-    );
+    assert_eq!(*heard_rx.borrow(), heard(2, 1));
+}
+
+#[test]
+fn frames_gathered_for_the_start_are_not_heard_yet() {
+    let (mut frames, tx, heard_rx) = counting(3, vec![audio(1, 1), audio(1, 2)]);
+    assert_eq!(n(frames.next(0, false)), None);
+    assert_eq!(*heard_rx.borrow(), Heard::default());
+    tx.try_send(audio(1, 3)).unwrap();
+    frames.next(0, false);
+    assert_eq!(*heard_rx.borrow(), heard(1, 1));
 }

@@ -126,6 +126,13 @@ pub(super) enum RunError<E> {
     },
 }
 
+/// A length in seconds from `yt-dlp`, `None` when it is missing, zero or not a number.
+pub(super) fn length(seconds: Option<f64>) -> Option<Duration> {
+    Duration::try_from_secs_f64(seconds?)
+        .ok()
+        .filter(|duration| !duration.is_zero())
+}
+
 /// What a run that succeeded printed.
 #[derive(Debug)]
 pub(super) struct Printed {

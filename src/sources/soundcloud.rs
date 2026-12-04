@@ -25,11 +25,13 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, Printed, RunError, StreamSpec, YtDlp};
+use super::yt_dlp::{
+    self, LOOKUP, LOOKUP_TIMEOUT, Limits, Printed, RunError, StreamSpec, YtDlp, length,
+};
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef, length},
+    sources::{Early, Found, Location, Playlist, QueryType, SearchKind, TrackRef},
 };
 
 /// Hosts that `sources/mod.rs` sends here. Compared exactly, a lookalike host never passes.
@@ -676,11 +678,8 @@ pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
     match lines(output).next().ok_or_else(unexpected)?? {
         Line::Checked(checked) => {
             checked.playable()?;
-            Ok(Found::track(track_ref(
-                &checked.id,
-                checked.title,
-                checked.duration,
-            )?))
+            let track = track_ref(&checked.id, checked.title, checked.duration)?;
+            Ok(Found::track(track))
         }
         Line::Set { .. } | Line::Track(_) => Err(unexpected()),
     }

@@ -6,28 +6,47 @@ use crate::{
     chat::MAX_MESSAGE_LEN,
     config::Volume,
     permissions::Role,
-    teamspeak::{Heard, ReplyTo, TeamspeakRequest},
+    teamspeak::{ReplyTo, TeamspeakRequest},
 };
-
-fn heard_for(seconds: u64) -> u64 {
-    seconds * 50
-}
 
 #[tokio::test]
 async fn current_tells_how_far_the_heard_stream_played() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
     let stream = h.current_id().0;
-    h.heard.send_replace(Heard {
-        stream,
-        frames: heard_for(83),
-    });
+    h.heard_for(stream, 83);
     assert_eq!(h.send("!song current"), reply("a (local file, 1:23)"));
-    h.heard.send_replace(Heard {
-        stream: stream + 1,
-        frames: heard_for(83),
-    });
+    h.heard_for(stream + 1, 83);
     assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn current_of_a_tail_tells_its_own_position() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    let a = h.current_id().0;
+    h.finish_current();
+    let b = h.current_id().0;
+    assert_ne!(a, b);
+    h.heard_for(a, 83);
+    assert_eq!(h.send("!song current"), reply("a (local file, 1:23)"));
+    h.heard_for(b, 1);
+    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn current_of_a_later_paused_song_tells_its_position() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    h.send("!song next");
+    let b = h.current_id().0;
+    assert_ne!(b, 0);
+    h.send("!song pause");
+    h.heard_for(b, 10);
+    assert_eq!(
+        h.send("!song current"),
+        reply("b (local file, 0:10, paused)")
+    );
 }
 
 const LONG_TRACK: &str =
@@ -38,14 +57,31 @@ async fn current_tells_the_length_when_the_source_knows_it() {
     let mut h = Harness::with_yt_dlp(LONG_TRACK);
     h.add(&["long mix"]).await;
     let stream = h.current_id().0;
-    h.heard.send_replace(Heard {
-        stream,
-        frames: heard_for(65),
-    });
+    h.heard_for(stream, 65);
+    assert_eq!(
+        h.send("!song current"),
+        reply("Long Mix (YouTube, 1:05 / 1:02:05)")
+    );
     h.send("!song pause");
     assert_eq!(
         h.send("!song current"),
         reply("Long Mix (YouTube, 1:05 / 1:02:05, paused)")
+    );
+}
+
+#[tokio::test]
+async fn current_cuts_a_long_title_and_keeps_the_details() {
+    let title = "x".repeat(2000);
+    let script = format!(
+        r#"printf '{{"_type": "video", "id": "aaaaaaaaaaa", "title": "{title}", "duration": 100}}'"#
+    );
+    let mut h = Harness::with_yt_dlp(&script);
+    h.add(&["long title"]).await;
+    let reply = h.send("!song current").unwrap();
+    assert!(reply.len() <= MAX_MESSAGE_LEN, "{}", reply.len());
+    assert!(
+        reply.ends_with("\u{2026} (YouTube, 0:00 / 1:40)"),
+        "{reply}"
     );
 }
 

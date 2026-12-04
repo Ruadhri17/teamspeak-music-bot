@@ -88,6 +88,17 @@ pub struct Heard {
     pub frames: u64,
 }
 
+impl Heard {
+    /// How long `stream` has played, zero when another stream was heard last.
+    pub fn played(self, stream: u64) -> Duration {
+        if self.stream == stream {
+            FRAME_DURATION.saturating_mul(u32::try_from(self.frames).unwrap_or(u32::MAX))
+        } else {
+            Duration::ZERO
+        }
+    }
+}
+
 pub struct Client {
     connection: Connection,
     /// Chat messages to the rest of the bot.
@@ -103,7 +114,6 @@ pub struct Client {
     metrics: AudioMetrics,
     metrics_interval: Duration,
     control: watch::Receiver<AudioControl>,
-    heard: watch::Sender<Heard>,
     /// Volume and Opus for the frame that goes out.
     output: Output,
     /// A frame went out since the last end-of-speech packet.
@@ -171,11 +181,10 @@ impl Client {
             client_events,
             last_channel: None,
             requests,
-            frames: Frames::new(frames, audio::frames_in(config.audio.start_buffer)),
+            frames: Frames::new(frames, audio::frames_in(config.audio.start_buffer), heard),
             metrics: AudioMetrics::default(),
             metrics_interval: config.logging.metrics_interval,
             control,
-            heard,
             output: Output::new(config.audio.bitrate, config.audio.complexity)
                 .map_err(TeamspeakError::Encoder)?,
             talking: false,
@@ -508,7 +517,6 @@ impl Client {
         } else {
             match self.frames.next(control.min_stream_id, self.talking) {
                 Some(mut pcm) => {
-                    self.heard.send_replace(self.frames.heard());
                     let started = std::time::Instant::now();
                     let encoded = self.output.encode(&mut pcm, control.volume);
                     self.metrics.sent(started.elapsed());

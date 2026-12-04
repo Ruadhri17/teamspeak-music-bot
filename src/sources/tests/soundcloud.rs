@@ -648,6 +648,20 @@ fn track_link() -> QueryType {
 }
 
 #[tokio::test]
+async fn a_track_link_gives_its_length() {
+    assert!(CHECKED_LINE.contains(r#""duration": %(duration)j"#));
+    let line = r#"{"kind": "checked", "id": "88335161", "title": "Jingle", "duration": 246.4, "formats": ["hls_aac_96k"]}"#;
+    let (_dir, path) = fake_yt_dlp(&printing(line));
+    let found = resolve_with(&path, track_link(), SearchKind::Track)
+        .await
+        .unwrap();
+    assert_eq!(
+        found,
+        Found::track(lasting(246.4, track("88335161", "Jingle")))
+    );
+}
+
+#[tokio::test]
 async fn a_track_link_is_read_with_its_formats() {
     let line = checked("88335161", "Jingle", &["hls_aac_96k"]);
     let (dir, path) = fake_yt_dlp(&printing(&line));

@@ -48,13 +48,6 @@ pub struct TrackRef {
     pub duration: Option<Duration>,
 }
 
-/// A length in seconds from `yt-dlp`, `None` when it is missing, zero or not a number.
-fn length(seconds: Option<f64>) -> Option<Duration> {
-    seconds
-        .filter(|seconds| *seconds > 0.0)
-        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-}
-
 impl TrackRef {
     /// How the song is shown: `!song current`, `!queue show` and `{song}` in events.
     /// `artist - title` when the artist is known, otherwise the title.
