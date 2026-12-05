@@ -143,10 +143,11 @@ async fn check_path(
     full: bool,
 ) -> anyhow::Result<()> {
     let youtube = config.sources.youtube.clone();
+    let paths = config.paths.clone();
     let start = Instant::now();
     // Only the first video is played, so a playlist is not listed further.
     let found = youtube::resolve_with(
-        &config.paths.yt_dlp_path,
+        &paths.yt_dlp_path,
         &youtube,
         query,
         SearchKind::Track,
@@ -178,7 +179,6 @@ async fn check_path(
         start.elapsed().as_secs_f64()
     );
 
-    let paths = config.paths.clone();
     let limit = (!full).then_some(SAMPLE_LENGTH);
     // The decoder and the yt-dlp stream block, so they get their own thread.
     let decoded =

@@ -196,27 +196,11 @@ pub async fn resolve(
     kind: SearchKind,
     max_playlist_len: NonZeroUsize,
 ) -> Result<Found, YoutubeError> {
-    match resolve_with(
-        yt_dlp,
-        config,
-        query,
-        kind,
-        max_playlist_len,
-        Clients::Preferred,
-    )
-    .await
-    {
+    let lookup = |clients| resolve_with(yt_dlp, config, query, kind, max_playlist_len, clients);
+    match lookup(Clients::Preferred).await {
         Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
             warn!("yt-dlp lookup failed with the preferred clients, retrying with its defaults");
-            resolve_with(
-                yt_dlp,
-                config,
-                query,
-                kind,
-                max_playlist_len,
-                Clients::Default,
-            )
-            .await
+            lookup(Clients::Default).await
         }
         result => result,
     }
@@ -647,14 +631,7 @@ pub fn open(
     id: &VideoId,
     stop: &Stopper,
 ) -> Result<AudioInput, YoutubeError> {
-    start(
-        yt_dlp,
-        config,
-        id,
-        Clients::Preferred,
-        OPEN_ATTEMPTS,
-        stop.clone(),
-    )
+    start(yt_dlp, config, id, Clients::Preferred, OPEN_ATTEMPTS, stop)
 }
 
 /// One attempt with the given clients, no retry. For `yt-check`, which tests each path on its own.
@@ -665,7 +642,7 @@ pub fn open_with(
     clients: Clients,
     stop: &Stopper,
 ) -> Result<AudioInput, YoutubeError> {
-    start(yt_dlp, config, id, clients, 1, stop.clone())
+    start(yt_dlp, config, id, clients, 1, stop)
 }
 
 /// The first attempt uses `clients`, retries always use the `yt-dlp` defaults.
@@ -675,7 +652,7 @@ fn start(
     id: &VideoId,
     clients: Clients,
     attempts: u32,
-    stop: Stopper,
+    stop: &Stopper,
 ) -> Result<AudioInput, YoutubeError> {
     let yt_dlp = yt_dlp.to_path_buf();
     let config = config.clone();
@@ -694,5 +671,5 @@ fn start(
             is_age_restricted(stderr).then(|| io::Error::other(YoutubeError::AgeRestricted))
         },
     };
-    yt_dlp::stream(spec, attempts, stop).map_err(YoutubeError::Spawn)
+    yt_dlp::stream(spec, attempts, stop.clone()).map_err(YoutubeError::Spawn)
 }
