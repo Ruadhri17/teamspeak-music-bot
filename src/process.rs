@@ -5,7 +5,7 @@
 //! only when it exits on its own or on SIGTERM. SIGKILL leaves about 85 MB behind every time.
 //!
 //! - `stop`: stop one `std` child and reap it
-//! - `Stopper`: stop the processes of one playback from another thread
+//! - `Stopper`: stop the processes and tasks of one playback from another thread
 //! - `TermOnDrop`: a tokio child that is stopped when it is dropped
 //! - `lower_priority`: helpers run at the lowest CPU priority, behind the audio clock
 
@@ -25,6 +25,7 @@ use tokio::{
     io::AsyncReadExt,
     process::{Child, ChildStderr, ChildStdout},
 };
+use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 /// How long a process gets to exit after SIGTERM.
@@ -84,9 +85,13 @@ pub fn stop(child: &mut std::process::Child) {
 /// processes at once. A thread blocked reading from a stalled process is freed too, which
 /// a flag alone cannot do. A process given a gentler signal than SIGKILL gets SIGKILL after
 /// `STOP_GRACE` if it still runs: the thread that would stop it may itself be blocked
-/// reading from it. Clones share the same state.
+/// reading from it. A task (the download of a radio stream) waits on `token` instead.
+/// Clones share the same state.
 #[derive(Clone, Debug, Default)]
-pub struct Stopper(Arc<Mutex<Stopping>>);
+pub struct Stopper {
+    state: Arc<Mutex<Stopping>>,
+    token: CancellationToken,
+}
 
 #[derive(Debug, Default)]
 struct Stopping {
@@ -105,6 +110,7 @@ impl Stopper {
     /// Sets the flag and signals every watched process. Processes that already exited
     /// are skipped. Only short system calls under the lock, safe to call from async code.
     pub fn stop(&self) {
+        self.token.cancel();
         let mut stopping = self.lock();
         stopping.stopped = true;
         // Taken out: each process is signalled once, a second `stop` finds nothing left.
@@ -120,6 +126,11 @@ impl Stopper {
 
     pub fn is_stopped(&self) -> bool {
         self.lock().stopped
+    }
+
+    /// Cancelled when the playback stops, for a task that does its work itself.
+    pub fn token(&self) -> CancellationToken {
+        self.token.clone()
     }
 
     /// Signals `child` with `signal` when the playback stops, at once if it already has.
@@ -146,7 +157,7 @@ impl Stopper {
     /// A panic while holding the lock cannot leave the state half changed, so a poisoned
     /// lock is used as it is.
     fn lock(&self) -> MutexGuard<'_, Stopping> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

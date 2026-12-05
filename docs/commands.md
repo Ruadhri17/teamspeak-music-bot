@@ -93,6 +93,7 @@ Examples:
 !play --source soundcloud get lucky
 !play https://soundcloud.com/<artist>/sets/<name>
 !play https://www.twitch.tv/<channel>
+!play https://stream.example.com/live.mp3
 ```
 
 **Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist`, before or after it (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
@@ -128,6 +129,18 @@ Twitch links:
 - Twitch puts ads into the stream for viewers without a subscription. The bot plays them like the rest of the stream. During an ad Twitch sends video along with the sound, so the bot's server downloads about 30 times more data than for the stream itself, a few MB per ad.
 - Clips (`clips.twitch.tv/...`) are refused (`Twitch clips are not supported, add a channel or a video by its link`), other pages of the site too. Twitch has no search in the bot (`--source twitch` says so), add a channel or a video by its link.
 - A live channel cannot be the sound of an event, it would never end. A video can.
+
+Internet radio:
+
+- Any other `http://` or `https://` link is taken as an internet radio stream (Icecast or Shoutcast), for example the address a station gives for its player or for VLC. Write the link with `https://` or `http://`, without it the bot searches for the text instead.
+- The link may point to the stream itself or to a playlist of it (`.pls` or `.m3u`). The first stream of the playlist that answers plays, a station often lists a few mirrors. HLS streams (`.m3u8` with `#EXT-X-` lines) are not supported yet (`HLS radio streams are not supported yet`), nor servers that answer in the old Shoutcast way (`ICY 200 OK`, the bot says `cannot reach the radio`).
+- The stream plays until you skip it with `!next`. When the station ends it, the connection drops or the stream sends nothing for 20 seconds, the bot says so (`the radio ended its stream`, `the radio connection dropped`, `the radio stopped sending`) and the queue moves on. Add the station again to go on listening.
+- `!current` shows the name the station gives itself, and the song it plays now when the station sends it, e.g. `Some Radio: Artist - Title (radio, live 12:03)`. A station that sends no song shows only its name, one without a name shows the name of its server. The programme is not shown, stations do not send it in the stream. The song changes in `!current` up to half a minute before it is heard: the station sends the song ahead of the audio the bot keeps ready.
+- The bot only connects to public addresses on the internet. A link to a private network (`192.168.x.x`, `10.x.x.x`, `localhost` and the like) or to the bot's own server, also through a redirect, is refused (`this link points to a private network`). Links to web pages of other sites are refused (`this link is not from a supported site or a radio stream`), and so are audio files (`this link is an audio file, not a radio stream`), also one that comes faster than a radio sends, which is found out only when it starts.
+- A link may contain a private token of your account at the station (`?token=...`). The bot never writes the link to the chat or to its log, only the name of the server goes to the log. `!current` links to the homepage the station gives, never to the stream. Your own `!play` message with the link is still seen by everyone in the channel, send it in a private message to the bot to keep the token to yourself.
+- A playlist is read when the station is added. A link that holds a token valid for a short time may stop working while it waits in the queue.
+- Pausing a radio does not stop the station. After `!resume` the bot plays what it had ready (up to about half a minute), then goes on live, the rest of the pause is missed. The bot keeps receiving the stream during the pause, about 60 MB an hour at 128 kbit/s.
+- Radio has no search in the bot (`--source radio` says so), add a station by the link of its stream. A radio cannot be the sound of an event, it would never end, so the sound of an event cannot be a link of another site at all.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
@@ -170,9 +183,9 @@ Both commands do the same thing: they skip the current song, including one that 
 
 ### `!current`
 
-Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube, SoundCloud and Twitch videos do, a live stream and a local file do not. A live Twitch channel shows `live` before the time. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
+Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube, SoundCloud and Twitch videos do, a live stream and a local file do not. A live Twitch channel and a radio show `live` before the time, a radio also shows the song it plays now after its name. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
 
-The name of the source is a link to the page of the song (the channel or the video on Twitch), which opens in the browser when clicked in TS3 and TS6. The bot sends it as BBCode, for example `[url=https://www.youtube.com/watch?v=5NV6Rdv1a3I]YouTube[/url]`. A local file has no link. A SoundCloud song is linked when yt-dlp gave the address of its page and the bot accepts it as the link of a track, as it would from the chat. Otherwise, for example for a private track inside a public set, its source is shown without a link.
+The name of the source is a link to the page of the song (the channel or the video on Twitch, the homepage of a radio station), which opens in the browser when clicked in TS3 and TS6. The bot sends it as BBCode, for example `[url=https://www.youtube.com/watch?v=5NV6Rdv1a3I]YouTube[/url]`. A local file and a station that gives no homepage have no link. A SoundCloud song is linked when yt-dlp gave the address of its page and the bot accepts it as the link of a track, as it would from the chat. Otherwise, for example for a private track inside a public set, its source is shown without a link.
 
 Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue` shows the same names.
 
@@ -192,7 +205,7 @@ To skip the song that is playing now, use `!next`. Removing by name does not rea
 
 ### `!queue jump <number>`
 
-Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube, SoundCloud or Twitch starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
+Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube, SoundCloud, Twitch or a radio starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
 
 ### `!queue clear`
 

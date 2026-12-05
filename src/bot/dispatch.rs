@@ -10,7 +10,7 @@ use crate::{
     chat,
     commands::{Command, QueuePosition},
     permissions::{self, Role},
-    sources::TrackRef,
+    sources::{TrackRef, radio::NowPlaying},
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
 };
 
@@ -148,8 +148,12 @@ impl Bot {
         let paused = if current.paused { ", paused" } else { "" };
         let details = format!(" ({source}, {time}{paused})");
         // A title too long for one message is cut, so the details still show.
-        let room = chat::MAX_MESSAGE_LEN - details.len();
-        let name = chat::fit(&current.track.display_name(), usize::MAX, room);
+        let room = chat::MAX_MESSAGE_LEN.saturating_sub(details.len());
+        let mut name = current.track.display_name().into_owned();
+        if let Some(playing) = current.now_playing.and_then(NowPlaying::get) {
+            name = format!("{name}: {playing}");
+        }
+        let name = chat::fit(&name, usize::MAX, room);
         name + &details
     }
 

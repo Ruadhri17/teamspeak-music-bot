@@ -4,14 +4,16 @@
 //! - `resolve` and `open`: what every source does, the source chosen by its kind or by
 //!   the `Location` of a track. A closed set of sources, so a `match`, not a trait.
 //! - `parse_query`: link or search phrase, links checked against each source allow-list of hosts
-//! - `link_source`: the source a link belongs to, chosen by its host
+//! - `link_source`: the source a link belongs to, chosen by its host, radio for any other
 //! - `lookup_changed`: whether a new config changes how a link is looked up
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
 //! - `yt_dlp`: the runner of YouTube, SoundCloud and Twitch
+//! - `radio`: streams the bot fetches itself, from public addresses only
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
 pub mod cookies;
 pub mod local;
+pub mod radio;
 pub mod soundcloud;
 mod spotify;
 pub mod twitch;
@@ -108,6 +110,7 @@ pub enum Location {
         page: Option<TrackPage>,
     },
     Twitch(twitch::Target),
+    Radio(radio::Station),
     // TODO: Tidal, Spotify with their own IDs.
 }
 
@@ -120,22 +123,29 @@ impl Location {
             Location::Youtube(_) => "YouTube",
             Location::Soundcloud { .. } => "SoundCloud",
             Location::Twitch(_) => "Twitch",
+            Location::Radio(_) => "radio",
         }
     }
 
-    /// A live Twitch channel, it has no end the bot knows of. A YouTube live stream is not
-    /// told apart yet.
+    /// A live Twitch channel or a radio, it has no end the bot knows of. A YouTube live
+    /// stream is not told apart yet.
     pub fn is_live(&self) -> bool {
-        matches!(self, Location::Twitch(twitch::Target::Channel(_)))
+        matches!(
+            self,
+            Location::Twitch(twitch::Target::Channel(_)) | Location::Radio(_)
+        )
     }
 
     /// The page of the song on its site, for a link on the chat. Safe in BBCode, it holds
-    /// no brackets or spaces. `None` for files and a SoundCloud track without its page.
+    /// no brackets or spaces, a station gives its own and the bot checks it. `None` for
+    /// files, a SoundCloud track without its page and a station that gives none. Never
+    /// the stream of a station.
     pub fn page(&self) -> Option<String> {
         match self {
             Location::Youtube(id) => Some(id.url()),
             Location::Soundcloud { page, .. } => page.as_ref().map(|page| page.as_str().to_owned()),
             Location::Twitch(target) => Some(target.url()),
+            Location::Radio(station) => station.page().map(str::to_owned),
             Location::Local(_) | Location::File(_) => None,
         }
     }
@@ -161,7 +171,7 @@ pub enum QueryType {
 /// Tells a link from a search phrase. Expects trimmed text with BBCode already removed.
 ///
 /// A link without a scheme only counts for a known host.
-/// A link with a scheme stays a link even for an unknown host, resolving rejects it later.
+/// A link with a scheme stays a link even for an unknown host, it goes to the radio.
 pub fn parse_query(query: &str) -> QueryType {
     if query.contains(char::is_whitespace) {
         return QueryType::Phrase(query.to_owned());
@@ -170,7 +180,7 @@ pub fn parse_query(query: &str) -> QueryType {
         Ok(url) => Some(url).filter(|url| matches!(url.scheme(), "http" | "https")),
         Err(url::ParseError::RelativeUrlWithoutBase) => Url::parse(&format!("https://{query}"))
             .ok()
-            .filter(|url| link_source(url).is_some()),
+            .filter(|url| service(url).is_some()),
         Err(_) => None,
     };
     match url {
@@ -189,9 +199,14 @@ pub fn music_dir(sources: &SourcesConfig) -> Result<&Path, String> {
         .ok_or_else(|| "the local source is disabled".to_string())
 }
 
-/// The source a link belongs to by its host, compared exactly. `None` for a host no
-/// source knows.
-pub fn link_source(url: &Url) -> Option<SourceKind> {
+/// The source a link belongs to by its host, compared exactly. A host no service knows
+/// is a radio.
+pub fn link_source(url: &Url) -> SourceKind {
+    service(url).unwrap_or(SourceKind::Radio)
+}
+
+/// The service with the host of `url` on its allow-list.
+fn service(url: &Url) -> Option<SourceKind> {
     let host = url.host_str()?;
     if youtube::HOSTS.contains(&host) {
         Some(SourceKind::Youtube)
@@ -206,13 +221,13 @@ pub fn link_source(url: &Url) -> Option<SourceKind> {
 
 /// Whether looking up the link `url` runs with other settings under `new` than under
 /// `old`, see `resolve`. YouTube runs `yt-dlp` with all its settings, SoundCloud and
-/// Twitch only take its path. A link of no known host is refused before anything runs.
+/// Twitch only take its path. A radio takes no settings.
 pub fn lookup_changed(old: &Config, new: &Config, url: &Url) -> bool {
     let yt_dlp_changed = old.paths.yt_dlp_path != new.paths.yt_dlp_path;
     match link_source(url) {
-        Some(SourceKind::Youtube) => yt_dlp_changed || old.sources.youtube != new.sources.youtube,
-        Some(SourceKind::Soundcloud | SourceKind::Twitch) => yt_dlp_changed,
-        Some(SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local) | None => false,
+        SourceKind::Youtube => yt_dlp_changed || old.sources.youtube != new.sources.youtube,
+        SourceKind::Soundcloud | SourceKind::Twitch => yt_dlp_changed,
+        SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local | SourceKind::Radio => false,
     }
 }
 
@@ -228,7 +243,7 @@ pub async fn resolve(
     early: Option<Early<'_>>,
 ) -> Result<Found, String> {
     let source = match query {
-        QueryType::Link(url) => link_source(url),
+        QueryType::Link(url) => Some(link_source(url)),
         QueryType::Phrase(_) => source,
     };
     let sources = &config.sources;
@@ -248,6 +263,7 @@ pub async fn resolve(
         SourceKind::Twitch => twitch::resolve(yt_dlp, query)
             .await
             .map_err(|err| err.to_string()),
+        SourceKind::Radio => radio::resolve(query).await.map_err(|err| err.to_string()),
         SourceKind::Local => match query {
             // TODO: an album is a subdirectory of `music_dir`.
             QueryType::Phrase(_) if kind != SearchKind::Track => {
@@ -263,13 +279,29 @@ pub async fn resolve(
     }
 }
 
-/// Opens a track right before playing it. Processes it starts are stopped by `stop`.
-/// `Err` is safe to show on the chat, except for a `File`: only event sounds from the
-/// config are files, their errors go to the log, where the path helps the admin.
-pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
+/// A track opened to play.
+pub struct Opened {
+    pub input: AudioInput,
+    /// What a radio says it plays now, `None` for other sources.
+    pub now_playing: Option<radio::NowPlaying>,
+}
+
+impl From<AudioInput> for Opened {
+    fn from(input: AudioInput) -> Self {
+        Self {
+            input,
+            now_playing: None,
+        }
+    }
+}
+
+/// Opens a track right before playing it. Processes and tasks it starts are stopped by
+/// `stop`. `Err` is safe to show on the chat, except for a `File`: only event sounds from
+/// the config are files, their errors go to the log, where the path helps the admin.
+pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Opened, String> {
     let sources = &config.sources;
     let yt_dlp = &config.paths.yt_dlp_path;
-    match location {
+    let input = match location {
         Location::Local(path) => {
             local::open(music_dir(sources)?, path).map_err(|err| err.to_string())
         }
@@ -285,8 +317,16 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Audi
         Location::File(path) => File::open(path)
             .map(AudioInput::File)
             .map_err(|err| format!("cannot open {}: {err}", path.display())),
-    }
+        Location::Radio(station) => {
+            let (input, now_playing) = radio::open(station, stop).map_err(|err| err.to_string())?;
+            return Ok(Opened {
+                input,
+                now_playing: Some(now_playing),
+            });
+        }
+    };
+    input.map(Opened::from)
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
