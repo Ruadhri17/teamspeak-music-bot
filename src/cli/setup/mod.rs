@@ -24,7 +24,7 @@ use std::{
 use anyhow::{Context, bail};
 use cliclack::{confirm, intro, log, multiselect, note, outro, outro_cancel, spinner};
 
-use crate::config::TEMPLATE;
+use crate::config::{ConfigLocation, TEMPLATE};
 use plan::{PackageManager, Tool};
 use system::Runner;
 
@@ -99,6 +99,14 @@ fn steps(options: Options) -> anyhow::Result<()> {
                 .interact()?
     };
 
+    // Before anything changes, so a config this version refuses leaves the running bot as it was.
+    if service && Path::new(plan::CONFIG_FILE).exists() {
+        step(
+            &mut runner,
+            format!("Checking {} with this version", plan::CONFIG_FILE),
+            |_| check_config(Path::new(plan::CONFIG_FILE)),
+        )?;
+    }
     install_tools(&mut runner, manager, &tools)?;
     if !options.dry_run {
         check_tools(&tools)?;
@@ -109,6 +117,16 @@ fn steps(options: Options) -> anyhow::Result<()> {
         false
     };
     finish(service, restarted, options.dry_run)
+}
+
+/// What `check-config` does. The service restarts with this version, which would not start
+/// with a config it refuses.
+fn check_config(path: &Path) -> anyhow::Result<()> {
+    ConfigLocation::new(path.to_path_buf())?.load().context(
+        "this version does not accept the config, nothing was changed. Fix it and run the \
+             same command again",
+    )?;
+    Ok(())
 }
 
 /// The multi-select of programs, each with its version or "missing".
@@ -410,4 +428,29 @@ fn step<T>(
 fn is_cancel(err: &anyhow::Error) -> bool {
     err.downcast_ref::<io::Error>()
         .is_some_and(|err| err.kind() == io::ErrorKind::Interrupted)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn the_template_passes_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, TEMPLATE).unwrap();
+        check_config(&path).unwrap();
+    }
+
+    #[test]
+    fn a_refused_config_stops_setup_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[teamspeak]\nnick = \"DJ\"\n").unwrap();
+        let err = format!("{:#}", check_config(&path).unwrap_err());
+        assert!(err.contains("nothing was changed"), "{err}");
+        assert!(err.contains("unknown field `nick`"), "{err}");
+    }
 }
