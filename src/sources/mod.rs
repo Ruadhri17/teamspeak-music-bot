@@ -123,7 +123,8 @@ impl Location {
         }
     }
 
-    /// A live broadcast, it has no end the bot knows of.
+    /// A live Twitch channel, it has no end the bot knows of. A YouTube live stream is not
+    /// told apart yet.
     pub fn is_live(&self) -> bool {
         matches!(self, Location::Twitch(twitch::Target::Channel(_)))
     }

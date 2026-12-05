@@ -2,9 +2,11 @@
 //! `yt-dlp` (see `yt_dlp`), without an account.
 //!
 //! - Only links, `yt-dlp` has no Twitch search.
-//! - Only the audio rendition is read (`STREAM_FORMAT`), never the video.
+//! - The audio rendition is read (`STREAM_FORMAT`), not the video.
 //! - Twitch puts ads into the stream for viewers without a subscription, they are heard.
-//! - A live channel plays until its broadcast ends, then the queue moves on.
+//!   During an ad the audio rendition carries 1080p video too, about 30 times the data.
+//! - A live channel plays until its broadcast ends or the connection drops, then the
+//!   queue moves on.
 
 use std::{io, ops::RangeInclusive, path::Path, process::ExitStatus};
 
@@ -56,7 +58,7 @@ const SITE_PAGES: &[&str] = &[
     "videos",
     "wallet",
 ];
-/// Twitch names a channel with 4 to 25 of these, a few old ones are shorter.
+/// Twitch names a channel with 4 to 25 characters, a few old ones are shorter.
 const CHANNEL_LEN: RangeInclusive<usize> = 1..=25;
 
 /// The audio rendition, `audio_only` live and `Audio_Only` in a video.
