@@ -151,17 +151,21 @@ fn find_counts_runs_of_spaces_as_one() {
 #[test]
 fn remove_range_takes_both_ends() {
     let mut queue = queue_of(&["a", "b", "c", "d", "e"]);
-    let removed = queue.remove_range(n(2)..=n(4)).unwrap();
-    let removed: Vec<&str> = removed.iter().map(|track| track.title.as_str()).collect();
-    assert_eq!(removed, ["b", "c", "d"]);
+    assert_eq!(
+        queue.remove_range(n(2)..=n(4)),
+        Some(vec![track("b"), track("c"), track("d")])
+    );
     assert_eq!(titles(&queue, 1, 10), [(1, "a".into()), (2, "e".into())]);
 }
 
 #[test]
 fn remove_range_of_one_and_to_the_end() {
     let mut queue = queue_of(&["a", "b", "c"]);
-    assert_eq!(queue.remove_range(n(2)..=n(2)).unwrap().len(), 1);
-    assert_eq!(queue.remove_range(n(1)..=n(2)).unwrap().len(), 2);
+    assert_eq!(queue.remove_range(n(2)..=n(2)), Some(vec![track("b")]));
+    assert_eq!(
+        queue.remove_range(n(1)..=n(2)),
+        Some(vec![track("a"), track("c")])
+    );
     assert!(queue.is_empty());
 }
 
@@ -174,7 +178,6 @@ fn remove_range_past_the_end_removes_nothing() {
 }
 
 #[test]
-#[allow(clippy::reversed_empty_ranges)]
 fn remove_range_going_down_removes_nothing() {
     let mut queue = queue_of(&["a", "b", "c"]);
     assert!(queue.remove_range(n(3)..=n(2)).is_none());

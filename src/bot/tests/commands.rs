@@ -394,6 +394,21 @@ async fn jump_skips_the_heard_end_and_the_song_decoded_ahead() {
     assert_eq!(h.playing(), Some("d"));
     assert!(h.queued().is_empty());
     assert_eq!(h.send("!current"), reply("d (local file, 0:00)"));
+    h.finish_current_id(b);
+    assert_eq!(h.playing(), Some("d"));
+    assert!(h.queued().is_empty());
+}
+
+#[tokio::test]
+async fn jump_while_paused_with_the_end_of_a_song_in_the_buffer_plays() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    h.send("!pause");
+    assert_eq!(h.send("!queue jump 2"), None);
+    assert_eq!(h.playing(), Some("d"));
+    assert!(!h.control().paused);
 }
 
 #[tokio::test]

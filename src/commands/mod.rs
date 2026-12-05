@@ -46,7 +46,7 @@ Available commands:
 !current - show what is playing
 !queue [page] - list the queue
 !queue remove <number>|<from>..<to>|last|<name> - remove from the queue, see !queue help
-!queue jump <number> - play that song now, the ones before it leave the queue
+!queue jump <number> - skip to that song, the ones before it leave the queue
 !queue clear - remove everything
 !volume [0-100] - show or set the volume
 !summon - move the bot to your channel
@@ -63,7 +63,7 @@ const QUEUE_HELP: &str = "\
 Available commands:
 !queue [page] - list the queue
 !queue remove <number>|<from>..<to>|last|<name> - remove by the number in !queue, the numbers from one to the other, the last one, or by a part of the name
-!queue jump <number> - play the song with that number now, the ones before it leave the queue
+!queue jump <number> - skip to the song with that number, the ones before it leave the queue
 !queue clear - remove everything";
 
 const CONFIG_HELP: &str = "\
@@ -319,7 +319,7 @@ fn parse_queue(words: &[&str]) -> CommandResult {
             position: QueuePosition::Number(number(position)?),
         }),
         ["remove", range] if looks_like_range(range) => Ok(Command::QueueRemove {
-            position: QueuePosition::Range(positions(range)?),
+            position: QueuePosition::Range(position_range(range)?),
         }),
         ["remove", positions @ ..]
             if positions
@@ -439,7 +439,7 @@ fn looks_like_range(text: &str) -> bool {
 }
 
 /// The positions from `2..5`, a range going down is refused.
-fn positions(text: &str) -> Result<RangeInclusive<NonZeroUsize>, CommandError> {
+fn position_range(text: &str) -> Result<RangeInclusive<NonZeroUsize>, CommandError> {
     let (from, to) = range_sides(text).ok_or(CommandError::Usage(REMOVE_USAGE))?;
     let (from, to) = (number(from)?, number(to)?);
     if from > to {

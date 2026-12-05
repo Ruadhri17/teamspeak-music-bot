@@ -169,11 +169,7 @@ impl Player {
                 let found = self.queue.find(&part);
                 match found.as_slice() {
                     [] => Err(PlayerError::NoMatch(part)),
-                    [position] => self
-                        .queue
-                        .remove(*position)
-                        .map(|track| vec![track])
-                        .ok_or(PlayerError::NoSuchPosition(*position)),
+                    [position] => self.queue_remove(QueuePosition::Number(*position)),
                     _ => Err(PlayerError::SeveralMatch(found)),
                 }
             }

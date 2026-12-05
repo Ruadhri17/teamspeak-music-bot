@@ -102,3 +102,16 @@ fn source_message_survives_the_decoder() {
     let err = decoder.finish().unwrap_err();
     assert_eq!(chat_reason(&err), "this video is age-restricted");
 }
+
+#[tokio::test]
+async fn jump_to_an_unopenable_song_reports_it_and_plays_the_next() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    fs::remove_file(h.dir.path().join("b.mp3")).unwrap();
+    assert_eq!(h.send("!queue jump 1"), None);
+    assert_eq!(
+        h.outbox(),
+        on_channel("could not play b: no such file in the music directory")
+    );
+    assert_eq!(h.playing(), Some("c"));
+}
