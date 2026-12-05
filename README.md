@@ -3,7 +3,7 @@
 [![CI](https://github.com/Ruadhri17/teamspeak-music-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/Ruadhri17/teamspeak-music-bot/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-An open source music bot for TeamSpeak, written in Rust. It joins a channel as a regular client and plays music from YouTube, SoundCloud or local files, controlled from the channel chat. It is one small binary with no runtime to install, and it keeps the audio steady on a modest VPS.
+An open source music bot for TeamSpeak, written in Rust. It joins a channel as a regular client and plays music from YouTube, SoundCloud, Twitch, internet radio or local files, controlled from the channel chat. It is one small binary with no runtime to install, and it keeps the audio steady on a modest VPS.
 
 ## Documentation
 
@@ -20,6 +20,7 @@ What the bot does today:
 - **YouTube:** links to videos, Shorts, live streams and YouTube Music, playlists (up to 500 songs by default) and search phrases (`!play daft punk get lucky`). On servers that YouTube asks to sign in it works through a proxy (e.g. a VPN) or with the cookies of a YouTube account, which also play age-restricted videos.
 - **SoundCloud:** links to tracks, albums and playlists, also short links from the app, and search phrases with `--source soundcloud`. Tracks only offered as a 30-second preview to Go+ subscribers, or only encrypted (DRM), are skipped.
 - **Twitch:** live channels and past broadcasts by their links, only the sound.
+- **Internet radio:** Icecast and Shoutcast streams by their links, also `.pls` and `.m3u` playlists, with the song the station plays now in `!current`. Only public addresses are reached.
 - **Local files:** audio files from a music directory on the bot's server.
 - **Queue:** pause, resume, skip, the current song, a paged `!queue`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
@@ -51,7 +52,7 @@ The script downloads the latest release, checks its SHA-256 sum and starts `tsmu
 | **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them: ffmpeg and Python from apt, dnf or pacman, so the system's packages must be new enough, yt-dlp and deno from their GitHub releases |
 | **Service** | systemd. Without it the bot runs in the foreground with `tsmusic --config <file> run` |
 | **TeamSpeak server** | TeamSpeak 3, people may use TeamSpeak 3 or 6 clients. The bot's server group needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
-| **Sources** | YouTube, SoundCloud and local files |
+| **Sources** | YouTube, SoundCloud, Twitch, internet radio and local files |
 
 ## Contributing
 
