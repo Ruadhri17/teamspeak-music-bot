@@ -68,14 +68,19 @@ impl Queue {
         self.tracks.pop_back()
     }
 
-    /// Positions of the songs whose name contains `part` in any case, counted from 1.
+    /// Positions of the songs whose name contains `part` in any case, counted from 1. Runs
+    /// of spaces count as one, the words of a command are joined by one.
     pub(super) fn find(&self, part: &str) -> Vec<NonZeroUsize> {
         let part = part.to_lowercase();
         self.tracks
             .iter()
-            .zip(1..)
-            .filter(|(track, _)| track.display_name().to_lowercase().contains(&part))
-            .filter_map(|(_, position)| NonZeroUsize::new(position))
+            .enumerate()
+            .filter(|(_, track)| {
+                let name = track.display_name().to_lowercase();
+                let words: Vec<&str> = name.split_whitespace().collect();
+                words.join(" ").contains(&part)
+            })
+            .map(|(index, _)| NonZeroUsize::MIN.saturating_add(index))
             .collect()
     }
 
@@ -132,14 +137,17 @@ impl Player {
                 Some(_) => Ok(()),
                 None => Err(PlayerError::QueueEmpty),
             },
-            QueuePosition::Name(part) => match self.queue.find(&part).as_slice() {
-                [] => Err(PlayerError::NoMatch(part)),
-                [position] => {
-                    self.queue.remove(*position);
-                    Ok(())
+            QueuePosition::Name(part) => {
+                let found = self.queue.find(&part);
+                match found.as_slice() {
+                    [] => Err(PlayerError::NoMatch(part)),
+                    [position] => match self.queue.remove(*position) {
+                        Some(_) => Ok(()),
+                        None => Err(PlayerError::NoSuchPosition(*position)),
+                    },
+                    _ => Err(PlayerError::SeveralMatch(found)),
                 }
-                several => Err(PlayerError::SeveralMatch(several.to_vec())),
-            },
+            }
         }
     }
 

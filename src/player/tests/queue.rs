@@ -111,3 +111,39 @@ fn full_last_page_adds_no_empty_page() {
     assert_eq!(queue.page(n(1), n(2)).unwrap().count, 2);
     assert_eq!(queue.page(n(3), n(2)), None);
 }
+
+fn by(artist: &str, title: &str) -> TrackRef {
+    TrackRef {
+        artist: Some(artist.to_string()),
+        ..track(title)
+    }
+}
+
+#[test]
+fn find_counts_positions_in_the_whole_queue() {
+    let queue = queue_of(&["Other", "Get Lucky", "Third", "Lucky Star"]);
+    assert_eq!(queue.find("lucky"), [n(2), n(4)]);
+    assert_eq!(queue.find("third"), [n(3)]);
+    assert!(queue.find("nothing").is_empty());
+}
+
+#[test]
+fn find_looks_at_the_artist_too() {
+    let mut queue = queue_of(&["Other"]);
+    queue.push(by("Daft Punk", "Get Lucky")).unwrap();
+    assert_eq!(queue.find("daft punk"), [n(2)]);
+    assert_eq!(queue.find("punk - get"), [n(2)]);
+}
+
+#[test]
+fn find_ignores_case_beyond_ascii() {
+    let queue = queue_of(&["Été indien", "Other"]);
+    assert_eq!(queue.find("été"), [n(1)]);
+    assert_eq!(queue.find("ÉTÉ INDIEN"), [n(1)]);
+}
+
+#[test]
+fn find_counts_runs_of_spaces_as_one() {
+    let queue = queue_of(&["lofi radio  \u{1F305}  lounge", "Other"]);
+    assert_eq!(queue.find("radio \u{1F305} lounge"), [n(1)]);
+}

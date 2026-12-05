@@ -25,6 +25,7 @@ fn bare_config_shows_its_help() {
 
 #[test]
 fn play_help_flag_shows_play_help() {
+    assert_eq!(ok("!play help"), Command::Help(PLAY_HELP));
     assert_eq!(ok("!play --help"), Command::Help(PLAY_HELP));
     assert_eq!(ok("!play --album --help"), Command::Help(PLAY_HELP));
     assert_eq!(
@@ -35,7 +36,8 @@ fn play_help_flag_shows_play_help() {
 
 #[test]
 fn help_after_the_phrase_start_is_searched() {
-    assert!(matches!(ok("!play help"), Command::Add { .. }));
+    assert!(matches!(ok("!play --track help"), Command::Add { .. }));
+    assert!(matches!(ok("!play help me"), Command::Add { .. }));
     assert!(matches!(
         ok("!play the beatles --help"),
         Command::Add { .. }
@@ -71,6 +73,17 @@ fn general_help_names_every_command() {
         .collect();
     for command in COMMANDS.iter().filter(|command| **command != "!help") {
         assert!(named.contains(command), "{command}");
+    }
+    for command in named.iter().filter(|word| word.starts_with('!')) {
+        assert!(COMMANDS.contains(command), "{command}");
+    }
+}
+
+#[test]
+fn every_command_with_a_letter_missing_gets_a_suggestion() {
+    for command in COMMANDS {
+        let typo = &command[..command.len() - 1];
+        assert_eq!(err(typo), CommandError::DidYouMean(command), "{typo}");
     }
 }
 
