@@ -1,6 +1,6 @@
 use crate::commands::{
-    COMMANDS, CONFIG_HELP, Command, CommandError, GENERAL_HELP, GET_USAGE, LIST_USAGE, PLAY_HELP,
-    PLAY_USAGE, QUEUE_HELP, REMOVE_USAGE, SET_USAGE, SHOW_USAGE, VOLUME_USAGE,
+    COMMANDS, CONFIG_HELP, Command, CommandError, GENERAL_HELP, GET_USAGE, JUMP_USAGE, LIST_USAGE,
+    PLAY_HELP, PLAY_USAGE, QUEUE_HELP, REMOVE_USAGE, SET_USAGE, SHOW_USAGE, VOLUME_USAGE,
 };
 
 use super::parse::{err, ok};
@@ -53,10 +53,16 @@ fn help_with_extra_words_is_not_help() {
 #[test]
 fn help_lists_the_same_usage_as_the_errors() {
     assert!(PLAY_HELP.contains(PLAY_USAGE));
-    for usage in [PLAY_USAGE, SHOW_USAGE, REMOVE_USAGE, VOLUME_USAGE] {
+    for usage in [
+        PLAY_USAGE,
+        SHOW_USAGE,
+        REMOVE_USAGE,
+        JUMP_USAGE,
+        VOLUME_USAGE,
+    ] {
         assert!(GENERAL_HELP.contains(usage), "{usage}");
     }
-    for usage in [SHOW_USAGE, REMOVE_USAGE] {
+    for usage in [SHOW_USAGE, REMOVE_USAGE, JUMP_USAGE] {
         assert!(QUEUE_HELP.contains(usage), "{usage}");
     }
     for usage in [LIST_USAGE, GET_USAGE, SET_USAGE] {

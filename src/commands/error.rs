@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use crate::chat;
 
 /// Shown on the chat as it is, so every message is short and says how to fix it.
@@ -37,4 +39,10 @@ pub enum CommandError {
 
     #[error("{} is not a positive number", chat::escape(.0))]
     InvalidNumber(String),
+
+    #[error("a range starts at the smaller number, try {to}..{from}")]
+    ReversedRange {
+        from: NonZeroUsize,
+        to: NonZeroUsize,
+    },
 }
