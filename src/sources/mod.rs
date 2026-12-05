@@ -244,11 +244,9 @@ pub async fn resolve(
         SourceKind::Soundcloud => soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
             .await
             .map_err(|err| err.to_string()),
-        SourceKind::Twitch => match query {
-            QueryType::Link(url) => twitch::resolve(yt_dlp, url).await,
-            QueryType::Phrase(_) => Err(twitch::TwitchError::NoSearch),
-        }
-        .map_err(|err| err.to_string()),
+        SourceKind::Twitch => twitch::resolve(yt_dlp, query)
+            .await
+            .map_err(|err| err.to_string()),
         SourceKind::Local => match query {
             // TODO: an album is a subdirectory of `music_dir`.
             QueryType::Phrase(_) if kind != SearchKind::Track => {

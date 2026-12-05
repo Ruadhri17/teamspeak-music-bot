@@ -164,7 +164,14 @@ fn twitch_hosts_belong_to_twitch() {
     ] {
         assert_eq!(source_of(url), Some(SourceKind::Twitch), "{url}");
     }
-    assert_eq!(source_of("https://clips.twitch.tv/Slug"), None);
+    assert_eq!(
+        source_of("https://clips.twitch.tv/Slug"),
+        Some(SourceKind::Twitch)
+    );
+    assert_eq!(
+        source_of("https://player.twitch.tv/?channel=x"),
+        Some(SourceKind::Twitch)
+    );
     assert_eq!(source_of("https://twitch.tv.evil.example/x"), None);
 }
 
@@ -172,6 +179,14 @@ fn twitch_hosts_belong_to_twitch() {
 fn a_twitch_link_without_a_scheme_is_a_link() {
     assert!(matches!(
         parse_query("twitch.tv/somechannel"),
+        QueryType::Link(_)
+    ));
+}
+
+#[test]
+fn a_twitch_clip_without_a_scheme_is_a_link() {
+    assert!(matches!(
+        parse_query("clips.twitch.tv/SomeSlug"),
         QueryType::Link(_)
     ));
 }

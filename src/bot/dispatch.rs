@@ -135,12 +135,12 @@ impl Bot {
             return "nothing is playing".to_string();
         };
         let position = clock(self.heard.borrow().played(current.stream));
+        let location = &current.track.location;
         let time = match current.track.duration {
             Some(duration) => format!("{position} / {}", clock(duration)),
-            None if current.track.location.is_live() => format!("live {position}"),
+            None if location.is_live() => format!("live {position}"),
             None => position,
         };
-        let location = &current.track.location;
         let source = match location.page() {
             Some(page) => chat::link(&page, location.source_name()),
             None => location.source_name().to_string(),

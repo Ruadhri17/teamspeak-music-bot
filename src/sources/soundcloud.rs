@@ -26,7 +26,7 @@ use tracing::{debug, warn};
 use url::Url;
 
 use super::yt_dlp::{
-    self, LOOKUP, LOOKUP_TIMEOUT, Limits, Printed, RunError, StreamSpec, YtDlp, length,
+    self, LOOKUP, LOOKUP_TIMEOUT, Limits, PRINTING, Printed, RunError, StreamSpec, YtDlp, length,
 };
 use crate::{
     audio::AudioInput,
@@ -95,10 +95,6 @@ const NO_FORMATS: [&str; 3] = [
     "--extractor-args",
     "soundcloud:formats=none",
 ];
-/// For a run that prints its own lines of JSON (`--print`) instead of everything
-/// `yt-dlp` knows: about 130 bytes for a track instead of 6 KB. A field it does not have is
-/// `null`, and `--simulate` keeps it from checking a stream it would not download.
-const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 /// The set itself, printed after its tracks, see `Line::Set`.
 pub(super) const SET_LINE: &str =
     r#"playlist:{"kind": "set", "title": %(title)j, "count": %(playlist_count)j}"#;

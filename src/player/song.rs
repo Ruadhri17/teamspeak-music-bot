@@ -13,7 +13,10 @@ use crate::{
     audio::{AudioError, AudioInput},
     config::Volume,
     process::Stopper,
-    sources::{self, Location, TrackRef, soundcloud::SoundcloudError, youtube::YoutubeError},
+    sources::{
+        self, Location, TrackRef, soundcloud::SoundcloudError, twitch::TwitchError,
+        youtube::YoutubeError,
+    },
 };
 
 impl Player {
@@ -192,7 +195,7 @@ impl Player {
         let is_current = current.is_some();
         if let (Some(playback), Some(reason)) = (current, failure) {
             self.notices.push(Notice::CouldNotPlay {
-                title: playback.track.title.clone(),
+                title: playback.track.display_name().into_owned(),
                 reason,
             });
         }
@@ -272,11 +275,9 @@ impl Player {
                     return;
                 }
                 Err(reason) => {
-                    warn!("skipping {}: {reason}", track.title);
-                    self.notices.push(Notice::CouldNotPlay {
-                        title: track.title,
-                        reason,
-                    });
+                    let title = track.display_name().into_owned();
+                    warn!("skipping {title}: {reason}");
+                    self.notices.push(Notice::CouldNotPlay { title, reason });
                 }
             }
         }
@@ -359,6 +360,9 @@ pub(crate) fn chat_reason(err: &AudioError) -> String {
             return err.to_string();
         }
         if let Some(err) = err.downcast_ref::<SoundcloudError>() {
+            return err.to_string();
+        }
+        if let Some(err) = err.downcast_ref::<TwitchError>() {
             return err.to_string();
         }
     }
