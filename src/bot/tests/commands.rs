@@ -88,6 +88,39 @@ async fn current_cuts_a_long_title_and_keeps_the_details() {
     );
 }
 
+fn soundcloud_track(page: &str) -> String {
+    format!(
+        r#"printf '{{"kind": "checked", "id": "293", "title": "Flickermood", "duration": 100, "page": {page}, "formats": ["hls_aac_96k"]}}'"#
+    )
+}
+
+#[tokio::test]
+async fn current_links_the_page_of_a_soundcloud_song() {
+    let mut h = Harness::with_yt_dlp(&soundcloud_track(
+        r#""https://soundcloud.com/forss/flickermood""#,
+    ));
+    h.add(&["https://soundcloud.com/forss/flickermood"]).await;
+    assert_eq!(
+        h.send("!current"),
+        reply(
+            "Flickermood ([url=https://soundcloud.com/forss/flickermood]SoundCloud[/url], 0:00 / 1:40)"
+        )
+    );
+}
+
+#[tokio::test]
+async fn current_of_a_soundcloud_song_without_its_page_has_no_link() {
+    for page in ["null", r#""https://soundcloud.com/forss/sets/soulhack""#] {
+        let mut h = Harness::with_yt_dlp(&soundcloud_track(page));
+        h.add(&["https://soundcloud.com/forss/flickermood"]).await;
+        assert_eq!(
+            h.send("!current"),
+            reply("Flickermood (SoundCloud, 0:00 / 1:40)"),
+            "{page}"
+        );
+    }
+}
+
 #[test]
 fn clock_shows_minutes_and_hours() {
     for (seconds, shown) in [
