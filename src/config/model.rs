@@ -377,6 +377,9 @@ pub enum SourceKind {
     Youtube,
     Soundcloud,
     Local,
+    /// Only for links, it has no search: never a default source or a `--source`.
+    #[serde(skip)]
+    Twitch,
 }
 
 #[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]

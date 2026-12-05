@@ -137,6 +137,7 @@ impl Bot {
         let position = clock(self.heard.borrow().played(current.stream));
         let time = match current.track.duration {
             Some(duration) => format!("{position} / {}", clock(duration)),
+            None if current.track.location.is_live() => format!("live {position}"),
             None => position,
         };
         let location = &current.track.location;

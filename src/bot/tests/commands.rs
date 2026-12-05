@@ -673,3 +673,40 @@ async fn the_largest_page_of_long_titles_fits() {
     assert!(text.len() <= MAX_MESSAGE_LEN, "{} bytes", text.len());
     assert!(text.lines().any(|line| line.starts_with("30. ")), "{text}");
 }
+
+const TWITCH_LIVE: &str = r#"printf '{"title": "x (live)", "description": "Chill [b]beats[/b]", "uploader": "SomeChannel", "is_live": true, "duration": null}'"#;
+
+#[tokio::test]
+async fn current_of_a_live_channel_links_it_and_says_live() {
+    let mut h = Harness::with_yt_dlp(TWITCH_LIVE);
+    h.add(&["https://www.twitch.tv/SomeChannel"]).await;
+    let stream = h.current_id().0;
+    h.heard_for(stream, 65);
+    assert_eq!(
+        h.send("!current"),
+        reply(
+            "SomeChannel - Chill \\[b\\]beats\\[/b\\] ([url=https://www.twitch.tv/somechannel]Twitch[/url], live 1:05)"
+        )
+    );
+}
+
+#[tokio::test]
+async fn an_offline_channel_is_told_and_nothing_is_queued() {
+    let mut h = Harness::with_yt_dlp(
+        "echo 'ERROR: [twitch:stream] somechannel: The channel is not currently live' >&2; exit 1",
+    );
+    assert_eq!(
+        h.add_outbox("!play twitch.tv/somechannel").await,
+        on_channel("this channel is not live now")
+    );
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn a_twitch_search_is_refused() {
+    let mut h = Harness::with_yt_dlp(TWITCH_LIVE);
+    assert_eq!(
+        h.send("!play --source twitch chill"),
+        reply("unknown source twitch, try: tidal, spotify, youtube, soundcloud, local")
+    );
+}

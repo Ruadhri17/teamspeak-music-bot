@@ -292,11 +292,15 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first track plays");
     }
-    found
+    let track = found
         .tracks
         .into_iter()
         .next()
-        .ok_or_else(|| "the link has no track".to_string())
+        .ok_or_else(|| "the link has no track".to_string())?;
+    if track.location.is_live() {
+        return Err("a live broadcast never ends, it cannot be an event sound".to_string());
+    }
+    Ok(track)
 }
 
 /// The file name for the log, the whole path when it has none.

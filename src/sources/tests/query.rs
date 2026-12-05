@@ -154,3 +154,24 @@ fn other_and_lookalike_hosts_belong_to_no_source() {
         assert_eq!(source_of(url), None, "{url}");
     }
 }
+
+#[test]
+fn twitch_hosts_belong_to_twitch() {
+    for url in [
+        "https://www.twitch.tv/somechannel",
+        "https://twitch.tv/videos/123",
+        "https://m.twitch.tv/somechannel",
+    ] {
+        assert_eq!(source_of(url), Some(SourceKind::Twitch), "{url}");
+    }
+    assert_eq!(source_of("https://clips.twitch.tv/Slug"), None);
+    assert_eq!(source_of("https://twitch.tv.evil.example/x"), None);
+}
+
+#[test]
+fn a_twitch_link_without_a_scheme_is_a_link() {
+    assert!(matches!(
+        parse_query("twitch.tv/somechannel"),
+        QueryType::Link(_)
+    ));
+}
