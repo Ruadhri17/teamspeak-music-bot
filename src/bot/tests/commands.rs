@@ -770,10 +770,13 @@ async fn current_of_a_radio_shows_its_song_and_links_its_page() {
     };
     let audio = tokio::task::spawn_blocking(move || {
         let mut audio = Vec::new();
-        input.read_to_end(&mut audio).map(|_| audio)
+        let mut buf = [0u8; 4];
+        while let Ok(n @ 1..) = input.read(&mut buf) {
+            audio.extend_from_slice(&buf[..n]);
+        }
+        audio
     })
     .await
-    .unwrap()
     .unwrap();
     assert_eq!(audio, b"abcdefgh");
     h.heard_for(h.current_id().0, 65);
@@ -806,5 +809,40 @@ async fn a_failed_radio_is_told_by_its_name() {
     assert_eq!(
         h.outbox(),
         on_channel("could not play Test \\[FM\\]: the radio connection dropped")
+    );
+}
+
+#[tokio::test]
+async fn current_of_a_radio_with_a_long_page_still_fits() {
+    let page = format!("https://test.example/{}", "a".repeat(1100));
+    let head =
+        format!("HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test FM\nicy-url: {page}");
+    let server = serve(&[("/live", http_reply(&head, b""))]).await;
+    let mut h = Harness::new();
+    h.add(&[&server.url("/live")]).await;
+    assert_eq!(h.send("!current"), reply("Test FM (radio, live 0:00)"));
+}
+
+#[tokio::test]
+async fn current_of_a_paused_radio_keeps_its_song() {
+    let server = serve(&[("/live", http_reply(RADIO, &radio_body()))]).await;
+    let mut h = Harness::new();
+    h.keep_inputs();
+    h.add(&[&server.url("/live")]).await;
+    let AudioInput::Stream(mut input) = h.take_input() else {
+        panic!("a radio is a stream");
+    };
+    tokio::task::spawn_blocking(move || {
+        let mut buf = [0u8; 4];
+        while let Ok(1..) = input.read(&mut buf) {}
+    })
+    .await
+    .unwrap();
+    h.send("!pause");
+    assert_eq!(
+        h.send("!current"),
+        reply(
+            "Test \\[FM\\]: Artist - \\[b\\]Title\\[/b\\] ([url=https://test.example/]radio[/url], live 0:00, paused)"
+        )
     );
 }
