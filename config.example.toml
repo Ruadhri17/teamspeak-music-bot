@@ -2,10 +2,10 @@
 #
 # Every field is optional: a missing one gets its default value (as shown below).
 # An unknown key (e.g. a typo) is a startup error.
-# [live]    = takes effect when the file is reloaded: `!bot config reload` (admins) or
+# [live]    = takes effect when the file is reloaded: `!config reload` (admins) or
 #             `systemctl reload tsmusic`, no restart needed
 # [restart] = a reload keeps the running value, it takes effect after a restart
-# `!bot config set` (admins) changes a key in this file and applies it like a reload. It
+# `!config set` (admins) changes a key in this file and applies it like a reload. It
 # keeps the comments. Paths to files and programs are changed only here.
 # (not implemented yet) = accepted and checked, but the bot does not use it yet
 # Durations are written as text: "30s", "1m", "10m", "1h 30m".
@@ -27,14 +27,14 @@ complexity = 10                     # [live] 0-10
 start_buffer = "3s"                 # [restart] gathered before the bot starts speaking, also after the buffer ran dry. A shorter sound starts once it is all in
 max_buffer = "15s"                  # [restart] upper limit of the frame buffer, at most 60s. The next song opens this long before the end of the current one: opening a YouTube song takes about 10s, a shorter buffer leaves a gap
 default_volume = 50                 # [live] 0-100, volume after start (logarithmic scale, 50 is about -21 dB)
-max_volume = 100                    # [live] 0-100, highest value allowed for `!bot volume`
+max_volume = 100                    # [live] 0-100, highest value allowed for `!volume`
 pause_release_after = "5m"          # [live] release the stream after being paused this long (not implemented yet)
 
 # Events. Each one except on_disconnect may do any of these, every action is optional
 # and an event without actions does nothing:
 #   delay        wait this long after the condition is met, default "0s"
 #   set_volume   0-100 (at most audio.max_volume) or "{default}" for audio.default_volume,
-#                like !bot volume, so the sound below plays with it already
+#                like !volume, so the sound below plays with it already
 #   message      channel message
 #   sound        a file, or a YouTube or SoundCloud link (looked up once after the
 #                start, and each time it plays it starts a few seconds later than a file),
@@ -90,18 +90,18 @@ move_to = "home"                    # [live]
 
 [queue]
 # max_len = 1000                    # [live] not set = unlimited
-show_page_size = 15                 # [live] entries per page in !queue show, 1-30
+show_page_size = 15                 # [live] entries per page in !queue, 1-30
 
 [permissions]
 # Server groups by name (case-insensitive) or ID, e.g. ["Admin", 6].
 # Everyone in the bot's channel controls it. Who may drag the bot is set on the server.
-admin_groups = []                   # [live] !bot config, summon while the bot is busy elsewhere, empty = no admins
+admin_groups = []                   # [live] !config, summon while the bot is busy elsewhere, empty = no admins
 blocked_groups = []                 # [live] e.g. ["No Bot"], cannot control or summon, admin takes precedence
 
 [sources]
 default = "youtube"                 # [live] tidal | spotify | youtube | soundcloud | local
 max_playlist_len = 500              # [live] most songs one playlist link adds, the rest is left out
-max_parallel_lookups = 2            # [restart] lookups of !song add running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
+max_parallel_lookups = 2            # [restart] lookups of !play running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
 
 [sources.tidal]
 quality = "high"                    # [live] low | high | lossless (not implemented yet, Tidal is not available)

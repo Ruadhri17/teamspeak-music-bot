@@ -4,25 +4,21 @@
 
 The bot joins a TeamSpeak channel as a regular client and plays music into it. You control it by typing commands in the **channel chat** or by sending it a **private message** (double-click the bot to open a private chat).
 
-Commands are grouped into three families:
-
-- `!song`: playback
-- `!queue`: the queue
-- `!bot`: the bot itself
+Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The queue and the settings take more words after it: `!queue remove 3`, `!config get audio.bitrate`.
 
 ## Getting help
 
-- `!help` lists the three families.
-- `!song help`, `!queue help` and `!bot help` list the commands of one family, with a short description of each. A bare `!song`, `!queue` or `!bot`, or `--help` instead of `help`, gives the same list.
-- `!song add --help` explains the options of `!song add`, and `!bot config help` the settings commands.
-- A command with a typo in its first word, such as `!sond add`, gets the answer `unknown command, did you mean !song?`. Commands that are not close to any of the bot's commands are ignored, so the bot does not answer commands meant for another bot in the channel.
+- `!help` lists every command with a short description.
+- `!play --help` explains the options of `!play`, `!queue help` the queue commands and `!config help` the settings commands. `--help` works instead of `help`, and a bare `!config` gives its list too.
+- A command with a typo, such as `!paly`, gets the answer `unknown command, did you mean !play?`. Words that are not close to any of the bot's commands are ignored.
+- A command that takes nothing after it, such as `!pause` or `!current`, answers extra words with its usage: `usage: !pause`.
 
 ## Getting the bot into your channel
 
 - When idle, the bot waits in its **home channel**.
 - **Anyone** can take the bot from its home channel to their own channel:
   - **drag it** to your channel (recommended; requires the matching server permissions), or
-  - send it `!bot summon` in a **private message** and it will join your channel.
+  - send it `!summon` in a **private message** and it will join your channel.
 - While the bot is in someone else's channel, it is **busy**: people outside that channel cannot move it or control it. Only admins can.
 - When the bot joins a channel with people in it, it may play a **welcome** sound, depending on its setup. Songs you add meanwhile start right after it; a paused song is not interrupted.
 - The bot leaves on its own and returns to its home channel when:
@@ -31,7 +27,7 @@ Commands are grouped into three families:
 
   Before leaving, it may play a **goodbye** sound. While the goodbye plays:
   - adding or resuming a song cancels the return, the bot stays;
-  - `!song next` or `!queue clear` skips the goodbye, the bot leaves at once;
+  - `!next` or `!queue clear` skips the goodbye, the bot leaves at once;
   - dragging the bot to another channel cancels the return.
 
   When the bot arrives home, however it got there, **the queue is cleared**. If the bot is left playing music to an empty home channel, it stops after 1 minute.
@@ -39,60 +35,61 @@ Commands are grouped into three families:
 ## Who can use commands
 
 - **Users** in the **same channel** as the bot.
-- **Admins** from anywhere on the server. Admins can also move the bot out of a channel where it is busy, and they are the only ones who can use `!bot config`.
+- **Admins** from anywhere on the server. Admins can also move the bot out of a channel where it is busy, and they are the only ones who can use `!config`.
 
 Who counts as an admin is set in the bot configuration by **server group** (by name or ID). Members of chosen server groups can be **excluded**: they cannot control or summon the bot. Who may drag the bot to another channel is decided by the server permissions, not by the bot. Ask your server admin if you are unsure of your role.
 
-Commands from other channels are rejected with a short message. `!help`, `!bot ping` and `!bot summon` work from anywhere.
+Commands from other channels are rejected with a short message. `!help`, `!ping` and `!summon` work from anywhere.
 
 ## Command overview
 
 | Command | What it does |
 | --- | --- |
-| `!song add <link>` | Adds whatever the link points to (a track, an album or a playlist). A link takes no flags |
-| `!song add <search phrase>` | Searches for a track and adds the first result |
-| `!song add --album <search phrase>` | Searches for an album and adds all its tracks |
-| `!song add --playlist <search phrase>` | Searches public playlists and adds all tracks of the first result |
-| `!song add --source <source> <search phrase>` | Searches the given source instead of the default one |
-| `!song stop` / `!song pause` | Pauses the current song; the queue is kept |
-| `!song resume` | Resumes the paused song, or starts the next one in the queue |
-| `!song next` / `!song skip` | Skips to the next song in the queue |
-| `!song current` | Shows the song that is playing now, its source and how far it has played |
-| `!queue show` / `!queue display` | Shows the current song and the numbered queue |
+| `!play <link>` | Adds whatever the link points to (a track, an album or a playlist). A link takes no flags |
+| `!play <search phrase>` | Searches for a track and adds the first result |
+| `!play --album <search phrase>` | Searches for an album and adds all its tracks |
+| `!play --playlist <search phrase>` | Searches public playlists and adds all tracks of the first result |
+| `!play --source <source> <search phrase>` | Searches the given source instead of the default one |
+| `!pause` | Pauses what is playing; the queue is kept |
+| `!resume` | Resumes the paused song, or starts the next one in the queue |
+| `!next` / `!skip` | Skips to the next song in the queue |
+| `!current` | Shows the song that is playing now, its source and how far it has played |
+| `!queue [page]` | Shows the current song and the numbered queue |
 | `!queue remove <number>` | Removes the song with that number from the queue |
 | `!queue remove last` | Removes the last song in the queue |
+| `!queue remove <name>` | Removes the one song whose name contains these words |
 | `!queue clear` | Stops the current song and empties the whole queue |
-| `!bot summon` | *(private message)* Brings the bot from its home channel to yours |
-| `!bot volume [0-100]` | Shows the volume, or sets it for all songs |
-| `!bot ping` | Checks that the bot answers |
-| `!bot config list [section]` | *(admins only, private message)* Lists the bot settings |
-| `!bot config get <key>` | *(admins only, private message)* Shows one setting |
-| `!bot config set <key> <value>` | *(admins only, private message)* Changes a bot setting and saves it |
-| `!bot config reload` | *(admins only, private message)* Reloads settings after editing `config.toml` by hand |
-| `!help` | Lists the command families, see [Getting help](#getting-help) |
+| `!summon` | *(private message)* Brings the bot from its home channel to yours |
+| `!volume [0-100]` | Shows the volume, or sets it for everything played |
+| `!ping` | Checks that the bot answers |
+| `!config list [section]` | *(admins only, private message)* Lists the bot settings |
+| `!config get <key>` | *(admins only, private message)* Shows one setting |
+| `!config set <key> <value>` | *(admins only, private message)* Changes a bot setting and saves it |
+| `!config reload` | *(admins only, private message)* Reloads settings after editing `config.toml` by hand |
+| `!help` | Lists every command, see [Getting help](#getting-help) |
 
-## `!song` - playback
+## Playback
 
-### `!song add`
+### `!play`
 
 ```text
-!song add <link>
-!song add [--track | --album | --playlist] [--source <source>] <search phrase>
+!play <link>
+!play [--track | --album | --playlist] [--source <source>] <search phrase>
 ```
 
 Examples:
 
 ```text
-!song add https://tidal.com/browse/track/12345678
-!song add https://tidal.com/browse/album/12345678
-!song add https://tidal.com/browse/playlist/0a1b2c3d-...
-!song add get lucky
-!song add daft punk get lucky
-!song add --album random access memories
-!song add --playlist chill evening
-!song add --source youtube get lucky daft punk
-!song add --source soundcloud get lucky
-!song add https://soundcloud.com/<artist>/sets/<name>
+!play https://tidal.com/browse/track/12345678
+!play https://tidal.com/browse/album/12345678
+!play https://tidal.com/browse/playlist/0a1b2c3d-...
+!play get lucky
+!play daft punk get lucky
+!play --album random access memories
+!play --playlist chill evening
+!play --source youtube get lucky daft punk
+!play --source soundcloud get lucky
+!play https://soundcloud.com/<artist>/sets/<name>
 ```
 
 **Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist`, before or after it (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
@@ -104,7 +101,7 @@ YouTube links:
 - A video opened from a playlist (`watch?v=...&list=...`) adds **only that video**, so you don't get a whole playlist by accident. To add the playlist, open it and copy the link of the playlist page.
 - YouTube **mixes** (playlists starting with `RD`, made by YouTube while you listen) are not supported. Add a single video or a regular playlist instead.
 - One playlist link adds at most **500** songs by default (the bot administrator may change the limit). The rest of the playlist is left out.
-- Live streams play until you skip them with `!song next`. Scheduled streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
+- Live streams play until you skip them with `!next`. Scheduled streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
 
 SoundCloud links:
 
@@ -143,69 +140,73 @@ After adding:
 - Searching and adding happen in the background, so you can keep using commands in the meantime. Songs keep the order of your commands, even when a later search finishes first.
 - If the queue fills up in the middle of a playlist, the bot adds what fits and tells you how many songs that was.
 - If a track is unavailable, the bot says so and moves on to the next one.
-- The queue has no length limit by default (the bot administrator may set one). When the queue is full, `!song add` is refused right away.
+- The queue has no length limit by default (the bot administrator may set one). When the queue is full, `!play` is refused right away.
 
-### `!song stop` / `!song pause`
+### `!pause`
 
-Both commands do the same thing: they pause the current song and keep the queue.
+Pauses the current song and keeps the queue.
 
-### `!song resume`
+### `!resume`
 
 Continues the paused song from where it stopped. If no song is paused, it starts the next song in the queue. If the queue is empty too, the bot replies that the queue is empty.
 
-### `!song next` / `!song skip`
+### `!next` / `!skip`
 
 Both commands do the same thing: they skip the current song, including one that is still loading, and play the next one. If the queue is empty, playback stops.
 
-### `!song current`
+### `!current`
 
 Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube and SoundCloud do, a live stream and a local file do not. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
 
-Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue show` shows the same names.
+Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue` shows the same names.
 
-## `!queue` - the queue
+## The queue
 
-### `!queue show` / `!queue display`
+### `!queue [page]`
 
-Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue show 2` shows the second page. In the last seconds of a song, the next one is shown as `Next:` without a number: it is already being prepared, so `!queue remove` does not reach it, `!song next` skips to it.
+Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue 2` shows the second page. In the last seconds of a song, the next one is shown as `Next:` without a number: it is already being prepared, so `!queue remove` does not reach it, `!next` skips to it.
 
-### `!queue remove <number>` / `!queue remove last`
+### `!queue remove <number>` / `!queue remove last` / `!queue remove <name>`
 
-Removes the song with the given number, as shown by `!queue show`. `!queue remove last` removes the song at the end of the queue, for example one you have just added by mistake, without looking up its number. To skip the song that is playing now, use `!song next`.
+Removes the song with the given number, as shown by `!queue`. `!queue remove last` removes the song at the end of the queue, for example one you have just added by mistake, without looking up its number.
+
+`!queue remove get lucky` removes the song whose name contains `get lucky`, in any case. When several songs match, nothing is removed and the bot lists their numbers, e.g. `2 songs match, remove one by its number: 3, 7`. A single word that is a number is always a position, and `last` alone always the last song: `!queue remove last christmas` searches for the name.
+
+To skip the song that is playing now, use `!next`. Removing by name does not reach it either.
 
 ### `!queue clear`
 
 Clears everything: it stops the current song (including one that is still loading), removes all songs from the queue and stops an album or playlist that is still being added.
 
-To only skip the current song use `!song next`; to only stop it use `!song pause`.
+To only skip the current song use `!next`; to only stop it use `!pause`.
 
-## `!bot` - the bot
+## The bot
 
-### `!bot summon`
+### `!summon`
 
-Send `!bot summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it refuses, unless you are an admin. Sent in the channel chat it does nothing: you are already in the bot's channel.
+Send `!summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it refuses, unless you are an admin. Sent in the channel chat it does nothing: you are already in the bot's channel.
 
-### `!bot volume [0-100]`
+### `!volume [0-100]`
 
-Without a number, the bot replies with the current volume. With a number, it sets the volume for all songs, for everyone in the channel; a `%` at the end is fine (`!bot volume 40%`). The change is heard right away, also in the middle of a song.
+Without a number, the bot replies with the current volume. With a number, it sets the volume for all songs, for everyone in the channel; a `%` at the end is fine (`!volume 40%`). The change is heard right away, also in the middle of a song.
 
 The scale is logarithmic, like most volume controls: 50 is clearly quieter than 100, and below about 20 it gets very quiet. The bot administrator may set a highest allowed volume. The volume goes back to the default when the bot restarts. Depending on its setup, the bot may also change the volume by itself, for example back to the default when it returns home, or for its welcome sound.
 
-### `!bot ping`
+### `!ping`
 
 The bot replies `pong`. Use it to check that the bot is connected and reads the chat.
 
-### `!bot config` (admins only)
+### `!config` (admins only)
 
 The bot accepts these commands only from admins, and only in a private message, so that settings are not shown to the whole channel.
 
 ```text
-!bot config list
-!bot config list events.on_idle
-!bot config get events.on_idle.delay
-!bot config set events.on_idle.delay 10m
-!bot config set teamspeak.nickname Music Bot
-!bot config reload
+!config list
+!config list events.on_idle
+!config get events.on_idle.delay
+!config set events.on_idle.delay 10m
+!config set teamspeak.nickname Music Bot
+!config reload
 ```
 
 - `list` shows the settings of the running bot: without a section the sections, with one its keys and the sections inside it. These are the same names as in the bot's `config.toml` file.

@@ -16,7 +16,7 @@ body:
     attributes:
       label: How it could work
       description: The command, the setting or the behavior you have in mind, with an example.
-      placeholder: "`!queue show` could print the nickname after each song."
+      placeholder: "`!queue` could print the nickname after each song."
 
   - type: textarea
     id: alternatives
