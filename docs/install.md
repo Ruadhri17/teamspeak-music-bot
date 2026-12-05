@@ -62,7 +62,7 @@ Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- 
 sudo tsmusic update
 ```
 
-It finds the latest release and does nothing when the bot is up to date. Otherwise it downloads the bot for this machine, checks its SHA-256 sum and lets the new version check `/etc/tsmusic/config.toml`. If a setting was renamed or removed, the update stops with the line to fix and the running bot is left as it is. Then the new version runs its own setup: it installs itself, downloads yt-dlp and deno again, rewrites the unit and restarts the service. At the end the update checks that the service is running.
+It finds the latest release and does nothing when the bot is up to date. Otherwise it downloads the bot for this machine, checks its SHA-256 sum and lets the new version check `/etc/tsmusic/config.toml`. If a setting was renamed or removed, the update stops with the line or the setting to fix and the running bot is left as it is. Then the new version runs its own setup: it installs itself, downloads yt-dlp and deno again, rewrites the unit and restarts the service. At the end the update checks that the service is running.
 
 | Option | What it does |
 | --- | --- |
@@ -72,7 +72,7 @@ It finds the latest release and does nothing when the bot is up to date. Otherwi
 
 Versions before 0.3.0 have no `tsmusic update`. Update them once with the install script and `--update`.
 
-The install script and `tsmusic setup` check an existing `/etc/tsmusic/config.toml` the same way before they change anything. A config the new version refuses stops them with the line to fix, and the running bot is left as it is.
+The install script and `tsmusic setup` check an existing `/etc/tsmusic/config.toml` the same way before they change anything. A config the new version refuses stops them with the line or the setting to fix, and the running bot is left as it is.
 
 To check the config by hand after editing it: `tsmusic --config /etc/tsmusic/config.toml check-config`.
 
