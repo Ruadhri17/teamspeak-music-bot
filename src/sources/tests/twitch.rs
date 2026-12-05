@@ -1,13 +1,18 @@
-use std::{path::Path, time::Duration};
+use std::{io::Read, path::Path, time::Duration};
 
 use url::Url;
 
 use super::fake_yt_dlp;
 use crate::{
+    audio::AudioInput,
     config::Config,
+    process::Stopper,
     sources::{
         Found, Location, QueryType, SearchKind, TrackRef,
-        twitch::{INFO_LINE, LinkError, Target, TwitchError, parse_info, parse_link, resolve},
+        twitch::{
+            ChannelName, INFO_LINE, LinkError, Target, TwitchError, open, parse_info, parse_link,
+            resolve,
+        },
     },
 };
 
@@ -16,7 +21,7 @@ fn link(text: &str) -> Result<Target, LinkError> {
 }
 
 fn channel(name: &str) -> Target {
-    Target::Channel(name.to_owned())
+    Target::Channel(ChannelName::parse(name).unwrap())
 }
 
 #[test]
@@ -49,7 +54,6 @@ fn other_pages_of_twitch_are_refused() {
         "https://www.twitch.tv/videos",
         "https://www.twitch.tv/videos/12x",
         "https://www.twitch.tv/videos/99999999999999999999999",
-        "https://www.twitch.tv/somechannel/clip/SomeSlug",
         "https://www.twitch.tv/somechannel/videos",
         "https://www.twitch.tv/some-channel",
         "https://www.twitch.tv/abcdefghijklmnopqrstuvwxyz",
@@ -62,8 +66,8 @@ fn other_pages_of_twitch_are_refused() {
 #[test]
 fn other_hosts_are_not_twitch() {
     for text in [
-        "https://clips.twitch.tv/SomeSlug",
         "https://twitch.tv.evil.example/somechannel",
+        "https://clips.twitch.tv.evil.example/SomeSlug",
         "https://www.youtube.com/watch?v=5NV6Rdv1a3I",
     ] {
         assert_eq!(link(text), Err(LinkError::NotTwitch), "{text}");
@@ -118,7 +122,11 @@ fn a_live_channel_without_a_title_or_a_name_still_has_both() {
         r#"{"title": "x (live)", "description": "  ", "uploader": " ", "is_live": true, "duration": null}"#,
     ] {
         let track = info(channel("somechannel"), line);
-        assert_eq!(track.display_name(), "somechannel - live", "{line}");
+        assert_eq!(
+            track.display_name(),
+            "somechannel - live broadcast",
+            "{line}"
+        );
     }
 }
 
@@ -130,15 +138,6 @@ fn a_video_keeps_its_title_and_length() {
     );
     assert_eq!(track.display_name(), "SomeChannel - Last night");
     assert_eq!(track.duration, Some(Duration::from_secs(6479)));
-}
-
-#[test]
-fn a_video_of_a_broadcast_that_still_runs_has_no_length() {
-    let track = info(
-        Target::Video(123),
-        r#"{"title": "Now", "description": null, "uploader": "SomeChannel", "is_live": true, "duration": 3019}"#,
-    );
-    assert_eq!(track.duration, None);
 }
 
 #[test]
@@ -171,7 +170,7 @@ fn the_line_asks_for_every_field() {
 
 async fn resolved(script: &str, text: &str) -> Result<Found, TwitchError> {
     let (_dir, path) = fake_yt_dlp(script);
-    resolve(&path, &Url::parse(text).unwrap()).await
+    resolve(&path, &QueryType::Link(Url::parse(text).unwrap())).await
 }
 
 #[tokio::test]
@@ -181,7 +180,7 @@ async fn a_lookup_reads_the_page_with_the_line() {
     ));
     let found = resolve(
         &path,
-        &Url::parse("https://twitch.tv/videos/123?t=5s").unwrap(),
+        &QueryType::Link(Url::parse("https://twitch.tv/videos/123?t=5s").unwrap()),
     )
     .await
     .unwrap();
@@ -247,7 +246,7 @@ async fn a_bad_link_runs_nothing() {
     let (dir, path) = fake_yt_dlp(&super::logged("exit 1"));
     let result = resolve(
         &path,
-        &Url::parse("https://www.twitch.tv/directory").unwrap(),
+        &QueryType::Link(Url::parse("https://www.twitch.tv/directory").unwrap()),
     )
     .await;
     assert!(matches!(
@@ -281,11 +280,199 @@ async fn twitch_has_no_search() {
 async fn real_missing_channel_is_told() {
     let result = resolve(
         Path::new("yt-dlp"),
-        &Url::parse("https://www.twitch.tv/zz_no_such_channel_tsm").unwrap(),
+        &QueryType::Link(Url::parse("https://www.twitch.tv/zz_no_such_channel_tsm").unwrap()),
     )
     .await;
     assert!(
         matches!(result, Err(TwitchError::NotFound | TwitchError::Offline)),
         "{result:?}"
     );
+}
+
+const OFFLINE: &str =
+    "echo 'ERROR: [twitch:stream] somechannel: The channel is not currently live' >&2; exit 1";
+
+fn open_stream(path: &Path, target: &Target) -> Box<dyn Read + Send> {
+    match open(path, target, &Stopper::new()).unwrap() {
+        AudioInput::Stream(reader) => reader,
+        AudioInput::File(_) => panic!("expected a stream"),
+    }
+}
+
+#[test]
+fn open_streams_only_the_audio_of_the_page() {
+    for (target, page) in [
+        (channel("somechannel"), "https://www.twitch.tv/somechannel"),
+        (Target::Video(123), "https://www.twitch.tv/videos/123"),
+    ] {
+        let (dir, path) = fake_yt_dlp(&super::logged("printf audio"));
+        let mut data = Vec::new();
+        open_stream(&path, &target).read_to_end(&mut data).unwrap();
+        assert_eq!(data, b"audio");
+        let runs = super::runs(&dir);
+        assert_eq!(runs.len(), 1);
+        assert!(runs[0].contains("--format bestaudio "), "{}", runs[0]);
+        assert!(
+            runs[0].contains("--downloader-args ffmpeg_i:-rw_timeout 20000000 "),
+            "{}",
+            runs[0]
+        );
+        assert!(runs[0].ends_with(&format!("-- {page}")), "{}", runs[0]);
+    }
+}
+
+#[test]
+fn a_channel_gone_offline_is_told_and_not_retried() {
+    let (dir, path) = fake_yt_dlp(&super::logged(OFFLINE));
+    let err = open_stream(&path, &channel("somechannel"))
+        .read_to_end(&mut Vec::new())
+        .unwrap_err();
+    assert_eq!(err.to_string(), "this channel is not live now");
+    assert_eq!(super::runs(&dir).len(), 1);
+}
+
+#[test]
+fn a_failed_start_is_tried_once_more() {
+    let (dir, path) = fake_yt_dlp(&super::logged("exit 1"));
+    let err = open_stream(&path, &channel("somechannel"))
+        .read_to_end(&mut Vec::new())
+        .unwrap_err();
+    assert!(err.to_string().contains("yt-dlp exited"), "{err}");
+    assert_eq!(super::runs(&dir).len(), 2);
+}
+
+#[tokio::test]
+async fn a_lookup_prints_null_for_a_missing_field() {
+    let (dir, path) = fake_yt_dlp(&super::logged(
+        r#"echo '{"title": "x", "description": null, "uploader": null, "is_live": false, "duration": null}'"#,
+    ));
+    resolve(
+        &path,
+        &QueryType::Link(Url::parse("https://www.twitch.tv/videos/123").unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        super::runs(&dir)[0],
+        format!(
+            "--ignore-config --no-warnings --simulate --output-na-placeholder null \
+             --format bestaudio --print {INFO_LINE} -- https://www.twitch.tv/videos/123"
+        )
+    );
+}
+
+#[test]
+fn short_and_longest_channel_names_are_channels() {
+    let longest = "a".repeat(25);
+    for name in ["a", "ab", longest.as_str()] {
+        assert_eq!(
+            link(&format!("https://www.twitch.tv/{name}")),
+            Ok(channel(name))
+        );
+    }
+}
+
+#[test]
+fn a_video_number_is_only_digits() {
+    assert_eq!(
+        link("https://www.twitch.tv/videos/+5"),
+        Err(LinkError::NotChannelOrVideo)
+    );
+}
+
+#[test]
+fn a_live_channel_never_has_a_length() {
+    let track = info(
+        channel("somechannel"),
+        r#"{"title": "x", "description": "Chill", "uploader": "SomeChannel", "is_live": true, "duration": 3019}"#,
+    );
+    assert_eq!(track.duration, None);
+}
+
+#[tokio::test]
+async fn a_reason_is_recognised_in_any_case() {
+    let result = resolved(
+        "echo 'ERROR: [twitch:stream] somechannel: THE CHANNEL IS NOT CURRENTLY LIVE' >&2; exit 1",
+        "https://www.twitch.tv/somechannel",
+    )
+    .await;
+    assert!(matches!(result, Err(TwitchError::Offline)), "{result:?}");
+}
+
+#[test]
+fn clips_are_refused_with_their_own_reason() {
+    for text in [
+        "https://clips.twitch.tv/SomeSlug",
+        "https://www.twitch.tv/somechannel/clip/SomeSlug",
+    ] {
+        assert_eq!(link(text), Err(LinkError::Clip), "{text}");
+    }
+    assert_eq!(
+        LinkError::Clip.to_string(),
+        "Twitch clips are not supported, add a channel or a video by its link"
+    );
+}
+
+#[test]
+fn the_embedded_player_gives_its_channel_or_video() {
+    assert_eq!(
+        link("https://player.twitch.tv/?channel=SomeChannel&parent=example.com"),
+        Ok(channel("somechannel"))
+    );
+    for text in [
+        "https://player.twitch.tv/?video=v123&parent=example.com",
+        "https://player.twitch.tv/?video=123",
+    ] {
+        assert_eq!(link(text), Ok(Target::Video(123)), "{text}");
+    }
+    for text in [
+        "https://player.twitch.tv/?parent=example.com",
+        "https://player.twitch.tv/?channel=directory",
+        "https://player.twitch.tv/?channel=%5Bb%5D",
+        "https://player.twitch.tv/?video=v12x",
+        "https://player.twitch.tv/?video=%2B12",
+    ] {
+        assert_eq!(link(text), Err(LinkError::NotChannelOrVideo), "{text}");
+    }
+}
+
+#[test]
+fn a_video_of_a_broadcast_that_still_runs_is_refused() {
+    let result = parse_info(
+        br#"{"title": "Now", "description": null, "uploader": "SomeChannel", "is_live": true, "duration": 3019}"#,
+        Target::Video(123),
+    );
+    let err = result.unwrap_err();
+    assert!(matches!(err, TwitchError::StillLive), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "this broadcast is still running, add its channel instead"
+    );
+}
+
+#[tokio::test]
+async fn a_lookup_without_a_sound_only_stream_is_told() {
+    let result = resolved(
+        "echo 'ERROR: [twitch:vod] 123: Requested format is not available. Use --list-formats for a list of available formats' >&2; exit 1",
+        "https://www.twitch.tv/videos/123",
+    )
+    .await;
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Twitch offers no sound-only stream of this"
+    );
+}
+
+#[tokio::test]
+async fn only_errors_of_twitch_are_recognised() {
+    for script in [
+        "echo 'some library: file does not exist' >&2; echo 'ERROR: [twitch:stream] x: HTTP Error 500' >&2; exit 1",
+        "echo 'WARNING: [twitch:stream] the channel is not currently live' >&2; exit 1",
+    ] {
+        let result = resolved(script, "https://www.twitch.tv/somechannel").await;
+        assert!(
+            matches!(result, Err(TwitchError::Failed { .. })),
+            "{script}: {result:?}"
+        );
+    }
 }

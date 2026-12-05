@@ -706,7 +706,37 @@ async fn an_offline_channel_is_told_and_nothing_is_queued() {
 async fn a_twitch_search_is_refused() {
     let mut h = Harness::with_yt_dlp(TWITCH_LIVE);
     assert_eq!(
-        h.send("!play --source twitch chill"),
-        reply("unknown source twitch, try: tidal, spotify, youtube, soundcloud, local")
+        h.add_outbox("!play --source twitch chill").await,
+        on_channel("Twitch takes a link to a channel or a video, it has no search")
+    );
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn a_twitch_clip_is_refused_and_never_searched() {
+    let mut h = Harness::with_yt_dlp(TWITCH_LIVE);
+    for text in [
+        "!play clips.twitch.tv/SomeSlug",
+        "!play https://clips.twitch.tv/SomeSlug",
+    ] {
+        assert_eq!(
+            h.add_outbox(text).await,
+            on_channel("Twitch clips are not supported, add a channel or a video by its link"),
+            "{text}"
+        );
+    }
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn a_failed_live_channel_is_told_by_its_channel_and_title() {
+    let mut h = Harness::with_yt_dlp(TWITCH_LIVE);
+    h.add(&["https://www.twitch.tv/somechannel"]).await;
+    h.fail_current("this channel is not live now");
+    assert_eq!(
+        h.outbox(),
+        on_channel(
+            "could not play SomeChannel - Chill \\[b\\]beats\\[/b\\]: this channel is not live now"
+        )
     );
 }

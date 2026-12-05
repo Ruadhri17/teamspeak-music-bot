@@ -33,6 +33,10 @@ use crate::{
 pub(super) const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// A lookup that prints everything at its end.
 pub(super) const LOOKUP: Limits = Limits::at_once(LOOKUP_TIMEOUT);
+/// For a run that prints its own lines of JSON (`--print`) instead of everything
+/// `yt-dlp` knows: about 130 bytes for a track instead of 6 KB. A field it does not have is
+/// `null`, and `--simulate` keeps it from checking a stream it would not download.
+pub(super) const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 
 /// How long a run may take: in all, and without printing anything.
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +59,10 @@ impl Limits {
 /// Seconds `yt-dlp` waits for a silent connection while streaming before it gives up,
 /// so a stalled stream ends (and is retried or fails) instead of playing silence forever.
 const STREAM_SOCKET_TIMEOUT: &str = "20";
+/// The same limit for the ffmpeg that `yt-dlp` runs to download a live stream (HLS), in
+/// microseconds. The socket timeout does not reach it, without this a stalled live
+/// stream would wait forever.
+const FFMPEG_INPUT_TIMEOUT: &str = "ffmpeg_i:-rw_timeout 20000000";
 /// How long one attempt may take to send its first byte. The socket timeout covers one
 /// request, not the whole run: `yt-dlp` retries on its own and can wait for minutes.
 /// Opening takes up to about 20 s on a small VPS, so this leaves room.
@@ -285,6 +293,8 @@ impl YtDlp {
                 "--no-progress",
                 "--socket-timeout",
                 STREAM_SOCKET_TIMEOUT,
+                "--downloader-args",
+                FFMPEG_INPUT_TIMEOUT,
                 "--format",
                 format,
                 "--output",

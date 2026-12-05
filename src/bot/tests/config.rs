@@ -532,3 +532,8 @@ fn twitch_is_never_a_default_source() {
     let err = read("twitch").unwrap_err().to_string();
     assert!(err.contains("unknown variant `twitch`"), "{err}");
 }
+
+#[tokio::test]
+async fn a_twitch_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
+    lookup_starts_again_with_a_new_yt_dlp("https://www.twitch.tv/somechannel").await;
+}

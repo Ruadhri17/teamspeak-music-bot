@@ -9,19 +9,30 @@
 use std::{io, ops::RangeInclusive, path::Path, process::ExitStatus};
 
 use serde::Deserialize;
+use tracing::{debug, warn};
 use url::Url;
 
-use super::yt_dlp::{self, LOOKUP, RunError, StreamSpec, YtDlp, length};
+use super::yt_dlp::{self, LOOKUP, PRINTING, RunError, StreamSpec, YtDlp, length};
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Found, Location, TrackRef},
+    sources::{Found, Location, QueryType, TrackRef},
 };
 
 /// Hosts that `sources/mod.rs` sends here. Compared exactly, a lookalike host never passes.
-pub const HOSTS: &[&str] = &["twitch.tv", "www.twitch.tv", "m.twitch.tv"];
+/// Clips have a host of their own, they are refused here with their own reason.
+pub const HOSTS: &[&str] = &[
+    "twitch.tv",
+    "www.twitch.tv",
+    "m.twitch.tv",
+    "player.twitch.tv",
+    "clips.twitch.tv",
+];
 
 const SITE_URL: &str = "https://www.twitch.tv/";
+/// The embedded player, `player.twitch.tv/?channel=<name>` or `?video=v<number>`.
+const PLAYER_HOST: &str = "player.twitch.tv";
+const CLIPS_HOST: &str = "clips.twitch.tv";
 /// Pages of the site with the shape of a channel link, `twitch.tv/<page>`.
 const SITE_PAGES: &[&str] = &[
     "directory",
@@ -51,19 +62,37 @@ const CHANNEL_LEN: RangeInclusive<usize> = 1..=25;
 /// The audio rendition, `audio_only` live and `Audio_Only` in a video.
 const STREAM_FORMAT: &str = "bestaudio";
 const OPEN_ATTEMPTS: u32 = 2;
-/// A field `yt-dlp` does not have is `null`, `--simulate` reads no stream.
-const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 /// What a lookup reads, see `Info`. The `title` of a live channel is made up by `yt-dlp`
 /// (`<channel> (live) <date>`), the title the streamer gave is in `description`.
 pub(super) const INFO_LINE: &str = r#"{"title": %(title)j, "description": %(description)j, "uploader": %(uploader)j, "is_live": %(is_live)j, "duration": %(duration)j}"#;
 
-/// What a Twitch link points to, checked when created: a channel name of
-/// `[a-z0-9_]` in lowercase, or the number of a video. Safe in a chat link.
+/// The name of a channel, checked when created: 1 to 25 of `[a-z0-9_]`, in lowercase, not
+/// a page of the site. Safe in a chat link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelName(String);
+
+impl ChannelName {
+    /// `None` for anything but a channel name, in any case.
+    pub(super) fn parse(name: &str) -> Option<Self> {
+        let valid = CHANNEL_LEN.contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && !SITE_PAGES
+                .iter()
+                .any(|page| page.eq_ignore_ascii_case(name));
+        valid.then(|| Self(name.to_ascii_lowercase()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What a Twitch link points to, checked when created. Safe in a chat link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     /// Live, it plays what the channel broadcasts now.
-    Channel(String),
-    /// A past broadcast or an upload.
+    Channel(ChannelName),
+    /// A past broadcast or an upload, by its number.
     Video(u64),
 }
 
@@ -71,7 +100,7 @@ impl Target {
     /// The page on the site, also what `yt-dlp` gets.
     pub fn url(&self) -> String {
         match self {
-            Target::Channel(name) => format!("{SITE_URL}{name}"),
+            Target::Channel(name) => format!("{SITE_URL}{}", name.as_str()),
             Target::Video(number) => format!("{SITE_URL}videos/{number}"),
         }
     }
@@ -84,6 +113,8 @@ pub enum LinkError {
     NotTwitch,
     #[error("this Twitch link does not point to a channel or a video")]
     NotChannelOrVideo,
+    #[error("Twitch clips are not supported, add a channel or a video by its link")]
+    Clip,
 }
 
 /// Messages go to the chat, so they never contain `yt-dlp` output.
@@ -106,6 +137,11 @@ pub enum TwitchError {
     Offline,
     #[error("no such Twitch channel or video")]
     NotFound,
+    /// A video of a broadcast that still runs, `yt-dlp` would play its live end.
+    #[error("this broadcast is still running, add its channel instead")]
+    StillLive,
+    #[error("Twitch offers no sound-only stream of this")]
+    NoAudio,
 }
 
 impl From<RunError<Self>> for TwitchError {
@@ -119,17 +155,27 @@ impl From<RunError<Self>> for TwitchError {
     }
 }
 
-fn is_channel(part: &str) -> bool {
-    CHANNEL_LEN.contains(&part.len())
-        && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+/// The number of a video, digits only: `u64::from_str` also takes a leading `+`.
+fn video_number(text: &str) -> Option<u64> {
+    text.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| text.parse().ok())
+        .flatten()
 }
 
-/// `twitch.tv/<channel>` or `twitch.tv/videos/<number>`. The query (`?t=` of a video, a
-/// referrer) is left out, a video plays from its start.
+/// `twitch.tv/<channel>`, `twitch.tv/videos/<number>`, or the embedded player with
+/// `?channel=` or `?video=`. Otherwise the query (`?t=` of a video, a referrer) is left
+/// out, a video plays from its start.
 pub fn parse_link(url: &Url) -> Result<Target, LinkError> {
     let host = url.host_str().unwrap_or_default();
     if !HOSTS.contains(&host) {
         return Err(LinkError::NotTwitch);
+    }
+    if host == CLIPS_HOST {
+        return Err(LinkError::Clip);
+    }
+    if host == PLAYER_HOST {
+        return player_target(url).ok_or(LinkError::NotChannelOrVideo);
     }
     let parts: Vec<&str> = url
         .path_segments()
@@ -138,29 +184,39 @@ pub fn parse_link(url: &Url) -> Result<Target, LinkError> {
         .filter(|part| !part.is_empty())
         .collect();
     match parts[..] {
-        ["videos", number] if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
-            number
-                .parse()
-                .map(Target::Video)
-                .map_err(|_| LinkError::NotChannelOrVideo)
-        }
-        [name] if is_channel(name) => {
-            let name = name.to_ascii_lowercase();
-            if SITE_PAGES.contains(&name.as_str()) {
-                return Err(LinkError::NotChannelOrVideo);
-            }
-            Ok(Target::Channel(name))
-        }
+        ["videos", number] => video_number(number)
+            .map(Target::Video)
+            .ok_or(LinkError::NotChannelOrVideo),
+        [_, "clip", _] => Err(LinkError::Clip),
+        [name] => ChannelName::parse(name)
+            .map(Target::Channel)
+            .ok_or(LinkError::NotChannelOrVideo),
         _ => Err(LinkError::NotChannelOrVideo),
     }
 }
 
-/// The channel or video of a link, read without its stream: an offline channel is
-/// refused before it reaches the queue.
-pub async fn resolve(yt_dlp: &Path, url: &Url) -> Result<Found, TwitchError> {
+/// The channel or video the embedded player shows, `?video=` with or without its `v`.
+fn player_target(url: &Url) -> Option<Target> {
+    url.query_pairs()
+        .find_map(|(key, value)| match key.as_ref() {
+            "channel" => ChannelName::parse(&value).map(Target::Channel),
+            "video" => video_number(value.strip_prefix('v').unwrap_or(&value)).map(Target::Video),
+            _ => None,
+        })
+}
+
+/// The channel or video of a link, read with the format a stream takes but without the
+/// stream: an offline channel, a running broadcast or one without sound is refused before
+/// it reaches the queue.
+pub async fn resolve(yt_dlp: &Path, query: &QueryType) -> Result<Found, TwitchError> {
+    let QueryType::Link(url) = query else {
+        return Err(TwitchError::NoSearch);
+    };
     let target = parse_link(url)?;
     let mut run = YtDlp::new(yt_dlp);
-    run.command.args(PRINTING).args(["--print", INFO_LINE]);
+    run.command
+        .args(PRINTING)
+        .args(["--format", STREAM_FORMAT, "--print", INFO_LINE]);
     let json = run.output(&[&target.url()], LOOKUP, recognised).await?;
     parse_info(&json, target).map(Found::track)
 }
@@ -182,36 +238,51 @@ pub(super) fn parse_info(output: &[u8], target: Target) -> Result<TrackRef, Twit
         .split(|&byte| byte == b'\n')
         .find(|line| !line.iter().all(u8::is_ascii_whitespace))
         .unwrap_or_default();
-    let info: Info = serde_json::from_slice(line).map_err(TwitchError::Json)?;
+    let info: Info = serde_json::from_slice(line).map_err(|err| {
+        warn!("unexpected yt-dlp output for {}: {err}", target.url());
+        TwitchError::Json(err)
+    })?;
     let given = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
-    let (title, duration) = match &target {
-        Target::Channel(_) => (given(info.description), None),
-        // A video of a broadcast that still runs grows, its length is not known yet.
-        Target::Video(_) if info.is_live == Some(true) => (given(info.title), None),
-        Target::Video(_) => (given(info.title), length(info.duration)),
+    let uploader = given(info.uploader);
+    let (title, artist, duration) = match &target {
+        Target::Channel(name) => (
+            given(info.description),
+            Some(uploader.unwrap_or_else(|| name.as_str().to_owned())),
+            None,
+        ),
+        Target::Video(_) if info.is_live == Some(true) => return Err(TwitchError::StillLive),
+        Target::Video(_) => (given(info.title), uploader, length(info.duration)),
     };
-    let artist = given(info.uploader).or_else(|| match &target {
-        Target::Channel(name) => Some(name.clone()),
-        Target::Video(_) => None,
+    let title = title.unwrap_or_else(|| {
+        debug!("Twitch gave no title for {}", target.url());
+        match &target {
+            Target::Channel(_) => "live broadcast".to_owned(),
+            Target::Video(number) => format!("video {number}"),
+        }
     });
     Ok(TrackRef {
-        title: title.unwrap_or_else(|| match target {
-            Target::Channel(_) => "live".to_string(),
-            Target::Video(number) => format!("video {number}"),
-        }),
         location: Location::Twitch(target),
+        title,
         artist,
         duration,
     })
 }
 
-/// A reason in the error output that the chat can be told as it is.
+/// A reason in the error output that the chat can be told as it is. Only the errors of
+/// the Twitch extractor count, other lines may say anything.
 fn recognised(stderr: &str) -> Option<TwitchError> {
-    let stderr = stderr.to_ascii_lowercase();
-    if stderr.contains("is not currently live") {
+    let errors: Vec<String> = stderr
+        .lines()
+        .map(str::to_ascii_lowercase)
+        .filter(|line| line.starts_with("error: [twitch"))
+        .collect();
+    let says = |reason: &str| errors.iter().any(|line| line.contains(reason));
+    if says("is not currently live") {
         Some(TwitchError::Offline)
-    } else if stderr.contains("does not exist") {
+    } else if says("does not exist") {
         Some(TwitchError::NotFound)
+    } else if says("requested format is not available") {
+        Some(TwitchError::NoAudio)
     } else {
         None
     }

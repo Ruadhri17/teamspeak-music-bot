@@ -26,7 +26,7 @@ use crate::{
     chat,
     config::{Config, EventVolume, Sound},
     events::{Action, Trigger},
-    sources::{self, Location, QueryType, SearchKind, TrackRef},
+    sources::{self, Location, QueryType, SearchKind, TrackRef, twitch},
     teamspeak::{ReplyTo, TeamspeakRequest},
     template::{Placeholder, Template},
 };
@@ -279,6 +279,10 @@ impl Bot {
 
 /// One track from a link, of the service the link is from. A playlist gives its first track.
 async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
+    // Refused before the lookup, also when the channel is offline now.
+    if let Ok(twitch::Target::Channel(_)) = twitch::parse_link(&url) {
+        return Err("a live broadcast never ends, it cannot be an event sound".to_string());
+    }
     let query = QueryType::Link(url);
     let found = sources::resolve(
         config,
@@ -292,15 +296,11 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first track plays");
     }
-    let track = found
+    found
         .tracks
         .into_iter()
         .next()
-        .ok_or_else(|| "the link has no track".to_string())?;
-    if track.location.is_live() {
-        return Err("a live broadcast never ends, it cannot be an event sound".to_string());
-    }
-    Ok(track)
+        .ok_or_else(|| "the link has no track".to_string())
 }
 
 /// The file name for the log, the whole path when it has none.
