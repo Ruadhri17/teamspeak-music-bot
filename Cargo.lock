@@ -2485,6 +2485,7 @@ dependencies = [
  "cliclack",
  "futures",
  "percent-encoding",
+ "reqwest",
  "rustix",
  "secrecy",
  "semver",

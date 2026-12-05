@@ -28,7 +28,12 @@ use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 
 use tokio::sync::{mpsc, watch};
 
-use crate::{chat, config::Config, sources::TrackRef, teamspeak::AudioControl};
+use crate::{
+    chat,
+    config::Config,
+    sources::{TrackRef, radio::NowPlaying},
+    teamspeak::AudioControl,
+};
 use queue::Queue;
 use state::{Kind, Playback, State};
 
@@ -101,6 +106,8 @@ pub struct Current<'a> {
     pub paused: bool,
     /// Its frames carry this stream, see `teamspeak::Heard`.
     pub stream: u64,
+    /// What a radio says it plays now.
+    pub now_playing: Option<&'a NowPlaying>,
 }
 
 pub struct Player {
@@ -208,6 +215,7 @@ impl Player {
                 track: &tail.track,
                 paused: self.control.borrow().paused,
                 stream: tail.id.0,
+                now_playing: tail.now_playing.as_ref(),
             });
         }
         match &self.state {
@@ -215,11 +223,13 @@ impl Player {
                 track: &playback.track,
                 paused: false,
                 stream: playback.id.0,
+                now_playing: playback.now_playing.as_ref(),
             }),
             State::Paused(playback) => Some(Current {
                 track: &playback.track,
                 paused: true,
                 stream: playback.id.0,
+                now_playing: playback.now_playing.as_ref(),
             }),
             _ => None,
         }

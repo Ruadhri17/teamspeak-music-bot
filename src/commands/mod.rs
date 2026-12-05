@@ -391,8 +391,9 @@ fn source_kind(name: &str) -> Option<SourceKind> {
         "youtube" => Some(SourceKind::Youtube),
         "soundcloud" => Some(SourceKind::Soundcloud),
         "local" => Some(SourceKind::Local),
-        // Not in the list of `UnknownSource`, it has no search: the lookup says so.
+        // Not in the list of `UnknownSource`, they have no search: the lookup says so.
         "twitch" => Some(SourceKind::Twitch),
+        "radio" => Some(SourceKind::Radio),
         _ => None,
     }
 }

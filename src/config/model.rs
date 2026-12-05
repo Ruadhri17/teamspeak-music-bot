@@ -380,6 +380,9 @@ pub enum SourceKind {
     /// Only for links, it has no search: never a default source or a `--source`.
     #[serde(skip)]
     Twitch,
+    /// Only for links, like `Twitch`.
+    #[serde(skip)]
+    Radio,
 }
 
 #[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]
