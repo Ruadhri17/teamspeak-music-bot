@@ -53,6 +53,7 @@ pub(crate) struct Reply {
     head: String,
     body: Vec<u8>,
     stall: bool,
+    trickle: bool,
 }
 
 pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
@@ -60,6 +61,7 @@ pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
         head: format!("{}\r\n\r\n", head.trim().replace('\n', "\r\n")),
         body: body.to_vec(),
         stall: false,
+        trickle: false,
     }
 }
 
@@ -69,11 +71,19 @@ impl Reply {
         self
     }
 
-    pub(crate) fn silent(self) -> Self {
+    pub(crate) fn silent() -> Self {
         Reply {
             head: String::new(),
             body: Vec::new(),
             stall: true,
+            trickle: false,
+        }
+    }
+
+    pub(crate) fn trickle(head: &str) -> Self {
+        Reply {
+            trickle: true,
+            ..reply(head, b"")
         }
     }
 }
@@ -81,6 +91,12 @@ impl Reply {
 pub(crate) struct Server {
     port: u16,
     requests: Arc<Mutex<Vec<String>>>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        TEST_PORTS.lock().unwrap().retain(|&port| port != self.port);
+    }
 }
 
 impl Server {
@@ -128,6 +144,14 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
                     .unwrap_or_else(|| reply("HTTP/1.1 404 Not Found\nContent-Length: 0", b""));
                 let _ = socket.write_all(reply.head.as_bytes()).await;
                 let _ = socket.write_all(&reply.body).await;
+                if reply.trickle {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        if socket.write_all(b"#").await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 if reply.stall {
                     std::future::pending::<()>().await;
                 }

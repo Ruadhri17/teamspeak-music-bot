@@ -3,11 +3,11 @@
 //!
 //! - Any `http` or `https` link of a host no other source knows comes here.
 //! - A link may point to the stream or to a `.pls` or `.m3u` playlist of it, the first
-//!   stream of the playlist plays.
+//!   stream of the playlist that answers plays.
 //! - TODO: HLS (`.m3u8`), it is refused for now.
-//! - Links come from anyone on the chat, so only public addresses are reached, see
-//!   `is_public`. A link to the network of the bot itself (a router page, a local
-//!   service) is refused, also after a redirect.
+//! - Links come from anyone on the chat, so only public addresses that are not the bot's
+//!   own are reached, see `reachable`. A link to the network of the bot (a router page, a
+//!   local service, a service of its own host) is refused, also after a redirect.
 //! - A link may hold a token (`?token=`). Only the host of a link reaches the log, its
 //!   path and query never do, and the chat links to the page of the station instead.
 //! - The song the station plays now comes from the ICY metadata of the stream
@@ -17,8 +17,8 @@
 
 use std::{
     fmt, io,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, Mutex, PoisonError},
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -31,10 +31,10 @@ use reqwest::{
 use tokio::{
     runtime::Handle,
     sync::mpsc::{self, error::TrySendError},
-    time::timeout,
+    time::{Instant, timeout},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
+use tracing::{debug, error, warn};
 use url::{Host, Url};
 
 use crate::{
@@ -51,6 +51,14 @@ const ANSWER_TIMEOUT: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(15)
 };
+/// How long a whole lookup may take, playlist and redirects included. Results of the
+/// lookups keep the order of the commands, a lookup that never ends would hold back
+/// every later one.
+const LOOKUP_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(3)
+} else {
+    Duration::from_secs(30)
+};
 /// How long a stream may send nothing before it counts as dropped. A stream sends all
 /// the time, a few seconds of silence are still bytes.
 const READ_TIMEOUT: Duration = if cfg!(test) {
@@ -61,14 +69,23 @@ const READ_TIMEOUT: Duration = if cfg!(test) {
 const MAX_REDIRECTS: usize = 5;
 /// A playlist of a station is a few lines, a bigger one is not a playlist.
 const MAX_PLAYLIST: usize = 64 * 1024;
+/// Streams of a playlist tried in turn, a station lists a few mirrors.
+const MAX_ENTRIES: usize = 5;
 /// Chunks of a stream between the download and ffmpeg, a few seconds of audio. Room
 /// for the burst a station sends when a listener connects.
 const CHUNKS: usize = 64;
+/// A station sends in real time, after the burst on connecting. A link that sends faster
+/// is a file, and reading it at full speed would only take the network and the CPU of
+/// the audio. 4 Mbit/s is far above any radio.
+const MAX_BURST: usize = 2 * 1024 * 1024;
+const MAX_RATE: usize = 512 * 1024;
 /// Bytes of audio between two metadata blocks. Stations send about 16 KB, a much bigger
 /// number is not ICY.
 const MAX_METAINT: usize = 1024 * 1024;
 /// The longest station name or song title kept, in characters.
 const MAX_TEXT: usize = 200;
+/// The longest page of a station kept, in bytes, it goes into a chat message.
+const MAX_PAGE: usize = 256;
 const USER_AGENT: &str = concat!("tsmusic/", env!("CARGO_PKG_VERSION"));
 
 /// The link of a stream. Holds its path and query, which may hold a token, so `Debug`
@@ -93,7 +110,8 @@ impl fmt::Debug for StreamUrl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Station {
     stream: StreamUrl,
-    /// The homepage the station gives (`icy-url`), never the stream. Safe in a chat link.
+    /// The homepage the station gives (`icy-url`), never the stream. At most `MAX_PAGE`
+    /// bytes, without brackets or spaces, so safe in a chat link.
     page: Option<Url>,
 }
 
@@ -118,7 +136,7 @@ impl NowPlaying {
     }
 
     /// Only a clone under the lock, a panic cannot leave it half written.
-    fn lock(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+    fn lock(&self) -> MutexGuard<'_, Option<String>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -139,9 +157,9 @@ pub enum RadioError {
     Status(u16),
     #[error("the radio link redirects too many times")]
     Redirects,
-    #[error("the radio link redirects to something that is not a web link")]
+    #[error("the radio link redirects somewhere the bot cannot follow")]
     BadRedirect,
-    #[error("this link is not a radio stream")]
+    #[error("this link is not from a supported site or a radio stream")]
     NotStream,
     #[error("this link is an audio file, not a radio stream")]
     File,
@@ -151,27 +169,83 @@ pub enum RadioError {
     EmptyPlaylist,
     #[error("the radio playlist points to another playlist")]
     NestedPlaylist,
+    #[error("the radio sends metadata the bot cannot read")]
+    BadMetadata,
     #[error("the radio stopped sending")]
     Stalled,
     #[error("the radio connection dropped")]
     Dropped(#[source] reqwest::Error),
-    #[error("the radio cannot start here")]
-    NoRuntime,
+    #[error("the radio ended its stream")]
+    Ended,
+    #[error("the radio cannot start here, see the log")]
+    Setup,
+}
+
+impl RadioError {
+    /// A failure of the station or the network, worth a warning. The others are links
+    /// that are not a radio, said on the chat already.
+    fn is_failure(&self) -> bool {
+        matches!(
+            self,
+            RadioError::Connect(_)
+                | RadioError::Timeout
+                | RadioError::Status(_)
+                | RadioError::Stalled
+                | RadioError::Dropped(_)
+                | RadioError::Ended
+                | RadioError::Setup
+        )
+    }
 }
 
 /// Loopback ports of test servers, the only local addresses tests may reach.
 #[cfg(test)]
 pub(crate) static TEST_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
-/// Whether the bot may connect to `ip`, see `is_public`.
+/// Whether the bot may connect to `ip` on `port`, see `reachable`.
+fn allowed(ip: IpAddr, port: u16) -> bool {
+    reachable(ip, &own_addresses()) || test_server(ip, port)
+}
+
 #[cfg(not(test))]
-fn allowed(ip: IpAddr, _port: u16) -> bool {
-    is_public(ip)
+fn test_server(_ip: IpAddr, _port: u16) -> bool {
+    false
 }
 
 #[cfg(test)]
-fn allowed(ip: IpAddr, port: u16) -> bool {
-    is_public(ip) || (ip.is_loopback() && TEST_PORTS.lock().unwrap().contains(&port))
+fn test_server(ip: IpAddr, port: u16) -> bool {
+    ip.is_loopback() && TEST_PORTS.lock().unwrap().contains(&port)
+}
+
+/// A public address, not one of `own`.
+pub(super) fn reachable(ip: IpAddr, own: &[IpAddr]) -> bool {
+    is_public(ip) && !own.contains(&canonical(ip))
+}
+
+/// An IPv4 address mapped into IPv6 as the IPv4 address.
+fn canonical(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        IpAddr::V4(_) => ip,
+    }
+}
+
+/// The addresses the bot goes out from. A service of its host that listens on every
+/// address is reached through them as from inside, past the firewall. Found by the route
+/// to a documentation address: a UDP socket picks its source on `connect`, and nothing
+/// is sent. A host with more public addresses keeps the others reachable.
+pub(super) fn own_addresses() -> Vec<IpAddr> {
+    [
+        ("0.0.0.0:0", "198.51.100.1:9"),
+        ("[::]:0", "[2001:db8::1]:9"),
+    ]
+    .into_iter()
+    .filter_map(|(local, remote)| {
+        let socket = UdpSocket::bind(local).ok()?;
+        socket.connect(remote).ok()?;
+        socket.local_addr().ok().map(|addr| canonical(addr.ip()))
+    })
+    .collect()
 }
 
 /// The scheme and an address in the link itself. A name is checked by `PublicOnly`
@@ -238,36 +312,48 @@ fn is_public_v4(ip: Ipv4Addr) -> bool {
     !special
 }
 
-/// Resolves names only to public addresses. A name with only other addresses fails with
-/// `Blocked`, so a name cannot lead where an address in the link may not.
+/// Resolves names only to addresses that are `reachable`. A name with only other
+/// addresses fails with `Blocked`, so a name cannot lead where an address in the link
+/// may not.
 struct PublicOnly;
 
 /// The name has no address the bot may reach.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the name has no public address")]
-struct Blocked;
+pub(super) struct Blocked;
 
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let allowed: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
-                .await?
-                .filter(|addr| is_public(addr.ip()))
-                .collect();
-            if allowed.is_empty() {
-                return Err(Blocked.into());
-            }
-            let addrs: Addrs = Box::new(allowed.into_iter());
+            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
+            let addrs: Addrs = Box::new(public_only(found, &own_addresses())?.into_iter());
             Ok(addrs)
         })
     }
 }
 
-/// A client that resolves through `PublicOnly`, follows no redirect itself (`get` checks
-/// each one) and uses no proxy (a proxy would resolve names itself). Every request gets
-/// a new connection: a server may close a kept one while the next request goes out.
-fn client() -> Result<Client, RadioError> {
+/// The addresses of a name that are `reachable`, `Blocked` when there are none.
+pub(super) fn public_only(
+    found: impl IntoIterator<Item = SocketAddr>,
+    own: &[IpAddr],
+) -> Result<Vec<SocketAddr>, Blocked> {
+    let public: Vec<SocketAddr> = found
+        .into_iter()
+        .filter(|addr| reachable(addr.ip(), own))
+        .collect();
+    if public.is_empty() {
+        Err(Blocked)
+    } else {
+        Ok(public)
+    }
+}
+
+/// One client for every radio: it loads the certificates of the system once. It
+/// resolves through `PublicOnly`, follows no redirect itself (`get` checks each one) and
+/// uses no proxy (a proxy would resolve names itself). Every request gets a new
+/// connection: a server may close a kept one while the next request goes out.
+static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
     Client::builder()
         .dns_resolver(PublicOnly)
         .no_proxy()
@@ -278,7 +364,12 @@ fn client() -> Result<Client, RadioError> {
         .connect_timeout(CONNECT_TIMEOUT)
         .user_agent(USER_AGENT)
         .build()
-        .map_err(|err| RadioError::Connect(err.without_url()))
+        .inspect_err(|err| error!("the radio cannot start: {}", chain(err)))
+        .ok()
+});
+
+fn client() -> Result<&'static Client, RadioError> {
+    CLIENT.as_ref().ok_or(RadioError::Setup)
 }
 
 /// `GET` with ICY metadata asked for, following up to `MAX_REDIRECTS` redirects. Each
@@ -316,14 +407,9 @@ async fn get(client: &Client, url: &Url) -> Result<Response, RadioError> {
 
 /// The error of a request without its link, `Private` when the name led nowhere allowed.
 fn request_error(err: reqwest::Error) -> RadioError {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-    while let Some(err) = source {
-        if err.is::<Blocked>() {
-            return RadioError::Private;
-        }
-        source = err.source();
-    }
-    if err.is_timeout() {
+    if sources(&err).any(|err| err.is::<Blocked>()) {
+        RadioError::Private
+    } else if err.is_timeout() {
         RadioError::Timeout
     } else {
         RadioError::Connect(err.without_url())
@@ -335,6 +421,12 @@ fn request_error(err: reqwest::Error) -> RadioError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Stream,
+    Playlist(Format),
+}
+
+/// The format of a playlist.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Format {
     Pls,
     M3u,
 }
@@ -346,13 +438,12 @@ pub(super) fn kind(url: &Url, headers: &HeaderMap) -> Result<Kind, RadioError> {
         .and_then(|value| value.split(';').next())
         .map(|value| value.trim().to_ascii_lowercase())
         .unwrap_or_default();
-    let icy = headers.keys().any(|name| name.as_str().starts_with("icy-"));
     match content_type.as_str() {
-        "audio/x-scpls" => return Ok(Kind::Pls),
+        "audio/x-scpls" | "application/pls+xml" => return Ok(Kind::Playlist(Format::Pls)),
         "audio/x-mpegurl"
         | "audio/mpegurl"
         | "application/x-mpegurl"
-        | "application/vnd.apple.mpegurl" => return Ok(Kind::M3u),
+        | "application/vnd.apple.mpegurl" => return Ok(Kind::Playlist(Format::M3u)),
         _ => {}
     }
     let path = url.path().to_ascii_lowercase();
@@ -361,11 +452,12 @@ pub(super) fn kind(url: &Url, headers: &HeaderMap) -> Result<Kind, RadioError> {
         "" | "text/plain" | "application/octet-stream"
     );
     if generic && path.ends_with(".pls") {
-        return Ok(Kind::Pls);
+        return Ok(Kind::Playlist(Format::Pls));
     }
     if generic && (path.ends_with(".m3u") || path.ends_with(".m3u8")) {
-        return Ok(Kind::M3u);
+        return Ok(Kind::Playlist(Format::M3u));
     }
+    let icy = headers.keys().any(|name| name.as_str().starts_with("icy-"));
     let audio = content_type.starts_with("audio/") || content_type == "application/ogg";
     if !audio && !icy {
         return Err(RadioError::NotStream);
@@ -377,61 +469,94 @@ pub(super) fn kind(url: &Url, headers: &HeaderMap) -> Result<Kind, RadioError> {
     Ok(Kind::Stream)
 }
 
-/// The first stream of a playlist, relative to `base` when it is relative.
-pub(super) fn playlist_entry(text: &str, kind: Kind, base: &Url) -> Result<Url, RadioError> {
+/// The streams of a playlist in order, at most `MAX_ENTRIES`, relative ones read against
+/// `base`. Only `http` and `https`.
+pub(super) fn playlist_entries(
+    text: &str,
+    format: Format,
+    base: &Url,
+) -> Result<Vec<Url>, RadioError> {
     let text = text.trim_start_matches('\u{feff}');
-    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
-    let entry = match kind {
-        Kind::Pls => lines
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    let entries: Vec<&str> = match format {
+        Format::Pls => lines
             .filter_map(|line| line.split_once('='))
-            .find(|(key, _)| {
+            .filter(|(key, _)| {
                 key.trim()
                     .get(..4)
                     .is_some_and(|start| start.eq_ignore_ascii_case("file"))
             })
-            .map(|(_, value)| value.trim()),
-        Kind::M3u => {
-            if text
-                .lines()
-                .any(|line| line.trim_start().starts_with("#EXT-X-"))
-            {
+            .map(|(_, value)| value.trim())
+            .collect(),
+        Format::M3u => {
+            if lines.clone().any(|line| line.starts_with("#EXT-X-")) {
                 return Err(RadioError::Hls);
             }
-            lines.find(|line| !line.starts_with('#'))
+            lines.filter(|line| !line.starts_with('#')).collect()
         }
-        Kind::Stream => None,
     };
-    entry
-        .and_then(|entry| base.join(entry).ok())
+    let urls: Vec<Url> = entries
+        .into_iter()
+        .filter_map(|entry| base.join(entry).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"))
-        .ok_or(RadioError::EmptyPlaylist)
+        .take(MAX_ENTRIES)
+        .collect();
+    if urls.is_empty() {
+        Err(RadioError::EmptyPlaylist)
+    } else {
+        Ok(urls)
+    }
 }
 
 /// The station of a link, by the headers of its stream: the stream itself is not read.
+/// A failure is logged with its causes and the host of the link only.
 pub async fn resolve(query: &QueryType) -> Result<Found, RadioError> {
     let QueryType::Link(url) = query else {
         return Err(RadioError::NoSearch);
     };
+    let host = url.host_str().unwrap_or_default();
+    let result = timeout(LOOKUP_TIMEOUT, find(url))
+        .await
+        .unwrap_or(Err(RadioError::Timeout));
+    match &result {
+        Ok(track) => debug!("found the radio {} at {host}", track.title),
+        Err(err) if err.is_failure() => warn!("the radio at {host} failed: {}", chain(err)),
+        Err(err) => debug!("the link at {host} is no radio: {}", chain(err)),
+    }
+    result.map(Found::track)
+}
+
+async fn find(url: &Url) -> Result<TrackRef, RadioError> {
     let client = client()?;
-    let mut stream = url.clone();
-    let mut response = get(&client, &stream).await?;
-    let mut kind = kind(response.url(), response.headers())?;
-    if kind != Kind::Stream {
-        let text = read_playlist(&mut response).await?;
-        stream = playlist_entry(&text, kind, response.url())?;
-        response = get(&client, &stream).await?;
-        kind = self::kind(response.url(), response.headers())?;
-        if kind != Kind::Stream {
-            return Err(RadioError::NestedPlaylist);
+    let mut response = get(client, url).await?;
+    let format = match kind(response.url(), response.headers())? {
+        Kind::Stream => return station(url.clone(), response.headers()),
+        Kind::Playlist(format) => format,
+    };
+    let text = read_playlist(&mut response).await?;
+    let mut failure = RadioError::EmptyPlaylist;
+    for entry in playlist_entries(&text, format, response.url())? {
+        let found = match get(client, &entry).await {
+            Ok(response) => match kind(response.url(), response.headers()) {
+                Ok(Kind::Stream) => station(entry.clone(), response.headers()),
+                Ok(Kind::Playlist(_)) => Err(RadioError::NestedPlaylist),
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        };
+        match found {
+            Ok(track) => return Ok(track),
+            Err(err) => {
+                debug!(
+                    "a stream of the playlist at {} failed: {}",
+                    entry.host_str().unwrap_or_default(),
+                    chain(&err)
+                );
+                failure = err;
+            }
         }
     }
-    let track = station(stream, response.headers());
-    debug!(
-        "found the radio {} at {}",
-        track.title,
-        url.host_str().unwrap_or_default()
-    );
-    Ok(Found::track(track))
+    Err(failure)
 }
 
 /// Reads a playlist up to `MAX_PLAYLIST` bytes.
@@ -443,7 +568,7 @@ async fn read_playlist(response: &mut Response) -> Result<String, RadioError> {
             return Err(RadioError::NotStream);
         }
     }
-    Ok(text(&body))
+    Ok(decode(&body))
 }
 
 /// The next chunk of an answer, `None` at its end.
@@ -455,36 +580,60 @@ async fn next_chunk(response: &mut Response) -> Result<Option<Vec<u8>>, RadioErr
     Ok(chunk.map(|chunk| chunk.to_vec()))
 }
 
+/// The bytes of audio between two metadata blocks, `None` when the station sends no
+/// metadata. One the bot cannot use would leave the metadata in the audio.
+pub(super) fn metaint(headers: &HeaderMap) -> Result<Option<usize>, RadioError> {
+    let Some(value) = headers.get("icy-metaint") else {
+        return Ok(None);
+    };
+    value
+        .to_str()
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|metaint| (1..=MAX_METAINT).contains(metaint))
+        .map(Some)
+        .ok_or(RadioError::BadMetadata)
+}
+
 /// The station as a track: its name (`icy-name`) as the title, its host without one.
-pub(super) fn station(stream: Url, headers: &HeaderMap) -> TrackRef {
+pub(super) fn station(stream: Url, headers: &HeaderMap) -> Result<TrackRef, RadioError> {
+    metaint(headers)?;
     let stream = StreamUrl(stream);
-    let header = |name: &str| headers.get(name).map(|value| text(value.as_bytes()));
+    let header = |name: &str| headers.get(name).map(|value| decode(value.as_bytes()));
     let title = header("icy-name")
         .and_then(|name| clean(&name))
         .unwrap_or_else(|| stream.host().to_owned());
     let page = header("icy-url").and_then(|page| homepage(&page, &stream));
-    TrackRef {
+    Ok(TrackRef {
         location: Location::Radio(Station { stream, page }),
         title,
         artist: None,
         duration: None,
-    }
+    })
 }
 
 /// The homepage a station gives, `http` or `https`, without a scheme taken as `http`.
-/// `None` when it is the stream itself, a link on the chat must never show the stream.
+/// `None` when it is the stream itself (a link on the chat must never show the stream),
+/// a placeholder without a domain (`N/A`), too long for the chat or holds brackets.
 fn homepage(text: &str, stream: &StreamUrl) -> Option<Url> {
     let text = text.trim();
-    let page = Url::parse(text)
-        .or_else(|_| Url::parse(&format!("http://{text}")))
-        .ok()
-        .filter(|page| matches!(page.scheme(), "http" | "https"))?;
+    let page = if text.contains("://") {
+        Url::parse(text)
+    } else {
+        Url::parse(&format!("http://{text}"))
+    }
+    .ok()
+    .filter(|page| matches!(page.scheme(), "http" | "https"))?;
+    let host = page.host_str()?;
     let same = page.host_str() == stream.0.host_str() && page.path() == stream.0.path();
-    (!same && page.host_str().is_some()).then_some(page)
+    let usable = host.contains('.')
+        && page.as_str().len() <= MAX_PAGE
+        && !page.as_str().contains(['[', ']']);
+    (!same && usable).then_some(page)
 }
 
 /// Text from a station: UTF-8, or Latin-1 when it is not valid UTF-8.
-fn text(bytes: &[u8]) -> String {
+fn decode(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.to_owned(),
         Err(_) => bytes.iter().map(|&byte| char::from(byte)).collect(),
@@ -517,9 +666,17 @@ enum Part {
     Meta { left: usize, block: Vec<u8> },
 }
 
+/// Up to `left` bytes off the front of `data`.
+fn split_off<'a>(data: &mut &'a [u8], left: &mut usize) -> &'a [u8] {
+    let (head, rest) = data.split_at((*left).min(data.len()));
+    *data = rest;
+    *left -= head.len();
+    head
+}
+
 impl Icy {
+    /// `metaint` checked by the function `metaint`.
     pub(super) fn new(metaint: Option<usize>) -> Self {
-        let metaint = metaint.filter(|metaint| (1..=MAX_METAINT).contains(metaint));
         Self {
             metaint,
             part: Part::Audio {
@@ -537,17 +694,17 @@ impl Icy {
         while !data.is_empty() {
             match &mut self.part {
                 Part::Audio { left } => {
-                    let take = (*left).min(data.len());
-                    audio.extend_from_slice(&data[..take]);
-                    data = &data[take..];
-                    *left -= take;
+                    audio.extend_from_slice(split_off(&mut data, left));
                     if *left == 0 {
                         self.part = Part::Length;
                     }
                 }
                 Part::Length => {
-                    let left = usize::from(data[0]) * 16;
-                    data = &data[1..];
+                    let Some((&length, rest)) = data.split_first() else {
+                        break;
+                    };
+                    data = rest;
+                    let left = usize::from(length) * 16;
                     // No block, the title stays as it is.
                     self.part = if left == 0 {
                         Part::Audio { left: metaint }
@@ -559,10 +716,7 @@ impl Icy {
                     };
                 }
                 Part::Meta { left, block } => {
-                    let take = (*left).min(data.len());
-                    block.extend_from_slice(&data[..take]);
-                    data = &data[take..];
-                    *left -= take;
+                    block.extend_from_slice(split_off(&mut data, left));
                     if *left == 0 {
                         if let Some(title) = stream_title(block) {
                             now.set(title);
@@ -579,7 +733,7 @@ impl Icy {
 /// follow). `None` when the block has none, `Some(None)` when it is empty.
 fn stream_title(block: &[u8]) -> Option<Option<String>> {
     const KEY: &str = "StreamTitle='";
-    let text = text(block);
+    let text = decode(block);
     let text = text.trim_end_matches('\0');
     let start = text.find(KEY)? + KEY.len();
     let rest = &text[start..];
@@ -592,7 +746,7 @@ fn stream_title(block: &[u8]) -> Option<Option<String>> {
 /// Starts the stream of a station. It is fetched on a task of the runtime, and its audio
 /// reaches ffmpeg through a channel. `now` gets what the station says it plays.
 pub fn open(station: &Station, stop: &Stopper) -> Result<(AudioInput, NowPlaying), RadioError> {
-    let runtime = Handle::try_current().map_err(|_| RadioError::NoRuntime)?;
+    let runtime = Handle::try_current().map_err(|_| RadioError::Setup)?;
     let (sender, receiver) = mpsc::channel(CHUNKS);
     let now = NowPlaying::default();
     runtime.spawn(download(
@@ -609,8 +763,8 @@ pub fn open(station: &Station, stop: &Stopper) -> Result<(AudioInput, NowPlaying
     Ok((AudioInput::Stream(Box::new(reader)), now))
 }
 
-/// Sends the audio of `stream` until it ends, the playback stops or ffmpeg is gone.
-/// An error goes to ffmpeg's input, the playback fails with it.
+/// Sends the audio of `stream` until the playback stops or ffmpeg is gone. Any other end
+/// is an error that goes to ffmpeg's input, the playback fails with it.
 async fn download(
     stream: StreamUrl,
     sender: mpsc::Sender<io::Result<Vec<u8>>>,
@@ -622,57 +776,70 @@ async fn download(
         () = sender.closed() => return,
         result = send_stream(&stream, &sender, &now) => result,
     };
-    match result {
-        Ok(()) => debug!("the radio at {} ended its stream", stream.host()),
-        Err(err) => {
-            warn!("the radio at {} failed: {}", stream.host(), chain(&err));
-            let _ = sender.send(Err(io::Error::other(err))).await;
-        }
+    if let Err(err) = result {
+        warn!("the radio at {} failed: {}", stream.host(), chain(&err));
+        let _ = sender.send(Err(io::Error::other(err))).await;
     }
 }
 
+/// `Ok` when ffmpeg is gone. A station never ends its stream on its own, so its end is
+/// `Ended`.
 async fn send_stream(
     stream: &StreamUrl,
     sender: &mpsc::Sender<io::Result<Vec<u8>>>,
     now: &NowPlaying,
 ) -> Result<(), RadioError> {
-    let client = client()?;
-    let mut response = get(&client, &stream.0).await?;
+    let mut response = get(client()?, &stream.0).await?;
     if kind(response.url(), response.headers())? != Kind::Stream {
         return Err(RadioError::NotStream);
     }
-    let metaint = response
-        .headers()
-        .get("icy-metaint")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse().ok());
-    let mut icy = Icy::new(metaint);
+    let mut icy = Icy::new(metaint(response.headers())?);
+    let started = Instant::now();
+    let mut received: u128 = 0;
+    let mut dropped = 0;
     while let Some(chunk) = next_chunk(&mut response).await? {
+        received += chunk.len() as u128;
+        let allowed = MAX_BURST as u128 + started.elapsed().as_millis() * MAX_RATE as u128 / 1000;
+        if received > allowed {
+            return Err(RadioError::File);
+        }
         let mut audio = Vec::with_capacity(chunk.len());
         icy.feed(&chunk, &mut audio, now);
         if audio.is_empty() {
             continue;
         }
         match sender.try_send(Ok(audio)) {
+            Ok(()) if dropped > 0 => {
+                debug!(
+                    "dropped {dropped} chunks of the radio at {} while it was not heard",
+                    stream.host()
+                );
+                dropped = 0;
+            }
+            Ok(()) => {}
             // Paused: ffmpeg reads nothing while the frame buffer is full. The download
             // goes on, a station drops a listener that falls behind, so what it sends
             // meanwhile is missed and the stream goes on live after a resume.
-            Ok(()) | Err(TrySendError::Full(_)) => {}
-            Err(TrySendError::Closed(_)) => break,
+            Err(TrySendError::Full(_)) => dropped += 1,
+            Err(TrySendError::Closed(_)) => return Ok(()),
         }
     }
-    Ok(())
+    Err(RadioError::Ended)
+}
+
+/// `err` and its sources, outermost first.
+fn sources<'a>(
+    err: &'a (dyn std::error::Error + 'static),
+) -> impl Iterator<Item = &'a (dyn std::error::Error + 'static)> {
+    std::iter::successors(Some(err), |&err| err.source())
 }
 
 /// The message with its sources, for the log. None of them holds a link.
-fn chain(err: &dyn std::error::Error) -> String {
-    let mut text = err.to_string();
-    let mut source = err.source();
-    while let Some(err) = source {
-        text += &format!(": {err}");
-        source = err.source();
-    }
-    text
+fn chain(err: &(dyn std::error::Error + 'static)) -> String {
+    sources(err)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 /// ffmpeg's input: the chunks of `download`, an error as a read error, the end when the
