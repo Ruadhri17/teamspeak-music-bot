@@ -657,10 +657,16 @@ fn track_ref(
     duration: Option<f64>,
     page: Option<&str>,
 ) -> Result<TrackRef, InvalidId> {
+    let track = id.parse()?;
+    let checked = page.and_then(TrackPage::parse);
+    if page.is_some() && checked.is_none() {
+        // Without the page, it may hold the secret token of a private track.
+        debug!("the page of SoundCloud track {id} is not a track page, it has no link");
+    }
     Ok(TrackRef {
         location: Location::Soundcloud {
-            id: id.parse()?,
-            page: page.and_then(TrackPage::parse),
+            id: track,
+            page: checked,
         },
         title,
         artist: None,

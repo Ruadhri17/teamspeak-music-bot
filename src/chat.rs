@@ -13,16 +13,6 @@ const ZERO_WIDTH_SPACE: char = '\u{200B}';
 /// characters, so it is safe whichever of the two the server counts.
 pub const MAX_MESSAGE_LEN: usize = 1024;
 
-/// `text`, escaped, as a link to `url` in BBCode, which TS3 and TS6 both render. A `url`
-/// with a bracket or a space could end the tag early, it gives the text without a link.
-pub fn link(url: &str, text: &str) -> String {
-    let text = escape(text);
-    if url.contains(['[', ']']) || url.contains(char::is_whitespace) {
-        return text.into_owned();
-    }
-    format!("[url={url}]{text}[/url]")
-}
-
 /// Marks text that was cut.
 const MORE: &str = "…";
 
@@ -137,6 +127,16 @@ pub fn escape(text: &str) -> Cow<'_, str> {
         }
     }
     Cow::Owned(escaped)
+}
+
+/// `text`, escaped, as a link to `url` in BBCode, which TS3 and TS6 both render. A `url`
+/// with a bracket or a space could end the tag early, it gives the text without a link.
+pub fn link(url: &str, text: &str) -> String {
+    let text = escape(text);
+    if url.contains(|c: char| matches!(c, '[' | ']') || c.is_whitespace()) {
+        return text.into_owned();
+    }
+    format!("[url={url}]{text}[/url]")
 }
 
 #[cfg(test)]

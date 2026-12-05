@@ -1401,10 +1401,10 @@ async fn real_track_link_is_read_with_its_formats() {
     let found = resolve_with(Path::new("yt-dlp"), QueryType::Link(url), SearchKind::Track)
         .await
         .unwrap();
-    assert!(matches!(
-        found.tracks[0].location,
-        Location::Soundcloud { id: found_id, .. } if found_id == id("88335161")
-    ));
+    let Location::Soundcloud { id: found_id, .. } = found.tracks[0].location else {
+        panic!("{:?}", found.tracks[0].location);
+    };
+    assert_eq!(found_id, id("88335161"));
     assert_eq!(
         found.tracks[0].location.page().as_deref(),
         Some("https://soundcloud.com/eldjkb/get-lucky-original-version")
@@ -1507,7 +1507,7 @@ fn real_open_streams_audio() {
         .unwrap();
 }
 
-fn page_of(found: &Found) -> Vec<Option<String>> {
+fn pages_of(found: &Found) -> Vec<Option<String>> {
     found
         .tracks
         .iter()
@@ -1526,7 +1526,7 @@ fn a_track_gives_its_page() {
     let line = r#"{"kind": "checked", "id": "293", "title": "Flickermood", "page": "https://soundcloud.com/forss/flickermood", "formats": ["hls_aac_96k"]}"#;
     let found = track_result(line).unwrap();
     assert_eq!(
-        page_of(&found),
+        pages_of(&found),
         [Some("https://soundcloud.com/forss/flickermood".to_owned())]
     );
 }
@@ -1536,7 +1536,7 @@ fn a_page_is_kept_without_its_query() {
     let line = r#"{"kind": "checked", "id": "293", "title": "Flickermood", "page": "https://m.soundcloud.com/forss/flickermood?in=forss/sets/soulhack", "formats": ["hls_aac_96k"]}"#;
     let found = track_result(line).unwrap();
     assert_eq!(
-        page_of(&found),
+        pages_of(&found),
         [Some("https://soundcloud.com/forss/flickermood".to_owned())]
     );
 }
@@ -1556,7 +1556,7 @@ fn a_page_that_is_no_track_page_is_left_out_and_the_track_stays() {
             r#"{{"kind": "checked", "id": "293", "title": "Flickermood", "page": {page}, "formats": ["hls_aac_96k"]}}"#
         );
         let found = track_result(&line).unwrap();
-        assert_eq!(page_of(&found), [None], "{page}");
+        assert_eq!(pages_of(&found), [None], "{page}");
         assert_eq!(found.tracks[0].title, "Flickermood", "{page}");
     }
 }
@@ -1570,7 +1570,7 @@ fn the_tracks_of_a_set_give_their_pages() {
     ]);
     let found = set_result(&set, "").unwrap();
     assert_eq!(
-        page_of(&found),
+        pages_of(&found),
         [
             Some("https://soundcloud.com/forss/city-ports".to_owned()),
             None
