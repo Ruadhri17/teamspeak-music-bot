@@ -408,7 +408,16 @@ async fn a_youtube_lookup_in_progress_starts_again_with_new_clients() {
 
 #[tokio::test]
 async fn a_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
-    let link = Url::parse("https://soundcloud.com/eldjkb/get-lucky").unwrap();
+    lookup_starts_again_with_a_new_yt_dlp("https://soundcloud.com/eldjkb/get-lucky").await;
+}
+
+#[tokio::test]
+async fn a_youtube_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
+    lookup_starts_again_with_a_new_yt_dlp("https://www.youtube.com/watch?v=5NV6Rdv1a3I").await;
+}
+
+async fn lookup_starts_again_with_a_new_yt_dlp(link: &str) {
+    let link = Url::parse(link).unwrap();
     let mut h = Harness::with_config(|config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
