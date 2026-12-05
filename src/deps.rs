@@ -25,7 +25,7 @@ pub struct Program<'a> {
 /// not at the first `!song add`. Returns the version each program printed.
 /// deno has no config key: `yt-dlp` looks for it in `PATH`, so this checks the same place.
 pub fn check_dependencies(config: &Config) -> anyhow::Result<Vec<(&'static str, String)>> {
-    let yt_dlp = &config.sources.youtube.yt_dlp_path;
+    let yt_dlp = &config.paths.yt_dlp_path;
     program_versions(&[
         Program {
             name: "ffmpeg",
@@ -37,7 +37,7 @@ pub fn check_dependencies(config: &Config) -> anyhow::Result<Vec<(&'static str, 
             name: "yt-dlp",
             path: yt_dlp,
             version_flag: "--version",
-            origin: format!("sources.youtube.yt_dlp_path = {yt_dlp:?}"),
+            origin: format!("paths.yt_dlp_path = {yt_dlp:?}"),
         },
         Program {
             name: "deno",

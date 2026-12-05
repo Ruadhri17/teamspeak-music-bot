@@ -143,8 +143,8 @@ fn empty_required_values_are_rejected() {
         ("paths.ffmpeg_path", |c| {
             c.paths.ffmpeg_path = PathBuf::new()
         }),
-        ("sources.youtube.yt_dlp_path", |c| {
-            c.sources.youtube.yt_dlp_path = PathBuf::new()
+        ("paths.yt_dlp_path", |c| {
+            c.paths.yt_dlp_path = PathBuf::new()
         }),
     ]);
 }

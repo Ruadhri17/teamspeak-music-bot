@@ -397,9 +397,6 @@ pub enum TidalQuality {
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct YoutubeConfig {
-    /// SoundCloud runs it too, it has no section of its own.
-    // TODO: move to `[paths]` next to `ffmpeg_path`, keeping this key working.
-    pub yt_dlp_path: PathBuf,
     /// YouTube clients tried first. If they fail, `yt-dlp` retries with its own defaults.
     /// Empty = `yt-dlp` always chooses.
     pub player_clients: Vec<PlayerClient>,
@@ -416,7 +413,6 @@ pub struct YoutubeConfig {
 impl Default for YoutubeConfig {
     fn default() -> Self {
         Self {
-            yt_dlp_path: "yt-dlp".into(),
             // Needs no JS challenges, so audio starts in about 2 s instead of about 9 s.
             player_clients: vec![
                 PlayerClient::new("visionos".into()).expect("visionos is a valid client name"),
@@ -442,6 +438,8 @@ pub struct PathsConfig {
     /// Passwords and API keys, must be `0600`. Ignored under systemd credentials.
     pub secrets_file: PathBuf,
     pub ffmpeg_path: PathBuf,
+    /// Runs YouTube and SoundCloud.
+    pub yt_dlp_path: PathBuf,
 }
 
 impl Default for PathsConfig {
@@ -450,6 +448,7 @@ impl Default for PathsConfig {
             state_dir: "state".into(),
             secrets_file: "secrets.toml".into(),
             ffmpeg_path: "ffmpeg".into(),
+            yt_dlp_path: "yt-dlp".into(),
         }
     }
 }

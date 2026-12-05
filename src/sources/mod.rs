@@ -31,7 +31,7 @@ use youtube::VideoId;
 
 use crate::{
     audio::AudioInput,
-    config::{SourceKind, SourcesConfig},
+    config::{Config, SourceKind, SourcesConfig},
     process::Stopper,
 };
 
@@ -180,10 +180,11 @@ pub fn link_source(url: &Url) -> Option<SourceKind> {
 /// Whether looking up the link `url` runs with other settings under `new` than under
 /// `old`, see `resolve`. YouTube runs `yt-dlp` with all its settings, SoundCloud only
 /// takes its path. A link of no known host is refused before anything runs.
-pub fn lookup_changed(old: &SourcesConfig, new: &SourcesConfig, url: &Url) -> bool {
+pub fn lookup_changed(old: &Config, new: &Config, url: &Url) -> bool {
+    let yt_dlp_changed = old.paths.yt_dlp_path != new.paths.yt_dlp_path;
     match link_source(url) {
-        Some(SourceKind::Youtube) => old.youtube != new.youtube,
-        Some(SourceKind::Soundcloud) => old.youtube.yt_dlp_path != new.youtube.yt_dlp_path,
+        Some(SourceKind::Youtube) => yt_dlp_changed || old.sources.youtube != new.sources.youtube,
+        Some(SourceKind::Soundcloud) => yt_dlp_changed,
         Some(SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local) | None => false,
     }
 }
@@ -192,7 +193,7 @@ pub fn lookup_changed(old: &SourcesConfig, new: &SourcesConfig, url: &Url) -> bo
 /// `max_playlist_len` of them. A link goes to its service, a phrase to `source`
 /// (`--source`). Without either, `sources.default`. `Err` is safe to show on the chat.
 pub async fn resolve(
-    sources: &SourcesConfig,
+    config: &Config,
     query: &QueryType,
     kind: SearchKind,
     source: Option<SourceKind>,
@@ -203,19 +204,20 @@ pub async fn resolve(
         QueryType::Link(url) => link_source(url),
         QueryType::Phrase(_) => source,
     };
+    let sources = &config.sources;
+    let yt_dlp = &config.paths.yt_dlp_path;
     match source.unwrap_or(sources.default) {
         SourceKind::Tidal | SourceKind::Spotify => {
             Err("this source is not supported yet".to_string())
         }
-        SourceKind::Youtube => youtube::resolve(&sources.youtube, query, kind, max_playlist_len)
-            .await
-            .map_err(|err| err.to_string()),
-        SourceKind::Soundcloud => {
-            let yt_dlp = &sources.youtube.yt_dlp_path;
-            soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
+        SourceKind::Youtube => {
+            youtube::resolve(yt_dlp, &sources.youtube, query, kind, max_playlist_len)
                 .await
                 .map_err(|err| err.to_string())
         }
+        SourceKind::Soundcloud => soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
+            .await
+            .map_err(|err| err.to_string()),
         SourceKind::Local => match query {
             // TODO: an album is a subdirectory of `music_dir`.
             QueryType::Phrase(_) if kind != SearchKind::Track => {
@@ -234,20 +236,18 @@ pub async fn resolve(
 /// Opens a track right before playing it. Processes it starts are stopped by `stop`.
 /// `Err` is safe to show on the chat, except for a `File`: only event sounds from the
 /// config are files, their errors go to the log, where the path helps the admin.
-pub fn open(
-    sources: &SourcesConfig,
-    location: &Location,
-    stop: &Stopper,
-) -> Result<AudioInput, String> {
+pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
+    let sources = &config.sources;
+    let yt_dlp = &config.paths.yt_dlp_path;
     match location {
         Location::Local(path) => {
             local::open(music_dir(sources)?, path).map_err(|err| err.to_string())
         }
         Location::Youtube(id) => {
-            youtube::open(&sources.youtube, id, stop).map_err(|err| err.to_string())
+            youtube::open(yt_dlp, &sources.youtube, id, stop).map_err(|err| err.to_string())
         }
         Location::Soundcloud(id) => {
-            soundcloud::open(&sources.youtube.yt_dlp_path, *id, stop).map_err(|err| err.to_string())
+            soundcloud::open(yt_dlp, *id, stop).map_err(|err| err.to_string())
         }
         Location::File(path) => File::open(path)
             .map(AudioInput::File)

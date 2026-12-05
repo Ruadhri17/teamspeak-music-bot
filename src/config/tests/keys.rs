@@ -68,7 +68,6 @@ max_parallel_lookups = 3
 quality = "low"
 
 [sources.youtube]
-yt_dlp_path = "/usr/local/bin/yt-dlp"
 player_clients = []
 cookies_file = "/etc/tsmusic/youtube-cookies.txt"
 
@@ -79,6 +78,7 @@ music_dir = "/srv/music"
 state_dir = "/var/lib/tsmusic"
 secrets_file = "/etc/tsmusic/secrets.toml"
 ffmpeg_path = "/usr/bin/ffmpeg"
+yt_dlp_path = "/usr/local/bin/yt-dlp"
 
 [logging]
 level = "debug"
@@ -197,12 +197,12 @@ fn paths_to_files_and_programs_are_changed_only_in_the_file() {
         [
             "teamspeak.identity_file",
             "events.*.sound",
-            "sources.youtube.yt_dlp_path",
             "sources.youtube.cookies_file",
             "sources.local.music_dir",
             "paths.state_dir",
             "paths.secrets_file",
             "paths.ffmpeg_path",
+            "paths.yt_dlp_path",
         ]
     );
 }

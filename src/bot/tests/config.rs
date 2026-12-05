@@ -345,7 +345,7 @@ async fn a_program_that_does_not_start_is_not_taken() {
     let mut h = Harness::new();
     let before = running(&h);
     let missing = h.dir.path().join("other-yt-dlp");
-    write(&h, |config| config.sources.youtube.yt_dlp_path = missing);
+    write(&h, |config| config.paths.yt_dlp_path = missing);
     let answer = reload(&mut h).await;
     assert!(
         answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
@@ -425,7 +425,7 @@ async fn a_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
             .success()
     );
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    write(&h, |config| config.sources.youtube.yt_dlp_path = script);
+    write(&h, |config| config.paths.yt_dlp_path = script);
     reload(&mut h).await;
     assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), party);
 }
@@ -466,7 +466,7 @@ async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
             .success()
     );
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    write(&h, |config| config.sources.youtube.yt_dlp_path = script);
+    write(&h, |config| config.paths.yt_dlp_path = script);
     assert_eq!(admin(&mut h, "!bot config reload"), None);
     assert_eq!(h.send("!bot ping"), reply("pong"));
     h.settle_reloads().await;

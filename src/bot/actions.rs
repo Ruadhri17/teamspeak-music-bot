@@ -23,7 +23,7 @@ use url::Url;
 use super::Bot;
 use crate::{
     chat,
-    config::{EventVolume, Sound, SourcesConfig},
+    config::{Config, EventVolume, Sound},
     events::{Action, Trigger},
     sources::{self, Location, QueryType, SearchKind, TrackRef},
     teamspeak::{ReplyTo, TeamspeakRequest},
@@ -67,7 +67,7 @@ impl Bot {
                 let config = self.config();
                 let task = self
                     .sound_lookups
-                    .spawn(async move { (trigger, find_sound(&config.sources, url).await) });
+                    .spawn(async move { (trigger, find_sound(&config, url).await) });
                 self.sound_tasks.insert(trigger, task);
             }
         }
@@ -277,10 +277,10 @@ impl Bot {
 }
 
 /// One track from a link, of the service the link is from. A playlist gives its first track.
-async fn find_sound(sources: &SourcesConfig, url: Url) -> Result<TrackRef, String> {
+async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
     let query = QueryType::Link(url);
     let found = sources::resolve(
-        sources,
+        config,
         &query,
         SearchKind::Track,
         None,

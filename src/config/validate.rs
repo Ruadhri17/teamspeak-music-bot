@@ -36,10 +36,7 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
     not_empty_path("paths.state_dir", &config.paths.state_dir)?;
     not_empty_path("paths.secrets_file", &config.paths.secrets_file)?;
     not_empty_path("paths.ffmpeg_path", &config.paths.ffmpeg_path)?;
-    not_empty_path(
-        "sources.youtube.yt_dlp_path",
-        &config.sources.youtube.yt_dlp_path,
-    )?;
+    not_empty_path("paths.yt_dlp_path", &config.paths.yt_dlp_path)?;
     optional_path(
         "sources.local.music_dir",
         config.sources.local.music_dir.as_deref(),

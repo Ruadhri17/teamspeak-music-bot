@@ -2,7 +2,8 @@
 //! `yt-dlp` (see `yt_dlp`), with the preferred clients, cookies and the proxy.
 
 use std::{
-    borrow::Cow, io, num::NonZeroUsize, ops::RangeInclusive, process::ExitStatus, str::FromStr,
+    borrow::Cow, io, num::NonZeroUsize, ops::RangeInclusive, path::Path, process::ExitStatus,
+    str::FromStr,
 };
 
 use serde::Deserialize;
@@ -189,15 +190,33 @@ pub enum YoutubeError {
 /// `yt-dlp` defaults if that fails. A playlist or an album gives at most
 /// `max_playlist_len` tracks. `kind` matters only for a phrase, a link says what it is.
 pub async fn resolve(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     query: &QueryType,
     kind: SearchKind,
     max_playlist_len: NonZeroUsize,
 ) -> Result<Found, YoutubeError> {
-    match resolve_with(config, query, kind, max_playlist_len, Clients::Preferred).await {
+    match resolve_with(
+        yt_dlp,
+        config,
+        query,
+        kind,
+        max_playlist_len,
+        Clients::Preferred,
+    )
+    .await
+    {
         Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
             warn!("yt-dlp lookup failed with the preferred clients, retrying with its defaults");
-            resolve_with(config, query, kind, max_playlist_len, Clients::Default).await
+            resolve_with(
+                yt_dlp,
+                config,
+                query,
+                kind,
+                max_playlist_len,
+                Clients::Default,
+            )
+            .await
         }
         result => result,
     }
@@ -206,6 +225,7 @@ pub async fn resolve(
 /// One lookup with the given clients, no retry. For `yt-check`, which tests each path on its own.
 /// An album or a playlist phrase takes two `yt-dlp` runs: the search, then the list it found.
 pub async fn resolve_with(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     query: &QueryType,
     kind: SearchKind,
@@ -219,15 +239,15 @@ pub async fn resolve_with(
         },
         (QueryType::Phrase(phrase), SearchKind::Track) => (format!("ytsearch1:{phrase}"), None),
         (QueryType::Phrase(phrase), SearchKind::Album) => {
-            let found = search_list(config, phrase, ListSearch::Album, clients).await?;
+            let found = search_list(yt_dlp, config, phrase, ListSearch::Album, clients).await?;
             (found, Some(max_playlist_len))
         }
         (QueryType::Phrase(phrase), SearchKind::Playlist) => {
-            let found = search_list(config, phrase, ListSearch::Playlist, clients).await?;
+            let found = search_list(yt_dlp, config, phrase, ListSearch::Playlist, clients).await?;
             (found, Some(max_playlist_len))
         }
     };
-    let json = lookup(config, &target, limit, clients).await?;
+    let json = lookup(yt_dlp, config, &target, limit, clients).await?;
     let live = match &config.proxy {
         Some(proxy) if !proxy.reaches_ffmpeg() => Live::Refused,
         _ => Live::Allowed,
@@ -251,13 +271,21 @@ enum ListSearch {
 /// The URL of the first album or playlist a search for `phrase` finds. Mixes are skipped,
 /// see `LinkError::MixNotSupported`.
 async fn search_list(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     phrase: &str,
     kind: ListSearch,
     clients: Clients,
 ) -> Result<String, YoutubeError> {
     let search = search_url(phrase, kind);
-    let json = lookup(config, search.as_str(), Some(SEARCH_RESULTS), clients).await?;
+    let json = lookup(
+        yt_dlp,
+        config,
+        search.as_str(),
+        Some(SEARCH_RESULTS),
+        clients,
+    )
+    .await?;
     let results: SearchResults = serde_json::from_slice(&json).map_err(YoutubeError::Json)?;
     results
         .entries
@@ -304,12 +332,13 @@ fn album_name(title: &str) -> &str {
 
 /// One `yt-dlp` run that prints JSON about `target`, a playlist cut to `limit` entries.
 async fn lookup(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     target: &str,
     limit: Option<NonZeroUsize>,
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
-    let mut run = yt_dlp_command(config, clients);
+    let mut run = yt_dlp_command(yt_dlp, config, clients);
     // Private and deleted videos are left out of playlists instead of listed under a placeholder.
     run.command
         .args(["--flat-playlist", "--dump-single-json"])
@@ -376,8 +405,8 @@ pub enum Clients {
 
 /// A YouTube run of `yt-dlp`: the preferred clients, the cookies and the proxy.
 /// Callers add their own options, see `YtDlp`.
-pub(super) fn yt_dlp_command(config: &YoutubeConfig, clients: Clients) -> YtDlp {
-    let mut run = YtDlp::new(&config.yt_dlp_path);
+pub(super) fn yt_dlp_command(yt_dlp: &Path, config: &YoutubeConfig, clients: Clients) -> YtDlp {
+    let mut run = YtDlp::new(yt_dlp);
     let preferred = clients == Clients::Preferred && !config.player_clients.is_empty();
     if preferred {
         run.command.arg("--extractor-args").arg(format!(
@@ -619,31 +648,42 @@ const STREAM_FORMAT: &str = "bestaudio[ext=webm]/bestaudio/best[height<=360]";
 /// Starts `yt-dlp` writing the audio of `id` to its stdout, see `yt_dlp::stream`.
 /// Starts with `player_clients`, retries with the `yt-dlp` defaults while no audio has come.
 pub fn open(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     id: &VideoId,
     stop: &Stopper,
 ) -> Result<AudioInput, YoutubeError> {
-    start(config, id, Clients::Preferred, OPEN_ATTEMPTS, stop.clone())
+    start(
+        yt_dlp,
+        config,
+        id,
+        Clients::Preferred,
+        OPEN_ATTEMPTS,
+        stop.clone(),
+    )
 }
 
 /// One attempt with the given clients, no retry. For `yt-check`, which tests each path on its own.
 pub fn open_with(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     id: &VideoId,
     clients: Clients,
     stop: &Stopper,
 ) -> Result<AudioInput, YoutubeError> {
-    start(config, id, clients, 1, stop.clone())
+    start(yt_dlp, config, id, clients, 1, stop.clone())
 }
 
 /// The first attempt uses `clients`, retries always use the `yt-dlp` defaults.
 fn start(
+    yt_dlp: &Path,
     config: &YoutubeConfig,
     id: &VideoId,
     clients: Clients,
     attempts: u32,
     stop: Stopper,
 ) -> Result<AudioInput, YoutubeError> {
+    let yt_dlp = yt_dlp.to_path_buf();
     let config = config.clone();
     let spec = StreamSpec {
         url: id.url(),
@@ -654,7 +694,7 @@ fn start(
             } else {
                 Clients::Default
             };
-            yt_dlp_command(&config, clients)
+            yt_dlp_command(&yt_dlp, &config, clients)
         }),
         known: |stderr| {
             is_age_restricted(stderr).then(|| io::Error::other(YoutubeError::AgeRestricted))

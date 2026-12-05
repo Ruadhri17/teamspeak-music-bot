@@ -186,6 +186,18 @@ fn load_rejects_unknown_field() {
 }
 
 #[test]
+fn load_rejects_yt_dlp_path_in_its_old_section() {
+    let (_dir, location) = setup_with("[sources.youtube]\nyt_dlp_path = \"yt-dlp\"\n");
+    let err = location.load().unwrap_err();
+    assert!(matches!(err, ConfigError::Parse { .. }), "{err:?}");
+    assert!(
+        cause(&err).contains("unknown field `yt_dlp_path`"),
+        "{}",
+        cause(&err)
+    );
+}
+
+#[test]
 fn load_rejects_unknown_section() {
     let (_dir, location) = setup_with("[teamspek]\naddress = \"localhost\"\n");
     let err = location.load().unwrap_err();
@@ -300,25 +312,21 @@ fn load_keeps_missing_optional_paths_empty() {
 
 #[test]
 fn load_keeps_bare_program_names() {
-    let (_dir, location) = setup_with(
-        "[paths]\nffmpeg_path = \"ffmpeg\"\n\n[sources.youtube]\nyt_dlp_path = \"yt-dlp\"\n",
-    );
+    let (_dir, location) =
+        setup_with("[paths]\nffmpeg_path = \"ffmpeg\"\nyt_dlp_path = \"yt-dlp\"\n");
     let config = location.load().unwrap();
     assert_eq!(config.paths.ffmpeg_path, Path::new("ffmpeg"));
-    assert_eq!(config.sources.youtube.yt_dlp_path, Path::new("yt-dlp"));
+    assert_eq!(config.paths.yt_dlp_path, Path::new("yt-dlp"));
 }
 
 #[test]
 fn load_resolves_program_paths_with_directory() {
     let (dir, location) = setup_with(
-        "[paths]\nffmpeg_path = \"./bin/ffmpeg\"\n\n[sources.youtube]\nyt_dlp_path = \"/usr/local/bin/yt-dlp\"\n",
+        "[paths]\nffmpeg_path = \"./bin/ffmpeg\"\nyt_dlp_path = \"/usr/local/bin/yt-dlp\"\n",
     );
     let config = location.load().unwrap();
     assert_eq!(config.paths.ffmpeg_path, dir.path().join("./bin/ffmpeg"));
-    assert_eq!(
-        config.sources.youtube.yt_dlp_path,
-        Path::new("/usr/local/bin/yt-dlp")
-    );
+    assert_eq!(config.paths.yt_dlp_path, Path::new("/usr/local/bin/yt-dlp"));
 }
 
 #[test]

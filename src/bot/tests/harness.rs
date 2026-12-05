@@ -77,7 +77,7 @@ impl Harness {
 
         let mut harness = Self::with_config_in(|config, dir| {
             config.sources.default = SourceKind::Youtube;
-            config.sources.youtube.yt_dlp_path = path;
+            config.paths.yt_dlp_path = path;
             edit(config, dir);
         });
         harness.scripts = Some(scripts);
@@ -97,7 +97,7 @@ impl Harness {
         let mut config = Config::default();
         config.sources.default = SourceKind::Local;
         config.sources.local.music_dir = Some(dir.path().to_path_buf());
-        config.sources.youtube.yt_dlp_path = dir.path().join("no-yt-dlp");
+        config.paths.yt_dlp_path = dir.path().join("no-yt-dlp");
         edit(&mut config, dir.path());
         let location = ConfigLocation::new(dir.path().join("config.toml")).unwrap();
         fs::write(location.file_path(), toml::to_string(&config).unwrap()).unwrap();
