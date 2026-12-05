@@ -2,7 +2,7 @@
 """Measures the bot while it plays: CPU, memory and network of its container.
 
 Starts the TeamSpeak server and the bot from dev/docker-compose.yml, sends the bot
-`!song add` through ServerQuery, samples `docker stats` for the given time and prints
+`!play` through ServerQuery, samples `docker stats` for the given time and prints
 a summary. The samples go to target/bench/<time>.csv, the audio statistics of the bot
 (logging.metrics_interval) are printed from its log.
 
@@ -90,8 +90,8 @@ def main():
     query.join(bot["cid"])
     # A run that was stopped may have left songs behind.
     query.say("!queue clear")
-    commands = [f"!song add {args.youtube}"] if args.youtube else [
-        f"!song add --source local {track}" for track in LOCAL_TRACKS
+    commands = [f"!play {args.youtube}"] if args.youtube else [
+        f"!play --source local {track}" for track in LOCAL_TRACKS
     ]
     for command in commands:
         query.say(command)
