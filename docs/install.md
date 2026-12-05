@@ -72,6 +72,8 @@ It finds the latest release and does nothing when the bot is up to date. Otherwi
 
 Versions before 0.3.0 have no `tsmusic update`. Update them once with the install script and `--update`.
 
+The install script and `tsmusic setup` check an existing `/etc/tsmusic/config.toml` the same way before they change anything. A config the new version refuses stops them with the line to fix, and the running bot is left as it is.
+
 To check the config by hand after editing it: `tsmusic --config /etc/tsmusic/config.toml check-config`.
 
 ### Builds of main
