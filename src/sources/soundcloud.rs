@@ -96,7 +96,7 @@ const NO_FORMATS: [&str; 3] = [
     "soundcloud:formats=none",
 ];
 /// For a run that prints its own lines of JSON (`--print`) instead of everything
-/// `yt-dlp` knows: about 70 bytes for a track instead of 6 KB. A field it does not have is
+/// `yt-dlp` knows: about 130 bytes for a track instead of 6 KB. A field it does not have is
 /// `null`, and `--simulate` keeps it from checking a stream it would not download.
 const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 /// The set itself, printed after its tracks, see `Line::Set`.
@@ -601,7 +601,7 @@ struct Entry {
     id: String,
     title: String,
     duration: Option<f64>,
-    /// `webpage_url`.
+    /// From `webpage_url`, see `TRACK_LINE`.
     #[serde(default)]
     page: Option<String>,
 }
@@ -611,7 +611,7 @@ struct Checked {
     id: String,
     title: String,
     duration: Option<f64>,
-    /// `webpage_url`.
+    /// From `webpage_url`, see `CHECKED_LINE`.
     #[serde(default)]
     page: Option<String>,
     /// The ids of the formats.
