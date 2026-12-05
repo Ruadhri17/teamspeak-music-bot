@@ -9,7 +9,7 @@ Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The 
 ## Getting help
 
 - `!help` lists every command with a short description.
-- `!play --help` explains the options of `!play`, `!queue help` the queue commands and `!config help` the settings commands. `--help` works instead of `help`, and a bare `!config` gives its list too.
+- `!play help` explains the options of `!play`, `!queue help` the queue commands and `!config help` the settings commands. `--help` works instead of `help`, and a bare `!config` gives its list too. To search for a song called "help", write `!play --track help`.
 - A command with a typo, such as `!paly`, gets the answer `unknown command, did you mean !play?`. Words that are not close to any of the bot's commands are ignored.
 - A command that takes nothing after it, such as `!pause` or `!current`, answers extra words with its usage: `usage: !pause`.
 
@@ -170,7 +170,7 @@ Shows the song that is playing now and the upcoming songs, numbered from 1. A lo
 
 Removes the song with the given number, as shown by `!queue`. `!queue remove last` removes the song at the end of the queue, for example one you have just added by mistake, without looking up its number.
 
-`!queue remove get lucky` removes the song whose name contains `get lucky`, in any case. When several songs match, nothing is removed and the bot lists their numbers, e.g. `2 songs match, remove one by its number: 3, 7`. A single word that is a number is always a position, and `last` alone always the last song: `!queue remove last christmas` searches for the name.
+`!queue remove get lucky` removes the song whose name contains `get lucky`, in any case. When several songs match, nothing is removed and the bot lists their numbers, e.g. `2 songs match, remove one by its number: 3, 7`. A single word that is a number is always a position, also written as `#3`, `3.` or `+3`. `last` alone, in any case, is always the last song: `!queue remove last christmas` searches for the name. Several numbers, such as `!queue remove 1 2`, are refused, remove one song at a time.
 
 To skip the song that is playing now, use `!next`. Removing by name does not reach it either.
 
