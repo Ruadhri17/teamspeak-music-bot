@@ -92,6 +92,7 @@ Examples:
 !play --source youtube get lucky daft punk
 !play --source soundcloud get lucky
 !play https://soundcloud.com/<artist>/sets/<name>
+!play https://www.twitch.tv/<channel>
 ```
 
 **Links** work for everything. The bot recognizes the service and whether the link points to a track, an album or a playlist. A link takes no flags: it already says where it is from and what it points to, so the bot refuses a link given with `--source`, `--track`, `--album` or `--playlist`, before or after it (`flags are only for search phrases, add a link without them`). An album or playlist link adds all its tracks in the original order.
@@ -116,6 +117,15 @@ SoundCloud links:
 - Tracks the artist made unavailable in the bot's country are refused (`this track is not available in the bot's country`). In a set the bot finds out only when the track's turn comes: it says so and plays the next one.
 - Tracks without a stream the bot can play, for example with only the original upload, are refused (`SoundCloud offers no stream of this track the bot can play`).
 - Tracks that SoundCloud gives out only encrypted (DRM), common with record labels, are refused (`this track is protected by DRM, the bot cannot play it`). They are left out of a set and of search results.
+
+Twitch links:
+
+- `twitch.tv/<channel>` plays what the channel broadcasts now, only its sound. It plays until the broadcast ends, then the queue moves on, or until you skip it with `!next`. A channel that is not live is refused (`this channel is not live now`).
+- `twitch.tv/videos/<number>` plays a past broadcast or an upload from its start, also when the link has a time in it (`?t=...`).
+- `!current` shows the title the streamer gave the broadcast, with the channel as the artist, and `live` before the time for a live channel, e.g. `SomeChannel - Chill beats (Twitch, live 1:05)`.
+- Twitch puts ads into the stream for viewers without a subscription. The bot plays them like the rest of the stream.
+- Clips (`clips.twitch.tv/...`) and other pages of the site are refused. Twitch has no search in the bot, add a channel or a video by its link.
+- A live channel cannot be the sound of an event, it would never end. A video can.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
@@ -158,9 +168,9 @@ Both commands do the same thing: they skip the current song, including one that 
 
 ### `!current`
 
-Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube and SoundCloud do, a live stream and a local file do not.
+Replies with the name of the song that is playing now, where it comes from and how far it has played, or `nothing is playing`. For example `Daft Punk - Get Lucky (YouTube, 1:23 / 6:09)`. The length after `/` is shown when the source gives it: YouTube, SoundCloud and Twitch videos do, a live stream and a local file do not. A live Twitch channel shows `live` before the time. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
 
-The name of the source is a link to the page of the song, which opens in the browser when clicked in TS3 and TS6. The bot sends it as BBCode, for example `[url=https://www.youtube.com/watch?v=5NV6Rdv1a3I]YouTube[/url]`. A local file has no link. A SoundCloud song is linked when yt-dlp gave the address of its page and the bot accepts it as the link of a track, as it would from the chat. Otherwise, for example for a private track inside a public set, its source is shown without a link. The time is what the channel has heard, so it stands still while the song is paused (`..., paused)`) and while the bot reconnects.
+The name of the source is a link to the page of the song (the channel or the video on Twitch), which opens in the browser when clicked in TS3 and TS6. The bot sends it as BBCode, for example `[url=https://www.youtube.com/watch?v=5NV6Rdv1a3I]YouTube[/url]`. A local file has no link. A SoundCloud song is linked when yt-dlp gave the address of its page and the bot accepts it as the link of a track, as it would from the chat. Otherwise, for example for a private track inside a public set, its source is shown without a link.
 
 Songs are shown as `artist - track` when YouTube names the artist, which it does for a link to a track it knows as music (for example from YouTube Music). Otherwise the bot shows the title of the video as it is, which usually names the artist too. The songs of an album (`--album`, or a link to an album playlist) are shown as `artist - track` too. Songs added by a search phrase or from any other playlist show the title, YouTube does not name the artist there. SoundCloud songs always show the title as the artist uploaded it. `!queue` shows the same names.
 
