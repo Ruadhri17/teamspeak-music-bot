@@ -25,7 +25,7 @@ use std::{
     time::Duration,
 };
 
-use soundcloud::TrackId;
+use soundcloud::{TrackId, TrackPage};
 use url::Url;
 use youtube::VideoId;
 
@@ -100,7 +100,12 @@ pub enum Location {
     File(PathBuf),
 
     Youtube(VideoId),
-    Soundcloud(TrackId),
+    Soundcloud {
+        /// What plays, it stays the same when the track is renamed.
+        id: TrackId,
+        /// For a link on the chat, `None` when `yt-dlp` did not give it.
+        page: Option<TrackPage>,
+    },
     // TODO: Tidal, Spotify with their own IDs.
 }
 
@@ -111,7 +116,17 @@ impl Location {
             Location::Local(_) => "local file",
             Location::File(_) => "file",
             Location::Youtube(_) => "YouTube",
-            Location::Soundcloud(_) => "SoundCloud",
+            Location::Soundcloud { .. } => "SoundCloud",
+        }
+    }
+
+    /// The page of the song on its site, for a link on the chat. Safe in BBCode, it holds
+    /// no brackets or spaces. `None` for files and a SoundCloud track without its page.
+    pub fn page(&self) -> Option<String> {
+        match self {
+            Location::Youtube(id) => Some(id.url()),
+            Location::Soundcloud { page, .. } => page.as_ref().map(|page| page.as_str().to_owned()),
+            Location::Local(_) | Location::File(_) => None,
         }
     }
 }
@@ -246,7 +261,7 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Audi
         Location::Youtube(id) => {
             youtube::open(yt_dlp, &sources.youtube, id, stop).map_err(|err| err.to_string())
         }
-        Location::Soundcloud(id) => {
+        Location::Soundcloud { id, .. } => {
             soundcloud::open(yt_dlp, *id, stop).map_err(|err| err.to_string())
         }
         Location::File(path) => File::open(path)
