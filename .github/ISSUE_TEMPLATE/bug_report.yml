@@ -30,7 +30,7 @@ body:
       description: The commands you typed, the link or search phrase, where the bot and the people were.
       placeholder: |
         1. The bot is in its home channel
-        2. `!song add https://www.youtube.com/watch?v=...`
+        2. `!play https://www.youtube.com/watch?v=...`
         3. ...
     validations:
       required: true

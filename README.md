@@ -17,17 +17,17 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 
 What the bot does today:
 
-- **YouTube:** links to videos, Shorts, live streams and YouTube Music, playlists (up to 500 songs by default) and search phrases (`!song add daft punk get lucky`). On servers that YouTube asks to sign in it works through a proxy (e.g. a VPN) or with the cookies of a YouTube account, which also play age-restricted videos.
+- **YouTube:** links to videos, Shorts, live streams and YouTube Music, playlists (up to 500 songs by default) and search phrases (`!play daft punk get lucky`). On servers that YouTube asks to sign in it works through a proxy (e.g. a VPN) or with the cookies of a YouTube account, which also play age-restricted videos.
 - **SoundCloud:** links to tracks, albums and playlists, also short links from the app, and search phrases with `--source soundcloud`. Tracks only offered as a 30-second preview to Go+ subscribers, or only encrypted (DRM), are skipped.
 - **Local files:** audio files from a music directory on the bot's server.
-- **Queue:** pause, resume, skip, the current song, a paged `!queue show`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
+- **Queue:** pause, resume, skip, the current song, a paged `!queue`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
 - **Sound quality:** Opus Music at a configurable bitrate, 96 kb/s by default.
-- **Channels:** anyone can bring the bot from its home channel by dragging it or with `!bot summon`. While it plays in a channel, only admins can take it elsewhere. It returns home when nothing plays or when it is left alone, and the queue is cleared there.
+- **Channels:** anyone can bring the bot from its home channel by dragging it or with `!summon`. While it plays in a channel, only admins can take it elsewhere. It returns home when nothing plays or when it is left alone, and the queue is cleared there.
 - **Permissions:** admins and blocked users by TeamSpeak server group, by name or ID.
 - **Events:** the bot reacts when it connects or disconnects, when nothing plays, when it is left alone, when people are in its channel, and when a song starts. It can then set the volume, send a message, play a sound, move, and change its description or nickname, e.g. `Now playing: {song}`.
-- **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !song?`) and ignores commands meant for other bots.
-- **Settings from the chat:** admins list, read and change the configuration with `!bot config` in a private message, or reload the file after editing it. Most settings apply at once, without a restart.
+- **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !play?`) and ignores commands meant for other bots.
+- **Settings from the chat:** admins list, read and change the configuration with `!config` in a private message, or reload the file after editing it. Most settings apply at once, without a restart.
 - **Checked configuration:** a misspelled key or a wrong value stops the start with the line of the mistake. Passwords live in a separate file that the bot refuses to read when others can read it.
 - **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno and sets the bot up as a hardened systemd service. `tsmusic update` moves it to a new release after checking the config with the new version.
 
