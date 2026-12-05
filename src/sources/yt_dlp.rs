@@ -1,4 +1,4 @@
-//! `yt-dlp` as a process, shared by the sources it serves (YouTube, SoundCloud): the
+//! `yt-dlp` as a process, shared by the sources it serves (YouTube, SoundCloud, Twitch): the
 //! options of every run, a lookup that prints JSON, and a stream of the audio on stdout.
 //! Arguments are separate, `--` goes before the target. A stream runs in a directory of
 //! its own, removed after the run: `yt-dlp` writes the fragments of an HLS stream to its
