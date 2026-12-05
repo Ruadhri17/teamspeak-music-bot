@@ -100,12 +100,17 @@ fn steps(options: Options) -> anyhow::Result<()> {
     };
 
     // Before anything changes, so a config this version refuses leaves the running bot as it was.
-    if service && Path::new(plan::CONFIG_FILE).exists() {
-        step(
-            &mut runner,
-            format!("Checking {} with this version", plan::CONFIG_FILE),
-            |_| check_config(Path::new(plan::CONFIG_FILE)),
-        )?;
+    if service {
+        match Path::new(plan::CONFIG_FILE).try_exists() {
+            Ok(true) => step(
+                &mut runner,
+                format!("Checking {} with this version", plan::CONFIG_FILE),
+                |_| check_config(Path::new(plan::CONFIG_FILE)),
+            )?,
+            Ok(false) => {}
+            // A dry run without root, which cannot look into the config directory.
+            Err(err) => log::warning(format!("{} is not checked: {err}", plan::CONFIG_FILE))?,
+        }
     }
     install_tools(&mut runner, manager, &tools)?;
     if !options.dry_run {
@@ -122,10 +127,10 @@ fn steps(options: Options) -> anyhow::Result<()> {
 /// What `check-config` does. The service restarts with this version, which would not start
 /// with a config it refuses.
 fn check_config(path: &Path) -> anyhow::Result<()> {
-    ConfigLocation::new(path.to_path_buf())?.load().context(
-        "this version does not accept the config, nothing was changed. Fix it and run the \
-             same command again",
-    )?;
+    let location = ConfigLocation::new(path.to_path_buf())?;
+    location
+        .load()
+        .context("nothing was changed, fix the config and run the same command again")?;
     Ok(())
 }
 
@@ -436,20 +441,21 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_template_passes_the_check() {
+    fn check(content: &str) -> anyhow::Result<()> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        fs::write(&path, TEMPLATE).unwrap();
-        check_config(&path).unwrap();
+        fs::write(&path, content).unwrap();
+        check_config(&path)
     }
 
     #[test]
-    fn a_refused_config_stops_setup_and_says_why() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        fs::write(&path, "[teamspeak]\nnick = \"DJ\"\n").unwrap();
-        let err = format!("{:#}", check_config(&path).unwrap_err());
+    fn the_template_passes_the_check() {
+        check(TEMPLATE).unwrap();
+    }
+
+    #[test]
+    fn a_refused_config_is_told_with_its_cause() {
+        let err = format!("{:#}", check("[teamspeak]\nnick = \"DJ\"\n").unwrap_err());
         assert!(err.contains("nothing was changed"), "{err}");
         assert!(err.contains("unknown field `nick`"), "{err}");
     }
