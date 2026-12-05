@@ -374,6 +374,18 @@ async fn next_with_songs_waiting_ends_the_goodbye_and_the_bot_stays() {
 }
 
 #[tokio::test]
+async fn jump_ends_the_goodbye_and_the_bot_stays() {
+    let mut h = with_sounds();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!queue jump 2"), None);
+    assert_eq!(h.playing(), Some("c"));
+    assert!(h.queued().is_empty());
+    assert!(h.teamspeak_requests().is_empty());
+}
+
+#[tokio::test]
 async fn a_finished_leaving_event_lets_the_bot_welcome_people_again() {
     let mut h = Harness::with_config_in(|config, dir| {
         config.events.on_alone = Event {
