@@ -1,4 +1,4 @@
-//! `!song add`: lookups run in the background and their tracks join the queue in the order
+//! `!play`: lookups run in the background and their tracks join the queue in the order
 //! of the commands, not in the order the lookups finish.
 
 use std::sync::Arc;
@@ -15,7 +15,7 @@ use crate::{
     teamspeak::ReplyTo,
 };
 
-/// A `!song add` whose lookup runs in `Bot::lookups`, kept in the order of the commands.
+/// A `!play` whose lookup runs in `Bot::lookups`, kept in the order of the commands.
 #[derive(Debug)]
 pub(super) struct Pending {
     /// The lookup task, matched with the ID that `join_next_with_id` returns and the ID
@@ -31,7 +31,7 @@ pub(super) struct Pending {
     queued: Queued,
 }
 
-/// The tracks of one `!song add` that reached the queue, over all its parts.
+/// The tracks of one `!play` that reached the queue, over all its parts.
 #[derive(Debug, Default)]
 struct Queued {
     /// Tracks found, also those that did not fit.
@@ -45,7 +45,7 @@ struct Queued {
 }
 
 impl Bot {
-    /// `!song add`. Starts the lookup, `lookup_part` and `lookup_done` queue its tracks in
+    /// `!play`. Starts the lookup, `lookup_part` and `lookup_done` queue its tracks in
     /// the order of the commands.
     /// The lookup waits for a free slot first, so a burst of commands starts at most
     /// `sources.max_parallel_lookups` processes. A waiting lookup is only a sleeping task.

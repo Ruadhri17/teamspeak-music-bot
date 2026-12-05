@@ -1,4 +1,4 @@
-//! `!bot config list|get|set|reload` and SIGHUP: showing the running config, changing one
+//! `!config list|get|set|reload` and SIGHUP: showing the running config, changing one
 //! key of the file and reading the file again. A reload takes the keys that apply live and
 //! keeps the ones that need a restart, see `config::keys`.
 
@@ -39,7 +39,7 @@ impl Bot {
         self.start_read(label, reply_to, None);
     }
 
-    /// `!bot config set`: the file with `key` set to `value`, checked like a reload and
+    /// `!config set`: the file with `key` set to `value`, checked like a reload and
     /// saved, then taken by `reload_done`. Other changes of the file come with it, as with a
     /// reload. When the file cannot be saved, the change still runs until a restart or the
     /// next reload or set reads the file.
@@ -178,7 +178,7 @@ impl Bot {
         }
     }
 
-    /// `!bot config get <key>`.
+    /// `!config get <key>`.
     pub(super) fn config_get(&self, key: &str) -> String {
         let text = match keys::get(&self.config(), key) {
             Ok(Some(value)) => format!("{key} = {value}"),
@@ -189,7 +189,7 @@ impl Bot {
         chat::escape(&text).into_owned()
     }
 
-    /// `!bot config list [section]`.
+    /// `!config list [section]`.
     pub(super) fn config_list(&self, section: Option<&str>) -> String {
         let section = section.unwrap_or_default();
         let text = match keys::list(&self.config(), section) {
@@ -205,7 +205,7 @@ impl Bot {
 pub(super) struct Reload {
     label: String,
     reply_to: Option<ReplyTo>,
-    /// The key of `!bot config set`, `None` for a reload.
+    /// The key of `!config set`, `None` for a reload.
     key: Option<String>,
     result: Result<Config, String>,
     /// Why the file of a set was not saved.

@@ -6,7 +6,7 @@
 //!   and translation from tsclientlib events
 //! - `frames`: which frame goes out next, the start buffer and the ends of streams
 //! - `metrics`: the audio statistics summed up every `logging.metrics_interval`
-//! - `home`: the home channel and the decision for `!bot summon`
+//! - `home`: the home channel and the decision for `!summon`
 //! - `request`: `TeamspeakRequest` and executing it on the connection
 //! - `error`: `TeamspeakError` for the whole module
 
@@ -79,7 +79,7 @@ impl Default for AudioControl {
     }
 }
 
-/// How far the stream heard last has played, in frames sent, for `!song current`. Only
+/// How far the stream heard last has played, in frames sent, for `!current`. Only
 /// sent frames count: a pause or a reconnect holds it, and a stream still gathering its
 /// start buffer has not begun.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -339,7 +339,7 @@ impl Client {
             );
         }
 
-        // Clients in other channels are only visible in subscribed channels, `!bot summon`
+        // Clients in other channels are only visible in subscribed channels, `!summon`
         // needs the sender's channel. tsclientlib subscribes new channels on its own after this.
         let subscribe = state.server.set_subscribed(true);
         match subscribe.send_with_result(&mut self.connection) {

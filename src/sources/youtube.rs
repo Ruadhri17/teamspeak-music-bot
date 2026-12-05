@@ -91,7 +91,7 @@ impl PlaylistId {
     }
 }
 
-/// What a YouTube link points to. Only used while resolving `!song add`.
+/// What a YouTube link points to. Only used while resolving `!play`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum YoutubeLink {
     Video(VideoId),

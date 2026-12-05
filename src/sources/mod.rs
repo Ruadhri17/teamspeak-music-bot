@@ -1,6 +1,6 @@
 //! Music sources.
 //!
-//! - `TrackRef`: a song in the queue, resolved on `!song add` and opened right before playing
+//! - `TrackRef`: a song in the queue, resolved on `!play` and opened right before playing
 //! - `resolve` and `open`: what every source does, the source chosen by its kind or by
 //!   the `Location` of a track. A closed set of sources, so a `match`, not a trait.
 //! - `parse_query`: link or search phrase, links checked against each source allow-list of hosts
@@ -49,7 +49,7 @@ pub struct TrackRef {
 }
 
 impl TrackRef {
-    /// How the song is shown: `!song current`, `!queue show` and `{song}` in events.
+    /// How the song is shown: `!current`, `!queue` and `{song}` in events.
     /// `artist - title` when the artist is known, otherwise the title.
     pub fn display_name(&self) -> Cow<'_, str> {
         match &self.artist {

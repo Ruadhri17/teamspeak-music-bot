@@ -6,9 +6,9 @@
 //!
 //! - `mod.rs`: the actor loop, the outbox to the client and what the player reports
 //! - `dispatch`: parsing a chat message, checking permissions, running the command, replies
-//! - `lookups`: `!song add`, resolving tracks in the background, queueing them in order
+//! - `lookups`: `!play`, resolving tracks in the background, queueing them in order
 //! - `actions`: running the actions of events, their sounds
-//! - `settings`: `!bot config` and reloading the config
+//! - `settings`: `!config` and reloading the config
 
 mod actions;
 mod dispatch;
@@ -57,14 +57,14 @@ pub struct Bot {
     /// when it is over, also when a move cuts it short. A goodbye clears it: after a
     /// goodbye nothing starts by itself, the bot is on its way out.
     queue_waits_for_welcome: bool,
-    /// Lookups started by `!song add`, matched to `pending` by task ID.
+    /// Lookups started by `!play`, matched to `pending` by task ID.
     lookups: JoinSet<Result<Found, String>>,
     /// The lookups in the order of the commands, a finished one waits for those before it.
     pending: VecDeque<Pending>,
     /// The parts a long lookup has ready before it ends, by the ID of its task. Unbounded:
     /// a lookup sends a few parts and must not wait for the bot.
     early_parts: mpsc::UnboundedReceiver<(Id, Found)>,
-    /// Given to every lookup of `!song add`, for `early_parts`.
+    /// Given to every lookup of `!play`, for `early_parts`.
     early_sender: mpsc::UnboundedSender<(Id, Found)>,
     /// Lets `sources.max_parallel_lookups` lookups run at once, the others wait in order.
     lookup_slots: Arc<Semaphore>,
@@ -74,11 +74,11 @@ pub struct Bot {
     client_events: mpsc::UnboundedReceiver<ClientEvent>,
     /// To the client: chat messages, moving the bot and the like.
     teamspeak_requests: mpsc::Sender<TeamspeakRequest>,
-    /// How far the client has sent the heard stream, for `!song current`.
+    /// How far the client has sent the heard stream, for `!current`.
     heard: watch::Receiver<Heard>,
     /// Requests collected while one event is handled, sent in order after it.
     outbox: Vec<TeamspeakRequest>,
-    /// The running config, `!bot config reload` and SIGHUP replace it. The TeamSpeak
+    /// The running config, `!config reload` and SIGHUP replace it. The TeamSpeak
     /// client, the audio launcher and the log follow it through their receivers, the
     /// player and the events get the new values from `apply_config`.
     config: watch::Sender<Arc<Config>>,
@@ -109,7 +109,7 @@ pub struct BotChannels {
 }
 
 impl Bot {
-    /// `location` is where `!bot config reload` and SIGHUP read the config again.
+    /// `location` is where `!config reload` and SIGHUP read the config again.
     pub fn new(
         BotChannels {
             teamspeak_events,

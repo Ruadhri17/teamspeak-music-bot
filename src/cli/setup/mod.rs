@@ -295,7 +295,7 @@ fn set_up_service(runner: &mut Runner, update: bool) -> anyhow::Result<bool> {
             ])
         })?;
     }
-    // The group writes the config directory: `!bot config set` saves the config with a
+    // The group writes the config directory: `!config set` saves the config with a
     // rename, which needs the directory, not only the file.
     step(runner, "Creating the directories", |runner| {
         runner.run(&[

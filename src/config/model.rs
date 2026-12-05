@@ -207,7 +207,7 @@ pub struct DisconnectEvent {
 pub struct Event {
     #[serde(with = "crate::config::duration")]
     pub delay: Duration,
-    /// Like `!bot volume`, first, so the sound of the event plays with it already.
+    /// Like `!volume`, first, so the sound of the event plays with it already.
     pub set_volume: Option<EventVolume>,
     /// Channel message, sent as written (BBCode included).
     pub message: Option<Template>,
@@ -219,7 +219,7 @@ pub struct Event {
 }
 
 /// The `sound` of an event: a file, or a link the bot looks up once after starting.
-/// Written as one string, a link is told from a path the same way `!song add` does it.
+/// Written as one string, a link is told from a path the same way `!play` does it.
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(from = "String", into = "String")]
 pub enum Sound {
@@ -306,7 +306,7 @@ pub enum Destination {
 pub struct QueueConfig {
     /// `None` = unlimited.
     pub max_len: Option<NonZeroUsize>,
-    /// Entries per page in `!queue show`, at most 30: a page is one chat message.
+    /// Entries per page in `!queue`, at most 30: a page is one chat message.
     pub show_page_size: NonZeroUsize,
 }
 
@@ -326,7 +326,7 @@ impl Default for QueueConfig {
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct PermissionsConfig {
-    /// May use `!bot config` and summon the bot while it is busy elsewhere.
+    /// May use `!config` and summon the bot while it is busy elsewhere.
     pub admin_groups: Vec<GroupRef>,
     /// May not control or summon the bot. Admin takes precedence.
     pub blocked_groups: Vec<GroupRef>,
@@ -347,7 +347,7 @@ pub struct SourcesConfig {
     pub default: SourceKind,
     /// The most tracks one playlist link adds, the rest of the playlist is left out.
     pub max_playlist_len: NonZeroUsize,
-    /// How many `!song add` lookups run at the same time, the rest wait their turn.
+    /// How many `!play` lookups run at the same time, the rest wait their turn.
     /// Each one is a `yt-dlp` process, so this bounds the memory a burst of commands takes.
     pub max_parallel_lookups: NonZeroUsize,
     pub tidal: TidalConfig,

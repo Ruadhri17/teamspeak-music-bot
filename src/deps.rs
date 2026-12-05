@@ -22,7 +22,7 @@ pub struct Program<'a> {
 }
 
 /// Runs `--version` of every external program, so a missing one stops the bot at start,
-/// not at the first `!song add`. Returns the version each program printed.
+/// not at the first `!play`. Returns the version each program printed.
 /// deno has no config key: `yt-dlp` looks for it in `PATH`, so this checks the same place.
 pub fn check_dependencies(config: &Config) -> anyhow::Result<Vec<(&'static str, String)>> {
     let yt_dlp = &config.paths.yt_dlp_path;
