@@ -120,11 +120,13 @@ SoundCloud links:
 
 Twitch links:
 
-- `twitch.tv/<channel>` plays what the channel broadcasts now, only its sound. It plays until the broadcast ends, then the queue moves on, or until you skip it with `!next`. A channel that is not live is refused (`this channel is not live now`).
-- `twitch.tv/videos/<number>` plays a past broadcast or an upload from its start, also when the link has a time in it (`?t=...`).
+- `twitch.tv/<channel>` plays what the channel broadcasts now, only its sound. It plays until the broadcast ends, then the queue moves on, or until you skip it with `!next`. A connection that drops ends it the same way, add the channel again to go on listening. A channel that is not live is refused (`this channel is not live now`), also when it goes offline while it waits in the queue.
+- `twitch.tv/videos/<number>` plays a past broadcast or an upload from its start, also when the link has a time in it (`?t=...`). A video of a broadcast that is still running is refused (`this broadcast is still running, add its channel instead`): Twitch would only give its live end.
+- Links of the embedded player (`player.twitch.tv/?channel=...` or `?video=...`) work like the channel or the video they show.
+- Pausing a live channel does not stop the broadcast. After `!resume` the bot plays the last half minute or so that Twitch keeps, then goes on live, the rest of the pause is missed.
 - `!current` shows the title the streamer gave the broadcast, with the channel as the artist, and `live` before the time for a live channel, e.g. `SomeChannel - Chill beats (Twitch, live 1:05)`.
-- Twitch puts ads into the stream for viewers without a subscription. The bot plays them like the rest of the stream.
-- Clips (`clips.twitch.tv/...`) and other pages of the site are refused. Twitch has no search in the bot, add a channel or a video by its link.
+- Twitch puts ads into the stream for viewers without a subscription. The bot plays them like the rest of the stream. During an ad Twitch sends video along with the sound, so the bot's server downloads about 30 times more data than for the stream itself, a few MB per ad.
+- Clips (`clips.twitch.tv/...`) are refused (`Twitch clips are not supported, add a channel or a video by its link`), other pages of the site too. Twitch has no search in the bot (`--source twitch` says so), add a channel or a video by its link.
 - A live channel cannot be the sound of an event, it would never end. A video can.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
@@ -190,7 +192,7 @@ To skip the song that is playing now, use `!next`. Removing by name does not rea
 
 ### `!queue jump <number>`
 
-Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube or SoundCloud starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
+Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube, SoundCloud or Twitch starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
 
 ### `!queue clear`
 
