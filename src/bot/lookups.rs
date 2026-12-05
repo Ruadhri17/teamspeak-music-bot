@@ -70,15 +70,7 @@ impl Bot {
             };
             let max_playlist_len = config.sources.max_playlist_len;
             let early: Early<'_> = &early;
-            sources::resolve(
-                &config.sources,
-                &query,
-                kind,
-                source,
-                max_playlist_len,
-                Some(early),
-            )
-            .await
+            sources::resolve(&config, &query, kind, source, max_playlist_len, Some(early)).await
         });
         self.pending.push_back(Pending {
             task,

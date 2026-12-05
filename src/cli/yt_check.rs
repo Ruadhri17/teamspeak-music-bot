@@ -5,13 +5,12 @@
 
 use std::{
     num::NonZeroUsize,
-    path::Path,
     time::{Duration, Instant},
 };
 
 use crate::{
     audio::{Decoder, FRAME_DURATION},
-    config::{Config, ConfigLocation, LogLevel, YoutubeConfig},
+    config::{Config, ConfigLocation, LogLevel, PathsConfig, YoutubeConfig},
     deps::{check_cookies, check_dependencies},
     logging,
     process::Stopper,
@@ -147,6 +146,7 @@ async fn check_path(
     let start = Instant::now();
     // Only the first video is played, so a playlist is not listed further.
     let found = youtube::resolve_with(
+        &config.paths.yt_dlp_path,
         &youtube,
         query,
         SearchKind::Track,
@@ -178,11 +178,11 @@ async fn check_path(
         start.elapsed().as_secs_f64()
     );
 
-    let ffmpeg = config.paths.ffmpeg_path.clone();
+    let paths = config.paths.clone();
     let limit = (!full).then_some(SAMPLE_LENGTH);
     // The decoder and the yt-dlp stream block, so they get their own thread.
     let decoded =
-        tokio::task::spawn_blocking(move || decode(&ffmpeg, &youtube, &id, clients, limit))
+        tokio::task::spawn_blocking(move || decode(&paths, &youtube, &id, clients, limit))
             .await??;
     println!(
         "  stream  first audio after {:.1}s, decoded {:.1}s of audio in {:.1}s",
@@ -203,7 +203,7 @@ struct Decoded {
 /// Ends `yt-dlp` and waits for it before returning: the program exits right after, which
 /// would leave the process and its copy of the cookies behind.
 fn decode(
-    ffmpeg: &Path,
+    paths: &PathsConfig,
     youtube: &YoutubeConfig,
     id: &VideoId,
     clients: Clients,
@@ -211,8 +211,8 @@ fn decode(
 ) -> anyhow::Result<Decoded> {
     let start = Instant::now();
     let stop = Stopper::new();
-    let input = youtube::open_with(youtube, id, clients, &stop)?;
-    let mut decoder = Decoder::spawn(ffmpeg, input)?;
+    let input = youtube::open_with(&paths.yt_dlp_path, youtube, id, clients, &stop)?;
+    let mut decoder = Decoder::spawn(&paths.ffmpeg_path, input)?;
     let decoded = read(&mut decoder, start, limit);
     stop.stop();
     decoder.close();

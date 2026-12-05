@@ -168,9 +168,7 @@ impl Bot {
             let sound = &config.events.event(trigger).sound;
             let changed = *sound != old.events.event(trigger).sound;
             let lookup_changed = match sound {
-                Some(Sound::Link(url)) => {
-                    sources::lookup_changed(&old.sources, &config.sources, url)
-                }
+                Some(Sound::Link(url)) => sources::lookup_changed(&old, &config, url),
                 Some(Sound::File(_)) | None => false,
             };
             let not_found = !self.sounds.contains_key(&trigger);
@@ -282,9 +280,9 @@ async fn check_programs(old: &Config, new: &Config) -> Result<(), String> {
             "-version",
         ),
         (
-            "sources.youtube.yt_dlp_path",
-            &old.sources.youtube.yt_dlp_path,
-            &new.sources.youtube.yt_dlp_path,
+            "paths.yt_dlp_path",
+            &old.paths.yt_dlp_path,
+            &new.paths.yt_dlp_path,
             "--version",
         ),
     ];

@@ -203,7 +203,7 @@ impl ConfigLocation {
         }
 
         self.resolve_program(&mut config.paths.ffmpeg_path);
-        self.resolve_program(&mut config.sources.youtube.yt_dlp_path);
+        self.resolve_program(&mut config.paths.yt_dlp_path);
     }
 
     /// Joins relative path with `base_dir`. Absolute path stays as it is.

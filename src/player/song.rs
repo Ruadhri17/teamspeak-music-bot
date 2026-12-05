@@ -338,7 +338,7 @@ impl Player {
 
     /// Opens a track right before playing it, see `sources::open`.
     fn open(&self, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
-        sources::open(&self.config.sources, location, stop)
+        sources::open(&self.config, location, stop)
     }
 
     /// Takes the next ID.
