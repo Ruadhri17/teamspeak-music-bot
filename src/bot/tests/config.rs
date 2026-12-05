@@ -496,3 +496,39 @@ async fn the_proxy_stays_after_a_reload() {
     );
     assert_eq!(running(&h).sources.youtube.proxy, Some(proxy));
 }
+
+const LIVE: &str = r#"printf '{"title": "x (live)", "description": "Chill beats", "uploader": "SomeChannel", "is_live": true, "duration": null}'"#;
+
+#[tokio::test]
+async fn a_live_channel_is_no_event_sound() {
+    let link = Url::parse("https://www.twitch.tv/somechannel").unwrap();
+    let mut h = Harness::with_yt_dlp_and(LIVE, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert!(!h.bot.sounds.contains_key(&Trigger::Party));
+}
+
+#[tokio::test]
+async fn a_twitch_video_can_be_an_event_sound() {
+    let link = Url::parse("https://www.twitch.tv/videos/123").unwrap();
+    let script = r#"printf '{"title": "Intro", "description": null, "uploader": "SomeChannel", "is_live": false, "duration": 5}'"#;
+    let mut h = Harness::with_yt_dlp_and(script, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
+}
+
+#[test]
+fn twitch_is_never_a_default_source() {
+    let read =
+        |source: &str| toml::from_str::<Config>(&format!("[sources]\ndefault = \"{source}\"\n"));
+    assert!(read("youtube").is_ok());
+    let err = read("twitch").unwrap_err().to_string();
+    assert!(err.contains("unknown variant `twitch`"), "{err}");
+}

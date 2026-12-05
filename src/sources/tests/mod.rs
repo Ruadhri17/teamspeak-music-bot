@@ -2,6 +2,7 @@ mod cookies;
 mod local;
 mod query;
 mod soundcloud;
+mod twitch;
 mod youtube;
 
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};

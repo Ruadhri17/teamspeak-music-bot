@@ -7,13 +7,14 @@
 //! - `link_source`: the source a link belongs to, chosen by its host
 //! - `lookup_changed`: whether a new config changes how a link is looked up
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
-//! - `yt_dlp`: the runner of YouTube and SoundCloud
+//! - `yt_dlp`: the runner of YouTube, SoundCloud and Twitch
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
 pub mod cookies;
 pub mod local;
 pub mod soundcloud;
 mod spotify;
+pub mod twitch;
 pub mod youtube;
 mod yt_dlp;
 
@@ -106,6 +107,7 @@ pub enum Location {
         /// For a link on the chat, `None` when `yt-dlp` did not give it.
         page: Option<TrackPage>,
     },
+    Twitch(twitch::Target),
     // TODO: Tidal, Spotify with their own IDs.
 }
 
@@ -117,7 +119,13 @@ impl Location {
             Location::File(_) => "file",
             Location::Youtube(_) => "YouTube",
             Location::Soundcloud { .. } => "SoundCloud",
+            Location::Twitch(_) => "Twitch",
         }
+    }
+
+    /// A live broadcast, it has no end the bot knows of.
+    pub fn is_live(&self) -> bool {
+        matches!(self, Location::Twitch(twitch::Target::Channel(_)))
     }
 
     /// The page of the song on its site, for a link on the chat. Safe in BBCode, it holds
@@ -126,6 +134,7 @@ impl Location {
         match self {
             Location::Youtube(id) => Some(id.url()),
             Location::Soundcloud { page, .. } => page.as_ref().map(|page| page.as_str().to_owned()),
+            Location::Twitch(target) => Some(target.url()),
             Location::Local(_) | Location::File(_) => None,
         }
     }
@@ -187,19 +196,21 @@ pub fn link_source(url: &Url) -> Option<SourceKind> {
         Some(SourceKind::Youtube)
     } else if soundcloud::HOSTS.contains(&host) {
         Some(SourceKind::Soundcloud)
+    } else if twitch::HOSTS.contains(&host) {
+        Some(SourceKind::Twitch)
     } else {
         None
     }
 }
 
 /// Whether looking up the link `url` runs with other settings under `new` than under
-/// `old`, see `resolve`. YouTube runs `yt-dlp` with all its settings, SoundCloud only
-/// takes its path. A link of no known host is refused before anything runs.
+/// `old`, see `resolve`. YouTube runs `yt-dlp` with all its settings, SoundCloud and
+/// Twitch only take its path. A link of no known host is refused before anything runs.
 pub fn lookup_changed(old: &Config, new: &Config, url: &Url) -> bool {
     let yt_dlp_changed = old.paths.yt_dlp_path != new.paths.yt_dlp_path;
     match link_source(url) {
         Some(SourceKind::Youtube) => yt_dlp_changed || old.sources.youtube != new.sources.youtube,
-        Some(SourceKind::Soundcloud) => yt_dlp_changed,
+        Some(SourceKind::Soundcloud | SourceKind::Twitch) => yt_dlp_changed,
         Some(SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local) | None => false,
     }
 }
@@ -233,6 +244,11 @@ pub async fn resolve(
         SourceKind::Soundcloud => soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
             .await
             .map_err(|err| err.to_string()),
+        SourceKind::Twitch => match query {
+            QueryType::Link(url) => twitch::resolve(yt_dlp, url).await,
+            QueryType::Phrase(_) => Err(twitch::TwitchError::NoSearch),
+        }
+        .map_err(|err| err.to_string()),
         SourceKind::Local => match query {
             // TODO: an album is a subdirectory of `music_dir`.
             QueryType::Phrase(_) if kind != SearchKind::Track => {
@@ -263,6 +279,9 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Audi
         }
         Location::Soundcloud { id, .. } => {
             soundcloud::open(yt_dlp, *id, stop).map_err(|err| err.to_string())
+        }
+        Location::Twitch(target) => {
+            twitch::open(yt_dlp, target, stop).map_err(|err| err.to_string())
         }
         Location::File(path) => File::open(path)
             .map(AudioInput::File)
