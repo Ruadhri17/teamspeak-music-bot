@@ -8,7 +8,7 @@ use tracing::debug;
 use super::Bot;
 use crate::{
     chat,
-    commands::Command,
+    commands::{Command, QueuePosition},
     permissions::{self, Role},
     sources::TrackRef,
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
@@ -80,11 +80,20 @@ impl Bot {
                 .err()
                 .map(|err| err.to_string()),
             Command::QueueShow { page } => Some(self.queue_show(page)),
-            Command::QueueRemove { position } => self
-                .player
-                .queue_remove(position)
-                .err()
-                .map(|err| err.to_string()),
+            Command::QueueRemove { position } => {
+                let by_name = matches!(position, QueuePosition::Name(_));
+                match self.player.queue_remove(position) {
+                    // The only removal where the bot picks the song, so it says which one.
+                    Ok(removed) if by_name => removed.first().map(removed_reply),
+                    Ok(_) => None,
+                    Err(err) => Some(err.to_string()),
+                }
+            }
+            Command::QueueJump { position } => {
+                let result = self.player.jump(position);
+                self.report();
+                result.err().map(|err| err.to_string())
+            }
             Command::QueueClear => {
                 self.queue_clear();
                 None
@@ -198,4 +207,11 @@ pub(super) fn clock(time: Duration) -> String {
     } else {
         format!("{minutes}:{seconds:02}")
     }
+}
+
+/// `removed: <name>`, the name cut to fit one message.
+fn removed_reply(track: &TrackRef) -> String {
+    const PREFIX: &str = "removed: ";
+    let room = chat::MAX_MESSAGE_LEN - PREFIX.len();
+    PREFIX.to_string() + &chat::fit(&track.display_name(), usize::MAX, room)
 }

@@ -1,6 +1,6 @@
 //! The song queue and the queue operations of the player.
 
-use std::{collections::VecDeque, num::NonZeroUsize};
+use std::{collections::VecDeque, num::NonZeroUsize, ops::RangeInclusive};
 
 use super::{Player, PlayerError};
 use crate::{commands::QueuePosition, sources::TrackRef};
@@ -62,6 +62,25 @@ impl Queue {
     /// `position` as shown by `!queue`. `None` when there is no such position.
     pub(super) fn remove(&mut self, position: NonZeroUsize) -> Option<TrackRef> {
         self.tracks.remove(position.get() - 1)
+    }
+
+    /// Positions as shown by `!queue`, both ends removed. `None`, nothing removed, when the
+    /// range goes past the end of the queue or down.
+    pub(super) fn remove_range(
+        &mut self,
+        positions: RangeInclusive<NonZeroUsize>,
+    ) -> Option<Vec<TrackRef>> {
+        let (from, to) = (positions.start().get() - 1, positions.end().get());
+        (from < to && to <= self.tracks.len()).then(|| self.tracks.drain(from..to).collect())
+    }
+
+    /// Drops the first `count` songs, or all of them when there are fewer.
+    pub(super) fn drop_front(&mut self, count: usize) {
+        self.tracks.drain(..count.min(self.tracks.len()));
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.tracks.len()
     }
 
     pub(super) fn remove_last(&mut self) -> Option<TrackRef> {
@@ -126,29 +145,51 @@ impl Player {
         self.queue.full()
     }
 
-    /// `position` as shown by `!queue`, the last song, or the one song with that name.
-    pub fn queue_remove(&mut self, position: QueuePosition) -> Result<(), PlayerError> {
+    /// `position` as shown by `!queue`, a range of them, the last song, or the one song with
+    /// that name. Returns the songs removed. On `Err` the queue is as it was.
+    pub fn queue_remove(&mut self, position: QueuePosition) -> Result<Vec<TrackRef>, PlayerError> {
         match position {
-            QueuePosition::Number(number) => match self.queue.remove(number) {
-                Some(_) => Ok(()),
-                None => Err(PlayerError::NoSuchPosition(number)),
-            },
-            QueuePosition::Last => match self.queue.remove_last() {
-                Some(_) => Ok(()),
-                None => Err(PlayerError::QueueEmpty),
-            },
+            QueuePosition::Number(number) => self
+                .queue
+                .remove(number)
+                .map(|track| vec![track])
+                .ok_or(PlayerError::NoSuchPosition(number)),
+            QueuePosition::Range(positions) => {
+                let end = *positions.end();
+                self.queue
+                    .remove_range(positions)
+                    .ok_or(PlayerError::NoSuchPosition(end))
+            }
+            QueuePosition::Last => self
+                .queue
+                .remove_last()
+                .map(|track| vec![track])
+                .ok_or(PlayerError::QueueEmpty),
             QueuePosition::Name(part) => {
                 let found = self.queue.find(&part);
                 match found.as_slice() {
                     [] => Err(PlayerError::NoMatch(part)),
-                    [position] => match self.queue.remove(*position) {
-                        Some(_) => Ok(()),
-                        None => Err(PlayerError::NoSuchPosition(*position)),
-                    },
+                    [position] => self
+                        .queue
+                        .remove(*position)
+                        .map(|track| vec![track])
+                        .ok_or(PlayerError::NoSuchPosition(*position)),
                     _ => Err(PlayerError::SeveralMatch(found)),
                 }
             }
         }
+    }
+
+    /// Plays the song at `position` as shown by `!queue` now. The songs before it leave the
+    /// queue, the one heard and the one decoded ahead of it stop. On `Err` nothing changed.
+    pub fn jump(&mut self, position: NonZeroUsize) -> Result<(), PlayerError> {
+        if position.get() > self.queue.len() {
+            return Err(PlayerError::NoSuchPosition(position));
+        }
+        self.queue.drop_front(position.get() - 1);
+        self.stop_current();
+        self.play_next();
+        Ok(())
     }
 
     /// Empties the queue and stops the current track.

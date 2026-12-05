@@ -8,7 +8,7 @@ mod error;
 
 pub use error::CommandError;
 
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, ops::RangeInclusive};
 
 use crate::{
     config::{SourceKind, Volume},
@@ -22,13 +22,14 @@ const COMMANDS: [&str; 12] = [
     "!ping", "!config", "!help",
 ];
 
-const QUEUE_COMMANDS: &str = "!queue [page]|remove|clear|help";
+const QUEUE_COMMANDS: &str = "!queue [page]|remove|jump|clear|help";
 const CONFIG_COMMANDS: &str = "!config list|get|set|reload|help";
 
 const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
 const VOLUME_USAGE: &str = "!volume [0-100]";
 const SHOW_USAGE: &str = "!queue [page]";
-const REMOVE_USAGE: &str = "!queue remove <number>|last|<name>";
+const REMOVE_USAGE: &str = "!queue remove <number>|<from>..<to>|last|<name>";
+const JUMP_USAGE: &str = "!queue jump <number>";
 const LIST_USAGE: &str = "!config list [section]";
 const GET_USAGE: &str = "!config get <section.key>";
 const SET_USAGE: &str = "!config set <section.key> <value>";
@@ -44,7 +45,8 @@ Available commands:
 !next|!skip - skip to the next in the queue
 !current - show what is playing
 !queue [page] - list the queue
-!queue remove <number>|last|<name> - remove from the queue, see !queue help
+!queue remove <number>|<from>..<to>|last|<name> - remove from the queue, see !queue help
+!queue jump <number> - play that song now, the ones before it leave the queue
 !queue clear - remove everything
 !volume [0-100] - show or set the volume
 !summon - move the bot to your channel
@@ -60,7 +62,8 @@ A link plays what it points to and takes no flags, a phrase is searched.
 const QUEUE_HELP: &str = "\
 Available commands:
 !queue [page] - list the queue
-!queue remove <number>|last|<name> - remove by the number in !queue, the last one, or by a part of the name
+!queue remove <number>|<from>..<to>|last|<name> - remove by the number in !queue, the numbers from one to the other, the last one, or by a part of the name
+!queue jump <number> - play the song with that number now, the ones before it leave the queue
 !queue clear - remove everything";
 
 const CONFIG_HELP: &str = "\
@@ -97,8 +100,10 @@ pub enum Command {
     Volume(Option<Volume>),
     /// `!queue [page]`. Pages count from 1.
     QueueShow { page: NonZeroUsize },
-    /// `!queue remove <number>|last|<name>`.
+    /// `!queue remove <number>|<from>..<to>|last|<name>`.
     QueueRemove { position: QueuePosition },
+    /// `!queue jump <number>`, counted from 1 as shown by `!queue`.
+    QueueJump { position: NonZeroUsize },
     /// `!queue clear`.
     QueueClear,
     /// `!summon`.
@@ -118,6 +123,8 @@ pub enum Command {
 pub enum QueuePosition {
     /// As shown by `!queue`, counted from 1.
     Number(NonZeroUsize),
+    /// From the first number to the second, both removed. The first is never bigger.
+    Range(RangeInclusive<NonZeroUsize>),
     /// The song at the end of the queue.
     Last,
     /// A part of the name of one song, in any case. Several matches remove nothing.
@@ -311,12 +318,23 @@ fn parse_queue(words: &[&str]) -> CommandResult {
         ["remove", position] if looks_like_number(position) => Ok(Command::QueueRemove {
             position: QueuePosition::Number(number(position)?),
         }),
-        ["remove", positions @ ..] if positions.iter().all(|word| looks_like_number(word)) => {
+        ["remove", range] if looks_like_range(range) => Ok(Command::QueueRemove {
+            position: QueuePosition::Range(positions(range)?),
+        }),
+        ["remove", positions @ ..]
+            if positions
+                .iter()
+                .all(|word| looks_like_number(word) || looks_like_range(word)) =>
+        {
             Err(CommandError::Usage(REMOVE_USAGE))
         }
         ["remove", name @ ..] => Ok(Command::QueueRemove {
             position: QueuePosition::Name(name.join(" ")),
         }),
+        ["jump", position] if looks_like_number(position) => Ok(Command::QueueJump {
+            position: number(position)?,
+        }),
+        ["jump", ..] => Err(CommandError::Usage(JUMP_USAGE)),
         ["clear"] => Ok(Command::QueueClear),
         _ => Err(CommandError::UnknownCommand(QUEUE_COMMANDS)),
     }
@@ -408,6 +426,26 @@ fn looks_like_number(text: &str) -> bool {
 fn digits(text: &str) -> &str {
     let text = text.strip_prefix(['#', '+']).unwrap_or(text);
     text.strip_suffix('.').unwrap_or(text)
+}
+
+/// `2..5` split in its two sides, each a number as `looks_like_number` takes it.
+fn range_sides(text: &str) -> Option<(&str, &str)> {
+    text.split_once("..")
+        .filter(|(from, to)| looks_like_number(from) && looks_like_number(to))
+}
+
+fn looks_like_range(text: &str) -> bool {
+    range_sides(text).is_some()
+}
+
+/// The positions from `2..5`, a range going down is refused.
+fn positions(text: &str) -> Result<RangeInclusive<NonZeroUsize>, CommandError> {
+    let (from, to) = range_sides(text).ok_or(CommandError::Usage(REMOVE_USAGE))?;
+    let (from, to) = (number(from)?, number(to)?);
+    if from > to {
+        return Err(CommandError::ReversedRange { from, to });
+    }
+    Ok(from..=to)
 }
 
 /// A page or position, counted from 1.

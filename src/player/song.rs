@@ -263,7 +263,7 @@ impl Player {
 
     /// Starts the first track from the queue that opens. The player must be idle,
     /// and stays idle when the queue runs out.
-    fn play_next(&mut self) {
+    pub(super) fn play_next(&mut self) {
         while let Some(track) = self.queue.pop_next() {
             let stop = Stopper::new();
             match self.open(&track.location, &stop) {
