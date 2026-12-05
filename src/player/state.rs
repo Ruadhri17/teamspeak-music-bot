@@ -1,6 +1,9 @@
 //! Player state and playback IDs.
 
-use crate::{process::Stopper, sources::TrackRef};
+use crate::{
+    process::Stopper,
+    sources::{TrackRef, radio::NowPlaying},
+};
 
 /// Identifies one playback, so a late "finished" from an old track can be told apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +27,8 @@ pub(super) struct Playback {
     pub(super) stop: Stopper,
     pub(super) track: TrackRef,
     pub(super) kind: Kind,
+    /// What a radio says it plays now.
+    pub(super) now_playing: Option<NowPlaying>,
 }
 
 /// What plays: music from the queue, or the sound of an event.

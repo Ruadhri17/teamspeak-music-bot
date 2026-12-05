@@ -24,7 +24,7 @@ use url::Url;
 use super::Bot;
 use crate::{
     chat,
-    config::{Config, EventVolume, Sound},
+    config::{Config, EventVolume, Sound, SourceKind},
     events::{Action, Trigger},
     sources::{self, Location, QueryType, SearchKind, TrackRef, twitch},
     teamspeak::{ReplyTo, TeamspeakRequest},
@@ -282,6 +282,9 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
     // Refused before the lookup, also when the channel is offline now.
     if let Ok(twitch::Target::Channel(_)) = twitch::parse_link(&url) {
         return Err("a live broadcast never ends, it cannot be an event sound".to_string());
+    }
+    if sources::link_source(&url) == SourceKind::Radio {
+        return Err("a radio stream never ends, it cannot be an event sound".to_string());
     }
     let query = QueryType::Link(url);
     let found = sources::resolve(

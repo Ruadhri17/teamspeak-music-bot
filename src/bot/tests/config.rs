@@ -512,6 +512,32 @@ async fn a_live_channel_is_no_event_sound() {
 }
 
 #[tokio::test]
+async fn a_radio_is_no_event_sound_and_is_never_fetched() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    crate::sources::radio::TEST_PORTS.lock().unwrap().push(port);
+    let link = Url::parse(&format!("http://127.0.0.1:{port}/live")).unwrap();
+    let mut h = Harness::with_config(|config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert!(!h.bot.sounds.contains_key(&Trigger::Party));
+    let accepted =
+        tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept()).await;
+    assert!(accepted.is_err());
+}
+
+#[test]
+fn radio_is_never_a_default_source() {
+    let err = toml::from_str::<Config>("[sources]\ndefault = \"radio\"\n")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unknown variant `radio`"), "{err}");
+}
+
+#[tokio::test]
 async fn a_twitch_video_can_be_an_event_sound() {
     let link = Url::parse("https://www.twitch.tv/videos/123").unwrap();
     let script = r#"printf '{"title": "Intro", "description": null, "uploader": "SomeChannel", "is_live": false, "duration": 5}'"#;

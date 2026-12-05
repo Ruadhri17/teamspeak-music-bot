@@ -242,13 +242,21 @@ async fn the_local_source_has_no_albums_or_playlists() {
 }
 
 #[tokio::test]
-async fn a_link_from_an_unknown_service_goes_to_the_default_source() {
+async fn a_link_from_an_unknown_service_goes_to_the_radio() {
     let mut h = local_by_default();
-    let outbox = h.add_outbox("!play https://example.com/song").await;
-    assert_eq!(
-        outbox,
-        on_channel("the local source takes a path, not a link")
-    );
+    for text in [
+        "!play http://127.0.0.1:8000/stream",
+        "!play https://localhost/stream?token=abc",
+        "!play http://[::1]/stream",
+        "!play http://192.168.1.1/",
+    ] {
+        assert_eq!(
+            h.add_outbox(text).await,
+            on_channel("this link points to a private network"),
+            "{text}"
+        );
+    }
+    assert!(h.is_idle());
 }
 
 const ALBUM: &str = r#"
