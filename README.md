@@ -19,6 +19,7 @@ What the bot does today:
 
 - **YouTube:** links to videos, Shorts, live streams and YouTube Music, playlists (up to 500 songs by default) and search phrases (`!play daft punk get lucky`). On servers that YouTube asks to sign in it works through a proxy (e.g. a VPN) or with the cookies of a YouTube account, which also play age-restricted videos.
 - **SoundCloud:** links to tracks, albums and playlists, also short links from the app, and search phrases with `--source soundcloud`. Tracks only offered as a 30-second preview to Go+ subscribers, or only encrypted (DRM), are skipped.
+- **Twitch:** live channels and past broadcasts by their links, only the sound.
 - **Local files:** audio files from a music directory on the bot's server.
 - **Queue:** pause, resume, skip, the current song, a paged `!queue`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
