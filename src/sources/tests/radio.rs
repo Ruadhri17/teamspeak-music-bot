@@ -5,17 +5,18 @@ use std::{
 };
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use std::net::SocketAddr;
 use url::Url;
 
-use super::{Server, reply, serve};
+use super::{Reply, Server, reply, serve};
 use crate::{
     audio::AudioInput,
     process::Stopper,
     sources::{
         Location, QueryType, TrackRef,
         radio::{
-            Icy, Kind, NowPlaying, RadioError, is_public, kind, open, playlist_entry, resolve,
-            station,
+            Blocked, Format, Icy, Kind, NowPlaying, RadioError, is_public, kind, metaint, open,
+            own_addresses, playlist_entries, public_only, reachable, resolve, station,
         },
     },
 };
@@ -147,7 +148,7 @@ fn an_icy_header_makes_any_type_a_stream() {
 fn playlists_are_told_by_their_type() {
     assert!(matches!(
         kind_of("/a", &[("content-type", "audio/x-scpls")]),
-        Ok(Kind::Pls)
+        Ok(Kind::Playlist(Format::Pls))
     ));
     for content_type in [
         "audio/x-mpegurl",
@@ -158,7 +159,7 @@ fn playlists_are_told_by_their_type() {
         assert!(
             matches!(
                 kind_of("/a", &[("content-type", content_type)]),
-                Ok(Kind::M3u)
+                Ok(Kind::Playlist(Format::M3u))
             ),
             "{content_type}"
         );
@@ -169,16 +170,19 @@ fn playlists_are_told_by_their_type() {
 fn a_playlist_with_a_plain_type_is_told_by_its_name() {
     assert!(matches!(
         kind_of("/listen.PLS", &[("content-type", "text/plain")]),
-        Ok(Kind::Pls)
+        Ok(Kind::Playlist(Format::Pls))
     ));
     assert!(matches!(
         kind_of(
             "/listen.m3u",
             &[("content-type", "application/octet-stream")]
         ),
-        Ok(Kind::M3u)
+        Ok(Kind::Playlist(Format::M3u))
     ));
-    assert!(matches!(kind_of("/listen.m3u8", &[]), Ok(Kind::M3u)));
+    assert!(matches!(
+        kind_of("/listen.m3u8", &[]),
+        Ok(Kind::Playlist(Format::M3u))
+    ));
 }
 
 #[test]
@@ -219,19 +223,23 @@ fn audio_with_a_length_is_a_file() {
     ));
 }
 
-fn entry(text: &str, kind: Kind) -> Result<String, RadioError> {
+fn entries(text: &str, format: Format) -> Result<Vec<String>, RadioError> {
     let base = Url::parse("https://radio.example/dir/listen.pls").unwrap();
-    playlist_entry(text, kind, &base).map(String::from)
+    playlist_entries(text, format, &base).map(|urls| urls.into_iter().map(String::from).collect())
+}
+
+fn entry(text: &str, format: Format) -> Result<String, RadioError> {
+    entries(text, format).map(|urls| urls[0].clone())
 }
 
 #[test]
 fn a_pls_gives_its_first_file() {
     let pls = "[playlist]\nNumberOfEntries=2\nfile1=https://a.example/live\nTitle1=A\nFile2=https://b.example/live\n";
-    assert_eq!(entry(pls, Kind::Pls).unwrap(), "https://a.example/live");
+    assert_eq!(entry(pls, Format::Pls).unwrap(), "https://a.example/live");
     assert_eq!(
         entry(
             "\u{feff}[playlist]\r\nFile1 = http://a.example:8000/;\r\n",
-            Kind::Pls
+            Format::Pls
         )
         .unwrap(),
         "http://a.example:8000/;"
@@ -241,17 +249,17 @@ fn a_pls_gives_its_first_file() {
 #[test]
 fn an_m3u_gives_its_first_link() {
     let m3u = "#EXTM3U\n#EXTINF:-1,Station\n\nhttps://a.example/live\nhttps://b.example/live\n";
-    assert_eq!(entry(m3u, Kind::M3u).unwrap(), "https://a.example/live");
+    assert_eq!(entry(m3u, Format::M3u).unwrap(), "https://a.example/live");
 }
 
 #[test]
 fn a_relative_entry_is_read_against_the_playlist() {
     assert_eq!(
-        entry("live.mp3\n", Kind::M3u).unwrap(),
+        entry("live.mp3\n", Format::M3u).unwrap(),
         "https://radio.example/dir/live.mp3"
     );
     assert_eq!(
-        entry("[playlist]\nFile1=/live\n", Kind::Pls).unwrap(),
+        entry("[playlist]\nFile1=/live\n", Format::Pls).unwrap(),
         "https://radio.example/live"
     );
 }
@@ -259,18 +267,18 @@ fn a_relative_entry_is_read_against_the_playlist() {
 #[test]
 fn an_hls_playlist_is_refused() {
     let hls = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nchunks.m3u8\n";
-    assert!(matches!(entry(hls, Kind::M3u), Err(RadioError::Hls)));
+    assert!(matches!(entry(hls, Format::M3u), Err(RadioError::Hls)));
 }
 
 #[test]
 fn a_playlist_without_a_web_link_has_no_stream() {
     for (text, kind) in [
-        ("", Kind::M3u),
-        ("#EXTM3U\n# only comments\n", Kind::M3u),
-        ("file:///etc/passwd\n", Kind::M3u),
-        ("[playlist]\nFile1=file:///etc/passwd\n", Kind::Pls),
-        ("[playlist]\nTitle1=x\n", Kind::Pls),
-        ("javascript:alert(1)\n", Kind::M3u),
+        ("", Format::M3u),
+        ("#EXTM3U\n# only comments\n", Format::M3u),
+        ("file:///etc/passwd\n", Format::M3u),
+        ("[playlist]\nFile1=file:///etc/passwd\n", Format::Pls),
+        ("[playlist]\nTitle1=x\n", Format::Pls),
+        ("javascript:alert(1)\n", Format::M3u),
     ] {
         assert!(
             matches!(entry(text, kind), Err(RadioError::EmptyPlaylist)),
@@ -365,12 +373,11 @@ fn a_title_loses_control_characters_and_its_excess() {
 fn without_metadata_everything_is_audio() {
     let data = icy_stream(b"StreamTitle='x';");
     assert_eq!(fed(None, &data, 3), (data.clone(), None));
-    assert_eq!(fed(Some(0), &data, 3), (data.clone(), None));
-    assert_eq!(fed(Some(2 * 1024 * 1024), &data, 3), (data, None));
+    assert_eq!(fed(None, &data, data.len()), (data, None));
 }
 
 fn station_of(stream: &str, pairs: &[(&str, &str)]) -> TrackRef {
-    station(Url::parse(stream).unwrap(), &headers(pairs))
+    station(Url::parse(stream).unwrap(), &headers(pairs)).unwrap()
 }
 
 fn page(track: &TrackRef) -> Option<String> {
@@ -651,7 +658,7 @@ async fn a_huge_playlist_is_refused() {
 
 #[tokio::test]
 async fn a_silent_server_times_out() {
-    let server = serve(&[("/live", reply("", b"").silent())]).await;
+    let server = serve(&[("/live", Reply::silent())]).await;
     let started = Instant::now();
     assert!(matches!(
         found(&server.url("/live")).await,
@@ -722,8 +729,10 @@ async fn the_stream_plays_without_its_metadata() {
     let (reader, now) = opened(&server, "/live", &Stopper::new()).await;
     let (data, end) = read_all(reader).await;
     assert_eq!(data, b"abcdefghijkl");
-    assert_eq!(end.unwrap(), 0);
     assert_eq!(now.get().as_deref(), Some("Artist - Title"));
+    let err = end.unwrap_err();
+    let err = err.get_ref().unwrap().downcast_ref::<RadioError>().unwrap();
+    assert!(matches!(err, RadioError::Ended), "{err:?}");
 }
 
 #[tokio::test]
@@ -739,7 +748,7 @@ async fn a_stalled_stream_fails_as_stalled() {
 
 #[tokio::test]
 async fn a_stream_not_read_goes_on_without_what_it_missed() {
-    let body: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let body: Vec<u8> = (0..1900 * 1024).map(|i| (i % 251) as u8).collect();
     let server = serve(&[(
         "/live",
         reply("HTTP/1.1 200 OK\nContent-Type: audio/mpeg", &body).stalling(),
@@ -796,4 +805,424 @@ async fn real_station_plays_with_its_song() {
         std::fs::write(path, &audio).unwrap();
     }
     assert!(now.get().is_some());
+}
+
+#[test]
+fn an_unusable_metaint_is_refused() {
+    assert!(matches!(metaint(&headers(&[])), Ok(None)));
+    assert!(matches!(
+        metaint(&headers(&[("icy-metaint", " 16000 ")])),
+        Ok(Some(16000))
+    ));
+    for value in ["0", "-1", "abc", "2097152", ""] {
+        assert!(
+            matches!(
+                metaint(&headers(&[("icy-metaint", value)])),
+                Err(RadioError::BadMetadata)
+            ),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn a_playlist_gives_its_streams_in_order() {
+    let pls = "[playlist]\nFile1=https://a.example/live\nFile2=https://b.example/live\nFile3=ftp://c.example/\n";
+    assert_eq!(
+        entries(pls, Format::Pls).unwrap(),
+        ["https://a.example/live", "https://b.example/live"]
+    );
+    let many: String = (0..9).map(|i| format!("https://{i}.example/\n")).collect();
+    assert_eq!(entries(&many, Format::M3u).unwrap().len(), 5);
+}
+
+#[test]
+fn the_bots_own_addresses_are_never_reachable() {
+    let public = ip("1.1.1.1");
+    assert!(reachable(public, &[]));
+    assert!(!reachable(public, &[public]));
+    assert!(!reachable(ip("::ffff:1.1.1.1"), &[public]));
+    let own = own_addresses();
+    for address in &own {
+        assert!(!reachable(*address, &own), "{address}");
+    }
+}
+
+#[test]
+fn a_long_or_placeholder_page_is_left_out() {
+    let long = format!("https://test.example/{}", "a".repeat(300));
+    for icy_url in [
+        long.as_str(),
+        "N/A",
+        "none",
+        "-",
+        "https://test.example/[b]",
+    ] {
+        let track = station_of("https://stream.example/live", &[("icy-url", icy_url)]);
+        assert_eq!(page(&track), None, "{icy_url}");
+    }
+    let track = station_of(
+        "https://stream.example/live",
+        &[("icy-url", "test.example:8080/home")],
+    );
+    assert_eq!(
+        page(&track).as_deref(),
+        Some("http://test.example:8080/home")
+    );
+}
+
+#[tokio::test]
+async fn a_dead_stream_of_a_playlist_is_skipped() {
+    let server = serve(&[
+        (
+            "/listen.m3u",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: audio/x-mpegurl",
+                b"/dead\n/page\n/live\n",
+            ),
+        ),
+        (
+            "/page",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: text/html\nContent-Length: 2",
+                b"hi",
+            ),
+        ),
+        ("/live", reply(STREAM, b"").stalling()),
+    ])
+    .await;
+    assert_eq!(
+        found(&server.url("/listen.m3u")).await.unwrap().title,
+        "Test FM"
+    );
+    let failed = serve(&[(
+        "/listen.m3u",
+        reply(
+            "HTTP/1.1 200 OK\nContent-Type: audio/x-mpegurl",
+            b"/dead\n/gone\n",
+        ),
+    )])
+    .await;
+    assert!(matches!(
+        found(&failed.url("/listen.m3u")).await,
+        Err(RadioError::Status(404))
+    ));
+}
+
+#[tokio::test]
+async fn a_slow_playlist_cannot_hold_a_lookup() {
+    let server = serve(&[(
+        "/slow.pls",
+        Reply::trickle("HTTP/1.1 200 OK\nContent-Type: audio/x-scpls"),
+    )])
+    .await;
+    let started = Instant::now();
+    assert!(matches!(
+        found(&server.url("/slow.pls")).await,
+        Err(RadioError::Timeout)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn an_unusable_metaint_is_refused_at_lookup() {
+    let server = serve(&[(
+        "/live",
+        reply(
+            "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-metaint: lots",
+            b"",
+        )
+        .stalling(),
+    )])
+    .await;
+    assert!(matches!(
+        found(&server.url("/live")).await,
+        Err(RadioError::BadMetadata)
+    ));
+}
+
+#[tokio::test]
+async fn a_link_sending_faster_than_a_radio_is_a_file() {
+    let body = vec![7u8; 8 * 1024 * 1024];
+    let server = serve(&[(
+        "/live",
+        reply("HTTP/1.1 200 OK\nContent-Type: audio/mpeg", &body).stalling(),
+    )])
+    .await;
+    let (reader, _) = opened(&server, "/live", &Stopper::new()).await;
+    let (data, end) = read_all(reader).await;
+    assert!(data.len() < body.len(), "{}", data.len());
+    let err = end.unwrap_err();
+    let err = err.get_ref().unwrap().downcast_ref::<RadioError>().unwrap();
+    assert!(matches!(err, RadioError::File), "{err:?}");
+}
+
+fn shown(err: &(dyn std::error::Error + 'static)) -> String {
+    std::iter::successors(Some(err), |&err| err.source())
+        .map(|err| format!("{err} {err:?}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn radio_failure(end: io::Result<usize>) -> RadioError {
+    let err = end.unwrap_err();
+    let err = err.into_inner().unwrap();
+    *err.downcast::<RadioError>().unwrap()
+}
+
+#[test]
+fn a_name_keeps_only_its_public_addresses() {
+    let addr = |text: &str| -> SocketAddr { text.parse().unwrap() };
+    assert_eq!(
+        public_only(
+            [addr("8.8.8.8:0"), addr("127.0.0.1:0"), addr("[fd00::1]:0")],
+            &[]
+        ),
+        Ok(vec![addr("8.8.8.8:0")])
+    );
+    assert_eq!(public_only([addr("127.0.0.1:0")], &[]), Err(Blocked));
+    assert_eq!(
+        public_only([addr("8.8.8.8:0")], &[ip("8.8.8.8")]),
+        Err(Blocked)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_request_never_shows_its_link() {
+    let server = serve(&[(
+        "/;?token=secret",
+        reply(
+            "ICY 200 OK\nicy-name: Old FM\nContent-Type: audio/mpeg",
+            b"abcd",
+        )
+        .stalling(),
+    )])
+    .await;
+    let err = found(&server.url("/;?token=secret")).await.unwrap_err();
+    assert!(matches!(err, RadioError::Connect(_)), "{err:?}");
+    let text = shown(&err);
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[tokio::test]
+async fn a_dropped_stream_never_shows_its_link() {
+    let server = serve(&[(
+        "/live?token=secret",
+        reply(
+            "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test FM\nContent-Length: 100",
+            b"abcd",
+        ),
+    )])
+    .await;
+    let (reader, _) = opened(&server, "/live?token=secret", &Stopper::new()).await;
+    let (_, end) = read_all(reader).await;
+    let err = radio_failure(end);
+    assert!(matches!(err, RadioError::Dropped(_)), "{err:?}");
+    let text = shown(&err);
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[tokio::test]
+async fn a_name_that_leads_to_a_private_address_is_never_played() {
+    let server = serve(&[("/live", reply(STREAM, b"abcd").stalling())]).await;
+    let link = server.url("/live").replace("127.0.0.1", "localhost");
+    let track = station(Url::parse(&link).unwrap(), &HeaderMap::new()).unwrap();
+    let Location::Radio(station) = &track.location else {
+        panic!("not a radio: {track:?}");
+    };
+    let (input, _) = open(station, &Stopper::new()).unwrap();
+    let AudioInput::Stream(reader) = input else {
+        panic!("a radio is a stream");
+    };
+    let (data, end) = read_all(reader).await;
+    assert!(data.is_empty());
+    assert!(matches!(radio_failure(end), RadioError::Private));
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_playlist_entry_on_a_private_address_is_refused() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let pls = format!("[playlist]\nFile1=http://127.0.0.1:{port}/live\n");
+    let server = serve(&[(
+        "/listen.pls",
+        reply(
+            "HTTP/1.1 200 OK\nContent-Type: audio/x-scpls",
+            pls.as_bytes(),
+        ),
+    )])
+    .await;
+    assert!(matches!(
+        found(&server.url("/listen.pls")).await,
+        Err(RadioError::Private)
+    ));
+    let accepted = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+    assert!(accepted.is_err());
+}
+
+#[tokio::test]
+#[ignore = "run alone by the_log_names_only_the_host_of_a_radio"]
+async fn a_radio_with_a_token_fails_into_the_log() {
+    tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .init();
+    let server = serve(&[
+        (
+            "/old?token=secret",
+            reply(
+                "HTTP/1.1 302 Found\nLocation: /live?token=secret\nContent-Length: 0",
+                b"",
+            ),
+        ),
+        ("/live?token=secret", reply(STREAM, b"abcd").stalling()),
+        ("/gone?token=secret", reply("ICY 200 OK", b"")),
+    ])
+    .await;
+    assert!(found(&server.url("/gone?token=secret")).await.is_err());
+    let (reader, _) = opened(&server, "/old?token=secret", &Stopper::new()).await;
+    let (_, end) = read_all(reader).await;
+    assert!(end.is_err());
+}
+
+#[test]
+fn the_log_names_only_the_host_of_a_radio() {
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "sources::tests::radio::a_radio_with_a_token_fails_into_the_log",
+            "--exact",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "{text}");
+    assert!(text.contains("the radio redirects to 127.0.0.1"), "{text}");
+    assert!(
+        text.contains("found the radio Test FM at 127.0.0.1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the radio at 127.0.0.1 failed: cannot reach the radio: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("the radio at 127.0.0.1 failed: the radio stopped sending"),
+        "{text}"
+    );
+    assert!(!text.contains("secret"), "{text}");
+}
+
+#[tokio::test]
+#[ignore = "run alone by a_proxy_of_the_environment_is_never_used"]
+async fn a_radio_under_a_proxy_fails_on_its_own() {
+    assert!(matches!(
+        found("http://radio.invalid/live").await,
+        Err(RadioError::Connect(_) | RadioError::Private)
+    ));
+}
+
+#[test]
+fn a_proxy_of_the_environment_is_never_used() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let address = format!("http://{}", proxy.local_addr().unwrap());
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "sources::tests::radio::a_radio_under_a_proxy_fails_on_its_own",
+            "--exact",
+            "--ignored",
+        ])
+        .env("HTTP_PROXY", &address)
+        .env("http_proxy", &address)
+        .env("ALL_PROXY", &address)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(proxy.accept().is_err());
+}
+
+#[tokio::test]
+async fn a_station_that_now_sends_a_playlist_is_not_played() {
+    let server = serve(&[(
+        "/live",
+        reply(
+            "HTTP/1.1 200 OK\nContent-Type: audio/x-mpegurl\nConnection: close",
+            b"http://a.example/x\n",
+        ),
+    )])
+    .await;
+    let track = station(Url::parse(&server.url("/live")).unwrap(), &HeaderMap::new()).unwrap();
+    let Location::Radio(station) = &track.location else {
+        panic!("not a radio: {track:?}");
+    };
+    let (input, _) = open(station, &Stopper::new()).unwrap();
+    let AudioInput::Stream(reader) = input else {
+        panic!("a radio is a stream");
+    };
+    let (data, end) = read_all(reader).await;
+    assert!(data.is_empty());
+    assert!(matches!(radio_failure(end), RadioError::NotStream));
+}
+
+#[test]
+fn a_page_on_the_host_of_the_stream_is_kept() {
+    let track = station_of(
+        "https://radio.example/live?token=secret",
+        &[("icy-url", "https://radio.example/")],
+    );
+    assert_eq!(page(&track).as_deref(), Some("https://radio.example/"));
+}
+
+#[test]
+fn edges_of_special_ranges_are_public() {
+    for text in [
+        "223.255.255.255",
+        "192.0.1.1",
+        "198.17.255.255",
+        "198.20.0.1",
+        "3fff:1000::1",
+        "2001:200::1",
+    ] {
+        assert!(is_public(ip(text)), "{text}");
+    }
+    assert!(!is_public(ip("2001:1ff::1")));
+}
+
+#[tokio::test]
+async fn a_redirect_without_a_target_is_refused() {
+    let server = serve(&[
+        ("/go", reply("HTTP/1.1 302 Found\nContent-Length: 0", b"")),
+        ("/same", reply("HTTP/1.1 304 Not Modified", b"")),
+    ])
+    .await;
+    assert!(matches!(
+        found(&server.url("/go")).await,
+        Err(RadioError::BadRedirect)
+    ));
+    assert!(matches!(
+        found(&server.url("/same")).await,
+        Err(RadioError::Status(304))
+    ));
+}
+
+#[test]
+fn a_station_name_loses_control_characters() {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "icy-name",
+        HeaderValue::from_bytes(b"Test\x9b31m\tFM").unwrap(),
+    );
+    let track = station(Url::parse("https://stream.example/live").unwrap(), &headers).unwrap();
+    assert_eq!(track.title, "Test31mFM");
 }

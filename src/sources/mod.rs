@@ -137,8 +137,9 @@ impl Location {
     }
 
     /// The page of the song on its site, for a link on the chat. Safe in BBCode, it holds
-    /// no brackets or spaces. `None` for files, a SoundCloud track without its page and a
-    /// station that gives none. Never the stream of a station.
+    /// no brackets or spaces, a station gives its own and the bot checks it. `None` for
+    /// files, a SoundCloud track without its page and a station that gives none. Never
+    /// the stream of a station.
     pub fn page(&self) -> Option<String> {
         match self {
             Location::Youtube(id) => Some(id.url()),

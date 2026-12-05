@@ -284,7 +284,10 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
         return Err("a live broadcast never ends, it cannot be an event sound".to_string());
     }
     if sources::link_source(&url) == SourceKind::Radio {
-        return Err("a radio stream never ends, it cannot be an event sound".to_string());
+        return Err(
+            "a link of another site plays as a radio, which never ends, it cannot be an event sound"
+                .to_string(),
+        );
     }
     let query = QueryType::Link(url);
     let found = sources::resolve(
