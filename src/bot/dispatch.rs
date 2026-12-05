@@ -139,7 +139,11 @@ impl Bot {
             Some(duration) => format!("{position} / {}", clock(duration)),
             None => position,
         };
-        let source = current.track.location.source_name();
+        let location = &current.track.location;
+        let source = match location.page() {
+            Some(page) => chat::link(&page, location.source_name()),
+            None => location.source_name().to_string(),
+        };
         let paused = if current.paused { ", paused" } else { "" };
         let details = format!(" ({source}, {time}{paused})");
         // A title too long for one message is cut, so the details still show.

@@ -170,7 +170,10 @@ fn other_hosts_are_not_soundcloud() {
 
 fn track(id_text: &str, title: &str) -> TrackRef {
     TrackRef {
-        location: Location::Soundcloud(id(id_text)),
+        location: Location::Soundcloud {
+            id: id(id_text),
+            page: None,
+        },
         title: title.to_owned(),
         artist: None,
         duration: None,
@@ -1384,7 +1387,10 @@ async fn real_search_finds_a_track() {
     .await
     .unwrap();
     assert_eq!(found.tracks.len(), 1);
-    assert!(matches!(found.tracks[0].location, Location::Soundcloud(_)));
+    assert!(matches!(
+        found.tracks[0].location,
+        Location::Soundcloud { .. }
+    ));
     assert!(!found.tracks[0].title.is_empty());
 }
 
@@ -1395,9 +1401,13 @@ async fn real_track_link_is_read_with_its_formats() {
     let found = resolve_with(Path::new("yt-dlp"), QueryType::Link(url), SearchKind::Track)
         .await
         .unwrap();
-    assert_eq!(
+    assert!(matches!(
         found.tracks[0].location,
-        Location::Soundcloud(id("88335161"))
+        Location::Soundcloud { id: found_id, .. } if found_id == id("88335161")
+    ));
+    assert_eq!(
+        found.tracks[0].location.page().as_deref(),
+        Some("https://soundcloud.com/eldjkb/get-lucky-original-version")
     );
     assert!(found.tracks[0].duration.is_some());
 }
@@ -1495,4 +1505,75 @@ fn real_open_streams_audio() {
     open_stream(Path::new("yt-dlp"))
         .read_exact(&mut data)
         .unwrap();
+}
+
+fn page_of(found: &Found) -> Vec<Option<String>> {
+    found
+        .tracks
+        .iter()
+        .map(|track| track.location.page())
+        .collect()
+}
+
+#[test]
+fn the_lines_ask_for_the_page() {
+    assert!(TRACK_LINE.contains(r#""page": %(webpage_url)j"#));
+    assert!(CHECKED_LINE.contains(r#""page": %(webpage_url)j"#));
+}
+
+#[test]
+fn a_track_gives_its_page() {
+    let line = r#"{"kind": "checked", "id": "293", "title": "Flickermood", "page": "https://soundcloud.com/forss/flickermood", "formats": ["hls_aac_96k"]}"#;
+    let found = track_result(line).unwrap();
+    assert_eq!(
+        page_of(&found),
+        [Some("https://soundcloud.com/forss/flickermood".to_owned())]
+    );
+}
+
+#[test]
+fn a_page_is_kept_without_its_query() {
+    let line = r#"{"kind": "checked", "id": "293", "title": "Flickermood", "page": "https://m.soundcloud.com/forss/flickermood?in=forss/sets/soulhack", "formats": ["hls_aac_96k"]}"#;
+    let found = track_result(line).unwrap();
+    assert_eq!(
+        page_of(&found),
+        [Some("https://soundcloud.com/forss/flickermood".to_owned())]
+    );
+}
+
+#[test]
+fn a_page_that_is_no_track_page_is_left_out_and_the_track_stays() {
+    for page in [
+        r#""https://soundcloud.com/forss/sets/soulhack""#,
+        r#""https://soundcloud.com/forss""#,
+        r#""https://soundcloud.com/forss/flick]er""#,
+        r#""https://soundcloud.com.evil.example/forss/flickermood""#,
+        r#""https://on.soundcloud.com/abc""#,
+        r#""not a link""#,
+        "null",
+    ] {
+        let line = format!(
+            r#"{{"kind": "checked", "id": "293", "title": "Flickermood", "page": {page}, "formats": ["hls_aac_96k"]}}"#
+        );
+        let found = track_result(&line).unwrap();
+        assert_eq!(page_of(&found), [None], "{page}");
+        assert_eq!(found.tracks[0].title, "Flickermood", "{page}");
+    }
+}
+
+#[test]
+fn the_tracks_of_a_set_give_their_pages() {
+    let set = lines(&[
+        r#"{"kind": "track", "id": "290", "title": "City Ports", "duration": 180.0, "page": "https://soundcloud.com/forss/city-ports"}"#.to_owned(),
+        r#"{"kind": "track", "id": "291", "title": "Soulhack", "duration": 180.0, "page": null}"#.to_owned(),
+        set_line("Soulhack", 2),
+    ]);
+    let found = set_result(&set, "").unwrap();
+    assert_eq!(
+        page_of(&found),
+        [
+            Some("https://soundcloud.com/forss/city-ports".to_owned()),
+            None
+        ]
+    );
 }

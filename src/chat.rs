@@ -13,6 +13,16 @@ const ZERO_WIDTH_SPACE: char = '\u{200B}';
 /// characters, so it is safe whichever of the two the server counts.
 pub const MAX_MESSAGE_LEN: usize = 1024;
 
+/// `text`, escaped, as a link to `url` in BBCode, which TS3 and TS6 both render. A `url`
+/// with a bracket or a space could end the tag early, it gives the text without a link.
+pub fn link(url: &str, text: &str) -> String {
+    let text = escape(text);
+    if url.contains(['[', ']']) || url.contains(char::is_whitespace) {
+        return text.into_owned();
+    }
+    format!("[url={url}]{text}[/url]")
+}
+
 /// Marks text that was cut.
 const MORE: &str = "…";
 
@@ -264,5 +274,33 @@ mod tests {
         assert_eq!(unescaped, text);
         assert_eq!(escaped.matches("\\[").count(), text.matches('[').count());
         assert_eq!(escaped.matches("\\]").count(), text.matches(']').count());
+    }
+
+    #[test]
+    fn link_is_bbcode() {
+        assert_eq!(
+            link("https://www.youtube.com/watch?v=5NV6Rdv1a3I", "YouTube"),
+            "[url=https://www.youtube.com/watch?v=5NV6Rdv1a3I]YouTube[/url]"
+        );
+    }
+
+    #[test]
+    fn link_text_is_escaped() {
+        assert_eq!(
+            link("https://example.com", "[b]x"),
+            "[url=https://example.com]\\[b\\]x[/url]"
+        );
+    }
+
+    #[test]
+    fn a_url_that_could_end_the_tag_gives_the_text_alone() {
+        for url in [
+            "https://example.com/]x",
+            "https://example.com/[b]",
+            "https://example.com/ x",
+            "https://example.com/\nx",
+        ] {
+            assert_eq!(link(url, "[b]x"), "\\[b\\]x", "{url}");
+        }
     }
 }

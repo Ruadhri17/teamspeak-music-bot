@@ -103,10 +103,9 @@ const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 pub(super) const SET_LINE: &str =
     r#"playlist:{"kind": "set", "title": %(title)j, "count": %(playlist_count)j}"#;
 /// A track of a set without its formats, see `Line::Track`.
-pub(super) const TRACK_LINE: &str =
-    r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j}"#;
+pub(super) const TRACK_LINE: &str = r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j}"#;
 /// A track with its formats, see `Line::Checked`.
-pub(super) const CHECKED_LINE: &str = r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "formats": %(formats.:.format_id)j}"#;
+pub(super) const CHECKED_LINE: &str = r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j, "formats": %(formats.:.format_id)j}"#;
 /// What `yt-dlp` says of a track with an encrypted stream and no other format, in
 /// lowercase. Without `NO_FORMATS` only a track whose streams are all encrypted.
 const DRM_REASON: &str = "this video is drm protected";
@@ -136,6 +135,25 @@ impl FromStr for TrackId {
 impl TrackId {
     pub fn url(self) -> String {
         format!("{TRACK_URL}{}", self.0)
+    }
+}
+
+/// The page of a track on `soundcloud.com`, a link that `parse_link` takes as a track.
+/// Only letters, digits, `-`, `_` and `/` after the site, so it is safe in a chat link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackPage(String);
+
+impl TrackPage {
+    /// `None` for anything but the page of a track, the output of `yt-dlp` is not trusted.
+    fn parse(url: &str) -> Option<Self> {
+        match parse_link(&Url::parse(url).ok()?) {
+            Ok(SoundcloudLink::Track(page)) => Some(Self(page)),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
@@ -583,6 +601,9 @@ struct Entry {
     id: String,
     title: String,
     duration: Option<f64>,
+    /// `webpage_url`.
+    #[serde(default)]
+    page: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -590,6 +611,9 @@ struct Checked {
     id: String,
     title: String,
     duration: Option<f64>,
+    /// `webpage_url`.
+    #[serde(default)]
+    page: Option<String>,
     /// The ids of the formats.
     formats: Option<Vec<String>>,
 }
@@ -625,10 +649,19 @@ impl Checked {
 
 /// The title as the user wrote it, it often holds the artist too. The artist fields are
 /// not reliable on SoundCloud, sometimes they hold the user who uploaded it. The id is
-/// checked again, the output of `yt-dlp` is not trusted.
-fn track_ref(id: &str, title: String, duration: Option<f64>) -> Result<TrackRef, InvalidId> {
+/// checked again, the output of `yt-dlp` is not trusted. A page that is not the page of a
+/// track is left out, the track plays by its id and is shown without a link.
+fn track_ref(
+    id: &str,
+    title: String,
+    duration: Option<f64>,
+    page: Option<&str>,
+) -> Result<TrackRef, InvalidId> {
     Ok(TrackRef {
-        location: Location::Soundcloud(id.parse()?),
+        location: Location::Soundcloud {
+            id: id.parse()?,
+            page: page.and_then(TrackPage::parse),
+        },
         title,
         artist: None,
         duration: length(duration),
@@ -678,7 +711,12 @@ pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
     match lines(output).next().ok_or_else(unexpected)?? {
         Line::Checked(checked) => {
             checked.playable()?;
-            let track = track_ref(&checked.id, checked.title, checked.duration)?;
+            let track = track_ref(
+                &checked.id,
+                checked.title,
+                checked.duration,
+                checked.page.as_deref(),
+            )?;
             Ok(Found::track(track))
         }
         Line::Set { .. } | Line::Track(_) => Err(unexpected()),
@@ -764,7 +802,12 @@ impl Set {
                     None => continue,
                 }
             }
-            tracks.push(track_ref(&entry.id, entry.title, entry.duration)?);
+            tracks.push(track_ref(
+                &entry.id,
+                entry.title,
+                entry.duration,
+                entry.page.as_deref(),
+            )?);
         }
         if tracks.len() < read {
             debug!("{} tracks left out of the set", read - tracks.len());

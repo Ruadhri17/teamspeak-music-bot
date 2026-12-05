@@ -57,12 +57,16 @@ async fn current_tells_the_length_when_the_source_knows_it() {
     h.heard_for(stream, 65);
     assert_eq!(
         h.send("!current"),
-        reply("Long Mix (YouTube, 1:05 / 1:02:05)")
+        reply(
+            "Long Mix ([url=https://www.youtube.com/watch?v=aaaaaaaaaaa]YouTube[/url], 1:05 / 1:02:05)"
+        )
     );
     h.send("!pause");
     assert_eq!(
         h.send("!current"),
-        reply("Long Mix (YouTube, 1:05 / 1:02:05, paused)")
+        reply(
+            "Long Mix ([url=https://www.youtube.com/watch?v=aaaaaaaaaaa]YouTube[/url], 1:05 / 1:02:05, paused)"
+        )
     );
 }
 
@@ -77,7 +81,9 @@ async fn current_cuts_a_long_title_and_keeps_the_details() {
     let reply = h.send("!current").unwrap();
     assert!(reply.len() <= MAX_MESSAGE_LEN, "{}", reply.len());
     assert!(
-        reply.ends_with("\u{2026} (YouTube, 0:00 / 1:40)"),
+        reply.ends_with(
+            "\u{2026} ([url=https://www.youtube.com/watch?v=aaaaaaaaaaa]YouTube[/url], 0:00 / 1:40)"
+        ),
         "{reply}"
     );
 }

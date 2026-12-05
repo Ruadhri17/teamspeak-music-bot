@@ -72,6 +72,21 @@ fn url_points_to_the_watch_page() {
     assert_eq!(id.url(), "https://www.youtube.com/watch?v=5NV6Rdv1a3I");
 }
 
+#[test]
+fn the_page_of_a_video_is_its_watch_page() {
+    let location = Location::Youtube(parse("5NV6Rdv1a3I").unwrap());
+    assert_eq!(
+        location.page().as_deref(),
+        Some("https://www.youtube.com/watch?v=5NV6Rdv1a3I")
+    );
+}
+
+#[test]
+fn files_have_no_page() {
+    assert_eq!(Location::Local("a.mp3".into()).page(), None);
+    assert_eq!(Location::File("/sounds/hi.wav".into()).page(), None);
+}
+
 fn link(text: &str) -> Result<YoutubeLink, LinkError> {
     parse_link(&Url::parse(text).unwrap())
 }
