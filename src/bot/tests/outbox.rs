@@ -4,7 +4,7 @@ use super::harness::{Harness, on_channel};
 use crate::{
     audio::{AudioError, AudioInput, Decoder},
     player::{Ended, chat_reason},
-    sources::{twitch::TwitchError, youtube::YoutubeError},
+    sources::{radio::RadioError, twitch::TwitchError, youtube::YoutubeError},
 };
 
 #[tokio::test]
@@ -82,6 +82,8 @@ fn only_known_source_messages_reach_the_chat() {
     assert_eq!(chat_reason(&age), "this video is age-restricted");
     let offline = AudioError::Input(io::Error::other(TwitchError::Offline));
     assert_eq!(chat_reason(&offline), "this channel is not live now");
+    let stalled = AudioError::Input(io::Error::other(RadioError::Stalled));
+    assert_eq!(chat_reason(&stalled), "the radio stopped sending");
     let other = AudioError::Input(io::Error::other("/home/user/secret path"));
     assert_eq!(chat_reason(&other), "playback failed");
     let ffmpeg = AudioError::Output(io::Error::other("ffmpeg said something"));

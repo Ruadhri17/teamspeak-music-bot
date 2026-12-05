@@ -1,4 +1,10 @@
-use std::{fs, num::NonZeroUsize, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+use std::{
+    fs,
+    num::NonZeroUsize,
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
 use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
@@ -17,16 +23,22 @@ use crate::{
     },
 };
 
-pub struct FakeLauncher;
+#[derive(Clone, Default)]
+pub struct FakeLauncher {
+    kept: Arc<Mutex<Option<Vec<AudioInput>>>>,
+}
 
 impl Launcher for FakeLauncher {
     fn launch(
         &mut self,
-        _input: AudioInput,
+        input: AudioInput,
         _stream: u64,
         _stop: Stopper,
         _on_done: Box<dyn FnOnce(PlayResult) + Send>,
     ) {
+        if let Some(kept) = self.kept.lock().unwrap().as_mut() {
+            kept.push(input);
+        }
     }
 }
 
@@ -34,6 +46,7 @@ pub struct Harness {
     pub bot: Bot,
     pub dir: TempDir,
     pub scripts: Option<TempDir>,
+    launcher: FakeLauncher,
     control: watch::Receiver<AudioControl>,
     heard: watch::Sender<Heard>,
     pub config: watch::Receiver<Arc<Config>>,
@@ -112,6 +125,7 @@ impl Harness {
         let (heard_tx, heard_rx) = watch::channel(Heard::default());
         let (config_tx, config_rx) = watch::channel(Arc::new(config));
         let (reload_tx, reload_rx) = mpsc::channel(1);
+        let launcher = FakeLauncher::default();
         let bot = Bot::new(
             BotChannels {
                 teamspeak_events: events_rx,
@@ -122,7 +136,7 @@ impl Harness {
                 config: config_tx,
                 reload_requests: reload_rx,
             },
-            Box::new(FakeLauncher),
+            Box::new(launcher.clone()),
             location,
         );
 
@@ -130,6 +144,7 @@ impl Harness {
             bot,
             dir,
             scripts: None,
+            launcher,
             control: control_rx,
             heard: heard_tx,
             config: config_rx,
@@ -138,6 +153,21 @@ impl Harness {
             _client_events: client_events_tx,
             _teamspeak_requests: requests_rx,
         }
+    }
+
+    pub fn keep_inputs(&self) {
+        *self.launcher.kept.lock().unwrap() = Some(Vec::new());
+    }
+
+    pub fn take_input(&self) -> AudioInput {
+        self.launcher
+            .kept
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .pop()
+            .unwrap()
     }
 
     pub fn run(&mut self, actions: &[Action]) {

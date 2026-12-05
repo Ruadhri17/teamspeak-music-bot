@@ -114,7 +114,7 @@ fn empty_text_is_an_empty_phrase() {
     assert_eq!(parse_query(""), phrase(""));
 }
 
-fn source_of(text: &str) -> Option<SourceKind> {
+fn source_of(text: &str) -> SourceKind {
     link_source(&Url::parse(text).unwrap())
 }
 
@@ -126,7 +126,7 @@ fn youtube_hosts_belong_to_youtube() {
         "https://music.youtube.com/playlist?list=PLx",
         "https://m.youtube.com/watch?v=5NV6Rdv1a3I",
     ] {
-        assert_eq!(source_of(url), Some(SourceKind::Youtube), "{url}");
+        assert_eq!(source_of(url), SourceKind::Youtube, "{url}");
     }
 }
 
@@ -138,12 +138,12 @@ fn soundcloud_hosts_belong_to_soundcloud() {
         "https://m.soundcloud.com/user/track",
         "https://on.soundcloud.com/AbC123",
     ] {
-        assert_eq!(source_of(url), Some(SourceKind::Soundcloud), "{url}");
+        assert_eq!(source_of(url), SourceKind::Soundcloud, "{url}");
     }
 }
 
 #[test]
-fn other_and_lookalike_hosts_belong_to_no_source() {
+fn other_and_lookalike_hosts_belong_to_the_radio() {
     for url in [
         "https://example.com/watch?v=5NV6Rdv1a3I",
         "https://youtube.com.evil.example/watch?v=5NV6Rdv1a3I",
@@ -151,7 +151,7 @@ fn other_and_lookalike_hosts_belong_to_no_source() {
         "https://soundcloud.com.evil.example/user/track",
         "https://api.soundcloud.com/tracks/1",
     ] {
-        assert_eq!(source_of(url), None, "{url}");
+        assert_eq!(source_of(url), SourceKind::Radio, "{url}");
     }
 }
 
@@ -162,17 +162,20 @@ fn twitch_hosts_belong_to_twitch() {
         "https://twitch.tv/videos/123",
         "https://m.twitch.tv/somechannel",
     ] {
-        assert_eq!(source_of(url), Some(SourceKind::Twitch), "{url}");
+        assert_eq!(source_of(url), SourceKind::Twitch, "{url}");
     }
     assert_eq!(
         source_of("https://clips.twitch.tv/Slug"),
-        Some(SourceKind::Twitch)
+        SourceKind::Twitch
     );
     assert_eq!(
         source_of("https://player.twitch.tv/?channel=x"),
-        Some(SourceKind::Twitch)
+        SourceKind::Twitch
     );
-    assert_eq!(source_of("https://twitch.tv.evil.example/x"), None);
+    assert_eq!(
+        source_of("https://twitch.tv.evil.example/x"),
+        SourceKind::Radio
+    );
 }
 
 #[test]

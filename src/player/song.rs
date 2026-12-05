@@ -10,12 +10,12 @@ use super::{
     state::{Ended, Kind, Playback, PlaybackId, State},
 };
 use crate::{
-    audio::{AudioError, AudioInput},
+    audio::AudioError,
     config::Volume,
     process::Stopper,
     sources::{
-        self, Location, TrackRef, soundcloud::SoundcloudError, twitch::TwitchError,
-        youtube::YoutubeError,
+        self, Location, Opened, TrackRef, radio::RadioError, soundcloud::SoundcloudError,
+        twitch::TwitchError, youtube::YoutubeError,
     },
 };
 
@@ -121,9 +121,9 @@ impl Player {
     /// paused. `Err` is for the log: the file or link could not be opened, nothing changed.
     pub fn play_sound(&mut self, sound: TrackRef) -> Result<(), String> {
         let stop = Stopper::new();
-        let input = self.open(&sound.location, &stop)?;
+        let opened = self.open(&sound.location, &stop)?;
         self.stop_current();
-        self.start(input, sound, Kind::Sound, stop);
+        self.start(opened, sound, Kind::Sound, stop);
         Ok(())
     }
 
@@ -270,8 +270,8 @@ impl Player {
         while let Some(track) = self.queue.pop_next() {
             let stop = Stopper::new();
             match self.open(&track.location, &stop) {
-                Ok(input) => {
-                    self.start(input, track, Kind::Track, stop);
+                Ok(opened) => {
+                    self.start(opened, track, Kind::Track, stop);
                     return;
                 }
                 Err(reason) => {
@@ -283,9 +283,10 @@ impl Player {
         }
     }
 
-    /// Starts `input` through the launcher. The player must be idle. `stop` is the one
-    /// `input` was opened with, so stopping the playback stops its processes too.
-    fn start(&mut self, input: AudioInput, track: TrackRef, kind: Kind, stop: Stopper) {
+    /// Starts `opened` through the launcher. The player must be idle. `stop` is the one
+    /// it was opened with, so stopping the playback stops its processes too.
+    fn start(&mut self, opened: Opened, track: TrackRef, kind: Kind, stop: Stopper) {
+        let Opened { input, now_playing } = opened;
         let id = self.new_id();
         let done = self.done_tx.clone();
         let title = track.title.clone();
@@ -315,6 +316,7 @@ impl Player {
             stop,
             track,
             kind,
+            now_playing,
         });
         // Behind the end of a decoded track it is heard later, `played` reports it then.
         if kind == Kind::Track && self.tails.is_empty() {
@@ -338,7 +340,7 @@ impl Player {
     }
 
     /// Opens a track right before playing it, see `sources::open`.
-    fn open(&self, location: &Location, stop: &Stopper) -> Result<AudioInput, String> {
+    fn open(&self, location: &Location, stop: &Stopper) -> Result<Opened, String> {
         sources::open(&self.config, location, stop)
     }
 
@@ -363,6 +365,9 @@ pub(crate) fn chat_reason(err: &AudioError) -> String {
             return err.to_string();
         }
         if let Some(err) = err.downcast_ref::<TwitchError>() {
+            return err.to_string();
+        }
+        if let Some(err) = err.downcast_ref::<RadioError>() {
             return err.to_string();
         }
     }

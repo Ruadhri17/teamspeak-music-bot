@@ -1,11 +1,13 @@
-use std::time::Duration;
+use std::{io::Read, time::Duration};
 
 use super::harness::{Harness, author, on_channel, reply};
 use crate::{
+    audio::AudioInput,
     bot::dispatch::clock,
     chat::MAX_MESSAGE_LEN,
     config::Volume,
     permissions::Role,
+    sources::tests::{reply as http_reply, serve},
     teamspeak::{ReplyTo, TeamspeakRequest},
 };
 
@@ -738,5 +740,71 @@ async fn a_failed_live_channel_is_told_by_its_channel_and_title() {
         on_channel(
             "could not play SomeChannel - Chill \\[b\\]beats\\[/b\\]: this channel is not live now"
         )
+    );
+}
+
+const RADIO: &str = "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test [FM]\nicy-url: https://test.example/\nicy-metaint: 4\nConnection: close";
+
+fn radio_body() -> Vec<u8> {
+    let mut body = b"abcd".to_vec();
+    body.push(3);
+    let mut block = b"StreamTitle='Artist - [b]Title[/b]';".to_vec();
+    block.resize(48, 0);
+    body.extend(block);
+    body.extend_from_slice(b"efgh");
+    body
+}
+
+#[tokio::test]
+async fn current_of_a_radio_shows_its_song_and_links_its_page() {
+    let server = serve(&[("/live?rj-tok=secret", http_reply(RADIO, &radio_body()))]).await;
+    let mut h = Harness::new();
+    h.keep_inputs();
+    h.add(&[&server.url("/live?rj-tok=secret")]).await;
+    assert_eq!(
+        h.send("!current"),
+        reply("Test \\[FM\\] ([url=https://test.example/]radio[/url], live 0:00)")
+    );
+    let AudioInput::Stream(mut input) = h.take_input() else {
+        panic!("a radio is a stream");
+    };
+    let audio = tokio::task::spawn_blocking(move || {
+        let mut audio = Vec::new();
+        input.read_to_end(&mut audio).map(|_| audio)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(audio, b"abcdefgh");
+    h.heard_for(h.current_id().0, 65);
+    assert_eq!(
+        h.send("!current"),
+        reply(
+            "Test \\[FM\\]: Artist - \\[b\\]Title\\[/b\\] ([url=https://test.example/]radio[/url], live 1:05)"
+        )
+    );
+    let queue = h.send("!queue").unwrap_or_default();
+    assert!(!queue.contains("secret"), "{queue}");
+}
+
+#[tokio::test]
+async fn a_radio_search_is_refused() {
+    let mut h = Harness::new();
+    assert_eq!(
+        h.add_outbox("!play --source radio jazz").await,
+        on_channel("radio takes a link to a stream, it has no search")
+    );
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn a_failed_radio_is_told_by_its_name() {
+    let server = serve(&[("/live", http_reply(RADIO, b""))]).await;
+    let mut h = Harness::new();
+    h.add(&[&server.url("/live")]).await;
+    h.fail_current("the radio connection dropped");
+    assert_eq!(
+        h.outbox(),
+        on_channel("could not play Test \\[FM\\]: the radio connection dropped")
     );
 }
