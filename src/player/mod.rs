@@ -39,7 +39,7 @@ pub enum PlayerError {
     QueueEmpty,
     #[error("no song at position {0} in the queue")]
     NoSuchPosition(NonZeroUsize),
-    #[error("no song in the queue matches {}", chat::escape(.0))]
+    #[error("no song in the queue matches {}", chat::fit(.0, ECHOED_NAME, usize::MAX))]
     NoMatch(String),
     /// Removing one of them could be the wrong one, so the user picks by number.
     #[error("{} songs match, remove one by its number: {}", .0.len(), positions(.0))]
@@ -53,17 +53,23 @@ pub enum PlayerError {
 const LISTED_POSITIONS: usize = 10;
 
 /// `2, 5, 7`, with `...` after the first `LISTED_POSITIONS`.
-fn positions(positions: &[NonZeroUsize]) -> String {
-    let mut listed: Vec<String> = positions
+fn positions(numbers: &[NonZeroUsize]) -> String {
+    let listed: Vec<String> = numbers
         .iter()
         .take(LISTED_POSITIONS)
         .map(ToString::to_string)
         .collect();
-    if positions.len() > LISTED_POSITIONS {
-        listed.push("...".to_string());
-    }
-    listed.join(", ")
+    let more = if numbers.len() > LISTED_POSITIONS {
+        ", ..."
+    } else {
+        ""
+    };
+    listed.join(", ") + more
 }
+
+/// The most characters of a name `NoMatch` repeats, so the reply fits in one message
+/// whatever was typed.
+const ECHOED_NAME: usize = 60;
 
 /// Something that happened during playback that the bot should know about.
 #[derive(Debug, Clone, PartialEq, Eq)]

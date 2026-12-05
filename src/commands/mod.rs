@@ -168,7 +168,7 @@ fn suggest(word: &str) -> Option<&'static str> {
     let word = word.to_lowercase();
     COMMANDS
         .into_iter()
-        .find(|prefix| typo_distance(&word, prefix) <= 1)
+        .find(|command| typo_distance(&word, command) <= 1)
 }
 
 /// Edits needed to turn `a` into `b`: insert, delete or replace a character, or swap two
@@ -198,6 +198,10 @@ fn typo_distance(a: &str, b: &str) -> usize {
 /// Flags come before the phrase, in any order. The phrase starts at the first word
 /// that is not a flag.
 fn parse_play(mut words: &[&str]) -> CommandResult {
+    // Like `!queue help`. One word is a short search, `!play --track help` still runs it.
+    if words == ["help"] {
+        return Ok(Command::Help(PLAY_HELP));
+    }
     let mut source = None;
     let mut kind = None;
 
@@ -212,7 +216,7 @@ fn parse_play(mut words: &[&str]) -> CommandResult {
                 words = tail;
             }
             ["--source"] => return Err(CommandError::MissingValue("--source")),
-            // Only before the phrase, so `!play help` still searches for "help".
+            // Only before the phrase, so `!play the beatles --help` is a search.
             ["--help", ..] => return Ok(Command::Help(PLAY_HELP)),
             // Any other `--` word must be a kind flag, so a typo is an error, not part of the phrase.
             [flag, tail @ ..] if flag.starts_with("--") => {
@@ -300,12 +304,16 @@ fn parse_queue(words: &[&str]) -> CommandResult {
         }),
         [page, ..] if looks_like_number(page) => Err(CommandError::Usage(SHOW_USAGE)),
         ["remove"] => Err(CommandError::Usage(REMOVE_USAGE)),
-        ["remove", "last"] => Ok(Command::QueueRemove {
+        // In any case, the search for a name would find songs like "Last Christmas".
+        ["remove", last] if last.eq_ignore_ascii_case("last") => Ok(Command::QueueRemove {
             position: QueuePosition::Last,
         }),
         ["remove", position] if looks_like_number(position) => Ok(Command::QueueRemove {
             position: QueuePosition::Number(number(position)?),
         }),
+        ["remove", positions @ ..] if positions.iter().all(|word| looks_like_number(word)) => {
+            Err(CommandError::Usage(REMOVE_USAGE))
+        }
         ["remove", name @ ..] => Ok(Command::QueueRemove {
             position: QueuePosition::Name(name.join(" ")),
         }),
@@ -388,16 +396,24 @@ fn volume(text: &str) -> Result<Volume, CommandError> {
         .ok_or(CommandError::Usage(VOLUME_USAGE))
 }
 
-/// Digits, maybe with a minus, so `0` and `-1` are told to be no position instead of
-/// being searched as a name.
+/// A position as people write it or copy it from `!queue`: `3`, `#3`, `3.` or `+3`. A minus
+/// counts too, so `0` and `-1` are told to be no position instead of being searched as a name.
 fn looks_like_number(text: &str) -> bool {
-    let digits = text.strip_prefix('-').unwrap_or(text);
+    let digits = digits(text);
+    let digits = digits.strip_prefix('-').unwrap_or(digits);
     !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// `text` without a `#` or `+` before the number and a `.` after it.
+fn digits(text: &str) -> &str {
+    let text = text.strip_prefix(['#', '+']).unwrap_or(text);
+    text.strip_suffix('.').unwrap_or(text)
 }
 
 /// A page or position, counted from 1.
 fn number(text: &str) -> Result<NonZeroUsize, CommandError> {
-    text.parse()
+    digits(text)
+        .parse()
         .map_err(|_| CommandError::InvalidNumber(text.to_string()))
 }
 

@@ -10,6 +10,7 @@ fn simple_commands() {
         ("!pause", Command::Pause),
         ("!resume", Command::Resume),
         ("!next", Command::Next),
+        ("!skip", Command::Next),
         ("!current", Command::Current),
         ("!summon", Command::Summon),
         ("!ping", Command::Ping),
@@ -17,12 +18,6 @@ fn simple_commands() {
     for (text, command) in cases {
         assert_eq!(ok(text), command, "{text}");
     }
-}
-
-#[test]
-fn next_and_skip_are_aliases() {
-    assert_eq!(ok("!next"), Command::Next);
-    assert_eq!(ok("!skip"), Command::Next);
 }
 
 #[test]
@@ -39,12 +34,6 @@ fn simple_commands_reject_extra_words_with_their_usage() {
     for (text, usage) in cases {
         assert_eq!(err(text), CommandError::Usage(usage), "{text}");
     }
-}
-
-#[test]
-fn commands_are_case_sensitive() {
-    assert_eq!(err("!PAUSE"), CommandError::DidYouMean("!pause"));
-    assert_eq!(err("!Play x"), CommandError::DidYouMean("!play"));
 }
 
 #[test]

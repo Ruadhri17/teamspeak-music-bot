@@ -182,6 +182,40 @@ async fn queue_remove_by_a_part_of_the_name_in_any_case() {
 }
 
 #[tokio::test]
+async fn queue_remove_by_name_removes_the_song_that_matches() {
+    let mut h = Harness::new();
+    files(&h, &["Other.mp3", "Get Lucky.mp3", "Third.mp3"]);
+    h.add(&["a.mp3", "Other.mp3", "Get Lucky.mp3", "Third.mp3"])
+        .await;
+    assert_eq!(h.send("!queue remove lucky"), None);
+    assert_eq!(h.queued(), ["Other", "Third"]);
+}
+
+#[tokio::test]
+async fn queue_remove_by_name_from_an_empty_queue_matches_nothing() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3"]).await;
+    assert_eq!(
+        h.send("!queue remove lucky"),
+        reply("no song in the queue matches lucky")
+    );
+}
+
+#[tokio::test]
+async fn a_long_name_that_matches_nothing_is_cut_in_the_reply() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    let name = "[".repeat(900);
+    let answer = h.send(&format!("!queue remove {name}")).unwrap();
+    assert!(
+        answer.starts_with("no song in the queue matches \\["),
+        "{answer}"
+    );
+    assert!(answer.ends_with('\u{2026}'), "{answer}");
+    assert!(answer.len() < 200, "{answer}");
+}
+
+#[tokio::test]
 async fn queue_remove_by_name_skips_the_current_song() {
     let mut h = Harness::new();
     files(&h, &["Get Lucky.mp3", "Other.mp3"]);
@@ -204,6 +238,20 @@ async fn queue_remove_by_a_name_of_several_songs_removes_nothing() {
         reply("2 songs match, remove one by its number: 1, 3")
     );
     assert_eq!(h.queued(), ["Song A", "Other", "Song B"]);
+}
+
+#[tokio::test]
+async fn ten_matches_are_all_listed() {
+    let mut h = Harness::new();
+    let names: Vec<String> = (1..=10).map(|n| format!("t{n}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    files(&h, &names);
+    h.add(&["a.mp3"]).await;
+    h.add(&names).await;
+    assert_eq!(
+        h.send("!queue remove t"),
+        reply("10 songs match, remove one by its number: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10")
+    );
 }
 
 #[tokio::test]

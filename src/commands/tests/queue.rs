@@ -34,8 +34,52 @@ fn remove_by_number() {
 }
 
 #[test]
-fn remove_last() {
-    assert_eq!(ok("!queue remove last"), remove(QueuePosition::Last));
+fn remove_last_in_any_case() {
+    for text in [
+        "!queue remove last",
+        "!queue remove Last",
+        "!queue remove LAST",
+    ] {
+        assert_eq!(ok(text), remove(QueuePosition::Last), "{text}");
+    }
+}
+
+#[test]
+fn a_position_as_copied_from_the_queue() {
+    for word in ["3", "#3", "3.", "+3"] {
+        assert_eq!(
+            ok(&format!("!queue remove {word}")),
+            remove(QueuePosition::Number(n(3))),
+            "{word}"
+        );
+        assert_eq!(
+            ok(&format!("!queue {word}")),
+            Command::QueueShow { page: n(3) },
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn several_numbers_are_no_name() {
+    for text in ["!queue remove 1 2", "!queue remove #1 3."] {
+        assert_eq!(
+            err(text),
+            CommandError::Usage("!queue remove <number>|last|<name>"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_sign_alone_is_a_name() {
+    for word in ["-", "#", "+", "."] {
+        assert_eq!(
+            ok(&format!("!queue remove {word}")),
+            remove(QueuePosition::Name(word.into())),
+            "{word}"
+        );
+    }
 }
 
 #[test]
@@ -63,6 +107,10 @@ fn a_number_that_is_no_position_is_refused() {
     assert_eq!(
         err("!queue remove -2"),
         CommandError::InvalidNumber("-2".into())
+    );
+    assert_eq!(
+        err("!queue remove #0"),
+        CommandError::InvalidNumber("#0".into())
     );
 }
 
