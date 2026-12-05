@@ -1,6 +1,6 @@
 mod add;
-mod bot;
+mod config;
 mod help;
 mod parse;
+mod playback;
 mod queue;
-mod song;

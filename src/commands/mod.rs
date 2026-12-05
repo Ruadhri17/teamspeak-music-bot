@@ -1,4 +1,5 @@
-//! Chat command parser: `!song`, `!queue`, `!bot`, `!help`.
+//! Chat command parser: `!play`, `!pause`, `!queue`, `!config` and the others, each at the
+//! top level.
 //!
 //! Turns message text into a `Command` with flags (`--source`, `--track|--album|--playlist`)
 //! and returns readable usage errors. Does not execute commands or check permissions.
@@ -16,73 +17,66 @@ use crate::{
 
 pub type CommandResult = Result<Command, CommandError>;
 
-const PREFIXES: [&str; 4] = ["!song", "!queue", "!bot", "!help"];
+const COMMANDS: [&str; 12] = [
+    "!play", "!pause", "!resume", "!next", "!skip", "!current", "!queue", "!volume", "!summon",
+    "!ping", "!config", "!help",
+];
 
-const SONG_COMMANDS: &str = "!song add|pause|resume|next|current|help";
-const QUEUE_COMMANDS: &str = "!queue show|remove|clear|help";
-const BOT_COMMANDS: &str = "!bot summon|volume|ping|config|help";
-const CONFIG_COMMANDS: &str = "!bot config list|get|set|reload|help";
+const QUEUE_COMMANDS: &str = "!queue [page]|remove|clear|help";
+const CONFIG_COMMANDS: &str = "!config list|get|set|reload|help";
 
-const ADD_USAGE: &str =
-    "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
-const VOLUME_USAGE: &str = "!bot volume [0-100]";
-const SHOW_USAGE: &str = "!queue show|display [page]";
-const REMOVE_USAGE: &str = "!queue remove <number>|last";
-const LIST_USAGE: &str = "!bot config list [section]";
-const GET_USAGE: &str = "!bot config get <section.key>";
-const SET_USAGE: &str = "!bot config set <section.key> <value>";
-
-/// `!help`, the starting point: one line per prefix, each points to its own help.
-const GENERAL_HELP: &str = "\
-Available commands:
-!song help - adding songs and controlling playback
-!queue help - showing and editing the queue
-!bot help - summoning, volume and settings of the bot";
+const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
+const VOLUME_USAGE: &str = "!volume [0-100]";
+const SHOW_USAGE: &str = "!queue [page]";
+const REMOVE_USAGE: &str = "!queue remove <number>|last|<name>";
+const LIST_USAGE: &str = "!config list [section]";
+const GET_USAGE: &str = "!config get <section.key>";
+const SET_USAGE: &str = "!config set <section.key> <value>";
 
 // Help texts repeat the `*_USAGE` lines, a test checks that they stay the same.
 // One line per command, well under the 1024 character limit of a TeamSpeak message.
-const SONG_HELP: &str = "\
+/// `!help`: every command, the ones with more to say point to their own help.
+const GENERAL_HELP: &str = "\
 Available commands:
-!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase> - add to the queue
-!song pause|stop - pause the current song
-!song resume - continue playing
-!song next|skip - skip to the next song
-!song current - show what is playing
-!song add --help - more about adding";
+!play <link> | [--track|--album|--playlist] [--source <name>] <phrase> - add to the queue, see !play --help
+!pause - pause what is playing
+!resume - continue playing
+!next|!skip - skip to the next in the queue
+!current - show what is playing
+!queue [page] - list the queue
+!queue remove <number>|last|<name> - remove from the queue, see !queue help
+!queue clear - remove everything
+!volume [0-100] - show or set the volume
+!summon - move the bot to your channel
+!ping - check that the bot answers
+!config list|get|set|reload - settings, admins only, see !config help";
 
-const ADD_HELP: &str = "\
-usage: !song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>
+const PLAY_HELP: &str = "\
+usage: !play <link> | [--track|--album|--playlist] [--source <name>] <phrase>
 A link plays what it points to and takes no flags, a phrase is searched.
 --source tidal|spotify|youtube|soundcloud|local - where to search, default from the config
 --track|--album|--playlist - what a phrase looks for, default --track";
 
 const QUEUE_HELP: &str = "\
 Available commands:
-!queue show|display [page] - list the queue
-!queue remove <number>|last - remove a song by its number in !queue show, or the last one
+!queue [page] - list the queue
+!queue remove <number>|last|<name> - remove by the number in !queue, the last one, or by a part of the name
 !queue clear - remove everything";
-
-const BOT_HELP: &str = "\
-Available commands:
-!bot summon - move the bot to your channel
-!bot volume [0-100] - show or set the volume for all songs
-!bot ping - check that the bot answers
-!bot config list|get|set|reload - settings, see !bot config help";
 
 const CONFIG_HELP: &str = "\
 Available commands:
-!bot config list [section] - show the settings
-!bot config get <section.key> - show one setting
-!bot config set <section.key> <value> - change a setting and save it
-!bot config reload - read the config file again";
+!config list [section] - show the settings
+!config get <section.key> - show one setting
+!config set <section.key> <value> - change a setting and save it
+!config reload - read the config file again";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// `!bot ping`, a liveness check.
+    /// `!ping`, a liveness check.
     Ping,
-    /// `!help`, a bare prefix, or `help` / `--help` after it. The text is the chat reply.
+    /// `!help`, `!queue help`, `!config` and the like. The text is the chat reply.
     Help(&'static str),
-    /// `!song add <link>`, or `!song add [flags] <phrase>`.
+    /// `!play <link>`, or `!play [flags] <phrase>`.
     Add {
         /// A link or a search phrase, `sources` decides which.
         query: QueryType,
@@ -91,72 +85,88 @@ pub enum Command {
         /// Always the default for a link, it carries its own type.
         kind: SearchKind,
     },
-    /// `!song pause`, `!song stop`.
+    /// `!pause`.
     Pause,
-    /// `!song resume`.
+    /// `!resume`.
     Resume,
-    /// `!song next`, `!song skip`.
+    /// `!next`, `!skip`.
     Next,
-    /// `!song current`.
+    /// `!current`.
     Current,
-    /// `!bot volume [0-100]`, `None` shows the current volume. Applies to all songs.
+    /// `!volume [0-100]`, `None` shows the current volume. Applies to everything played.
     Volume(Option<Volume>),
-    /// `!queue show [page]`, `!queue display [page]`. Pages count from 1.
+    /// `!queue [page]`. Pages count from 1.
     QueueShow { page: NonZeroUsize },
-    /// `!queue remove <number>|last`.
+    /// `!queue remove <number>|last|<name>`.
     QueueRemove { position: QueuePosition },
     /// `!queue clear`.
     QueueClear,
-    /// `!bot summon`.
+    /// `!summon`.
     Summon,
-    /// `!bot config list [section]`.
+    /// `!config list [section]`.
     ConfigList { section: Option<String> },
-    /// `!bot config get <section.key>`.
+    /// `!config get <section.key>`.
     ConfigGet { key: String },
-    /// `!bot config set <section.key> <value>`, the value may contain spaces.
+    /// `!config set <section.key> <value>`, the value may contain spaces.
     ConfigSet { key: String, value: String },
-    /// `!bot config reload`.
+    /// `!config reload`.
     ConfigReload,
 }
 
 /// A song in the queue, as given to `!queue remove`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueuePosition {
-    /// As shown by `!queue show`, counted from 1.
+    /// As shown by `!queue`, counted from 1.
     Number(NonZeroUsize),
     /// The song at the end of the queue.
     Last,
+    /// A part of the name of one song, in any case. Several matches remove nothing.
+    Name(String),
 }
 
 impl Command {
     /// `None`: not a command at all (normal chat), the bot stays silent.
-    /// `Some(Err)`: a known prefix with a wrong command, the bot answers with the error.
+    /// `Some(Err)`: a command of this bot used wrongly, the bot answers with the error.
     pub fn parse(text: &str) -> Option<CommandResult> {
         let words: Vec<&str> = text.split_whitespace().collect();
-        let result = match words.as_slice() {
-            ["!song", rest @ ..] => parse_song(rest),
-            ["!queue", rest @ ..] => parse_queue(rest),
-            ["!bot", rest @ ..] => parse_bot(rest),
+        let (first, rest) = words.split_first()?;
+        let result = match *first {
+            "!play" => parse_play(rest),
+            "!pause" => bare(rest, Command::Pause, "!pause"),
+            "!resume" => bare(rest, Command::Resume, "!resume"),
+            "!next" | "!skip" => bare(rest, Command::Next, "!next|!skip"),
+            "!current" => bare(rest, Command::Current, "!current"),
+            "!queue" => parse_queue(rest),
+            "!volume" => parse_volume(rest),
+            "!summon" => bare(rest, Command::Summon, "!summon"),
+            "!ping" => bare(rest, Command::Ping, "!ping"),
+            "!config" => parse_config(rest),
             // Extra words are ignored, `!help me` should still help.
-            ["!help", ..] => Ok(Command::Help(GENERAL_HELP)),
-            [first, ..] => {
-                return suggest(first).map(|prefix| Err(CommandError::DidYouMean(prefix)));
-            }
-            [] => return None,
+            "!help" => Ok(Command::Help(GENERAL_HELP)),
+            _ => return suggest(first).map(|command| Err(CommandError::DidYouMean(command))),
         };
         Some(result)
     }
 }
 
-/// A known prefix at most one typo away from `word`, so a mistyped command gets an answer.
-/// Commands of other bots in the channel (`!play`, `!stop`) are further away and stay ignored.
+/// A command that takes no words after it.
+fn bare(words: &[&str], command: Command, usage: &'static str) -> CommandResult {
+    if words.is_empty() {
+        Ok(command)
+    } else {
+        Err(CommandError::Usage(usage))
+    }
+}
+
+/// A command at most one typo away from `word`, so a mistyped command gets an answer.
+/// Words further away from every command stay ignored.
 fn suggest(word: &str) -> Option<&'static str> {
     if !word.starts_with('!') {
         return None;
     }
-    // Lowercase, so `!Song` is answered too.
+    // Lowercase, so `!Play` is answered too.
     let word = word.to_lowercase();
-    PREFIXES
+    COMMANDS
         .into_iter()
         .find(|prefix| typo_distance(&word, prefix) <= 1)
 }
@@ -185,21 +195,9 @@ fn typo_distance(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
-fn parse_song(words: &[&str]) -> CommandResult {
-    match words {
-        [] | ["help" | "--help"] => Ok(Command::Help(SONG_HELP)),
-        ["add", rest @ ..] => parse_add(rest),
-        ["pause" | "stop"] => Ok(Command::Pause),
-        ["resume"] => Ok(Command::Resume),
-        ["next" | "skip"] => Ok(Command::Next),
-        ["current"] => Ok(Command::Current),
-        _ => Err(CommandError::UnknownCommand(SONG_COMMANDS)),
-    }
-}
-
 /// Flags come before the phrase, in any order. The phrase starts at the first word
 /// that is not a flag.
-fn parse_add(mut words: &[&str]) -> CommandResult {
+fn parse_play(mut words: &[&str]) -> CommandResult {
     let mut source = None;
     let mut kind = None;
 
@@ -214,8 +212,8 @@ fn parse_add(mut words: &[&str]) -> CommandResult {
                 words = tail;
             }
             ["--source"] => return Err(CommandError::MissingValue("--source")),
-            // Only before the phrase, so `!song add help` still searches for "help".
-            ["--help", ..] => return Ok(Command::Help(ADD_HELP)),
+            // Only before the phrase, so `!play help` still searches for "help".
+            ["--help", ..] => return Ok(Command::Help(PLAY_HELP)),
             // Any other `--` word must be a kind flag, so a typo is an error, not part of the phrase.
             [flag, tail @ ..] if flag.starts_with("--") => {
                 let parsed =
@@ -232,7 +230,7 @@ fn parse_add(mut words: &[&str]) -> CommandResult {
     let text = words.join(" ");
     let text = strip_bbcode(&text).trim();
     if text.is_empty() {
-        return Err(CommandError::Usage(ADD_USAGE));
+        return Err(CommandError::Usage(PLAY_USAGE));
     }
     if flag_after_link(words) {
         return Err(CommandError::FlagsWithLink);
@@ -293,35 +291,34 @@ fn strip_suffix_ignore_case<'a>(text: &'a str, suffix: &str) -> Option<&'a str> 
 
 fn parse_queue(words: &[&str]) -> CommandResult {
     match words {
-        [] | ["help" | "--help"] => Ok(Command::Help(QUEUE_HELP)),
-        ["show" | "display"] => Ok(Command::QueueShow {
+        [] => Ok(Command::QueueShow {
             page: NonZeroUsize::MIN,
         }),
-        ["show" | "display", page] => Ok(Command::QueueShow {
+        ["help" | "--help"] => Ok(Command::Help(QUEUE_HELP)),
+        [page] if looks_like_number(page) => Ok(Command::QueueShow {
             page: number(page)?,
         }),
-        ["show" | "display", ..] => Err(CommandError::Usage(SHOW_USAGE)),
+        [page, ..] if looks_like_number(page) => Err(CommandError::Usage(SHOW_USAGE)),
+        ["remove"] => Err(CommandError::Usage(REMOVE_USAGE)),
         ["remove", "last"] => Ok(Command::QueueRemove {
             position: QueuePosition::Last,
         }),
-        ["remove", position] => Ok(Command::QueueRemove {
+        ["remove", position] if looks_like_number(position) => Ok(Command::QueueRemove {
             position: QueuePosition::Number(number(position)?),
         }),
-        ["remove", ..] => Err(CommandError::Usage(REMOVE_USAGE)),
+        ["remove", name @ ..] => Ok(Command::QueueRemove {
+            position: QueuePosition::Name(name.join(" ")),
+        }),
         ["clear"] => Ok(Command::QueueClear),
         _ => Err(CommandError::UnknownCommand(QUEUE_COMMANDS)),
     }
 }
 
-fn parse_bot(words: &[&str]) -> CommandResult {
+fn parse_volume(words: &[&str]) -> CommandResult {
     match words {
-        [] | ["help" | "--help"] => Ok(Command::Help(BOT_HELP)),
-        ["ping"] => Ok(Command::Ping),
-        ["summon"] => Ok(Command::Summon),
-        ["volume"] => Ok(Command::Volume(None)),
-        ["volume", percent] => volume(percent).map(|volume| Command::Volume(Some(volume))),
-        ["config", rest @ ..] => parse_config(rest),
-        _ => Err(CommandError::UnknownCommand(BOT_COMMANDS)),
+        [] => Ok(Command::Volume(None)),
+        [percent] => volume(percent).map(|volume| Command::Volume(Some(volume))),
+        _ => Err(CommandError::Usage(VOLUME_USAGE)),
     }
 }
 
@@ -348,7 +345,7 @@ fn parse_config(words: &[&str]) -> CommandResult {
 }
 
 impl Command {
-    /// `!bot config` in any form: admins only, in a private message.
+    /// `!config` in any form: admins only, in a private message.
     pub fn is_config(&self) -> bool {
         matches!(
             self,
@@ -389,6 +386,13 @@ fn volume(text: &str) -> Result<Volume, CommandError> {
         .ok()
         .and_then(Volume::new)
         .ok_or(CommandError::Usage(VOLUME_USAGE))
+}
+
+/// Digits, maybe with a minus, so `0` and `-1` are told to be no position instead of
+/// being searched as a name.
+fn looks_like_number(text: &str) -> bool {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// A page or position, counted from 1.

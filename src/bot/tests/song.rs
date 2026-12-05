@@ -23,7 +23,7 @@ async fn add_while_playing_only_queues() {
 async fn add_while_paused_stays_paused() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.add(&["b.mp3"]).await;
     assert_eq!(h.paused(), Some("a"));
     assert!(h.control().paused);
@@ -34,7 +34,7 @@ async fn add_while_paused_stays_paused() {
 async fn add_missing_file_is_an_error_and_changes_nothing() {
     let mut h = Harness::new();
     assert_eq!(
-        h.add_outbox("!song add nope.mp3").await,
+        h.add_outbox("!play nope.mp3").await,
         on_channel("no such file in the music directory")
     );
     assert!(h.is_idle());
@@ -59,10 +59,10 @@ async fn finished_with_an_empty_queue_goes_idle_once_heard() {
     let id = h.current_id();
     h.finish_current();
     assert!(!h.is_idle());
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
     h.played(id);
     assert!(h.is_idle());
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
     assert_eq!(h.control().min_stream_id, 0);
 }
 
@@ -73,11 +73,11 @@ async fn current_is_the_heard_track_until_its_end_went_out() {
     let a = h.current_id();
     h.finish_current();
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
-    assert_eq!(h.send("!queue show"), reply("Now: a\nNext: b\n1. c"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: a\nNext: b\n1. c"));
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
-    assert_eq!(h.send("!queue show"), reply("Now: b\n1. c"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: b\n1. c"));
 }
 
 #[tokio::test]
@@ -86,10 +86,10 @@ async fn next_during_the_end_of_a_track_skips_only_that_end() {
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
     h.finish_current();
     let b = h.current_id();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.current_id(), b);
     assert_eq!(h.control().min_stream_id, b.0);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     assert_eq!(h.queued(), ["c"]);
 }
 
@@ -98,9 +98,9 @@ async fn next_after_the_last_decoded_track_stops() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
     h.finish_current();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert!(h.is_idle());
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
 }
 
 #[tokio::test]
@@ -112,15 +112,15 @@ async fn short_tracks_are_heard_in_order() {
     let b = h.current_id();
     h.finish_current();
     assert_eq!(h.playing(), Some("c"));
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
     assert_eq!(
-        h.send("!queue show"),
+        h.send("!queue"),
         reply("Now: a\nNext: b\nthe queue is empty")
     );
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     h.played(b);
-    assert_eq!(h.send("!song current"), reply("c (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -130,7 +130,7 @@ async fn clear_drops_the_end_of_a_decoded_track() {
     h.finish_current();
     assert_eq!(h.send("!queue clear"), None);
     assert!(h.is_idle());
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
 }
 
 #[tokio::test]
@@ -138,7 +138,7 @@ async fn stale_finished_is_ignored() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
     let old = h.current_id();
-    h.send("!song next");
+    h.send("!next");
     h.bot.finished(Ended {
         id: old,
         failure: None,
@@ -162,7 +162,7 @@ async fn ids_only_go_up() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
     let first = h.current_id();
-    h.send("!song next");
+    h.send("!next");
     assert!(h.current_id().0 > first.0);
 }
 
@@ -170,7 +170,7 @@ async fn ids_only_go_up() {
 async fn pause_holds_the_frames() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!pause"), None);
     assert_eq!(h.paused(), Some("a"));
     assert!(h.control().paused);
     assert!(!h.current_stop().is_stopped());
@@ -179,7 +179,7 @@ async fn pause_holds_the_frames() {
 #[tokio::test]
 async fn pause_when_idle_does_nothing() {
     let mut h = Harness::new();
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!pause"), None);
     assert!(h.is_idle());
     assert!(!h.control().paused);
 }
@@ -189,8 +189,8 @@ async fn resume_continues_the_paused_track() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
     let id = h.current_id();
-    h.send("!song pause");
-    assert_eq!(h.send("!song resume"), None);
+    h.send("!pause");
+    assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("a"));
     assert_eq!(h.current_id(), id);
     assert!(!h.control().paused);
@@ -199,10 +199,7 @@ async fn resume_continues_the_paused_track() {
 #[tokio::test]
 async fn resume_when_idle_with_an_empty_queue_is_an_error() {
     let mut h = Harness::new();
-    assert_eq!(
-        h.send("!song resume"),
-        Some("the queue is empty".to_string())
-    );
+    assert_eq!(h.send("!resume"), Some("the queue is empty".to_string()));
     assert!(h.is_idle());
 }
 
@@ -210,13 +207,10 @@ async fn resume_when_idle_with_an_empty_queue_is_an_error() {
 async fn finished_while_paused_waits_idle_and_stays_paused() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.finish_current();
     assert!(h.control().paused);
-    assert_eq!(
-        h.send("!song current"),
-        reply("a (local file, 0:00, paused)")
-    );
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00, paused)"));
     assert_eq!(h.queued(), ["b"]);
 }
 
@@ -224,9 +218,9 @@ async fn finished_while_paused_waits_idle_and_stays_paused() {
 async fn resume_after_finishing_while_paused_starts_the_queue() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.finish_current();
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("b"));
     assert!(!h.control().paused);
     assert_eq!(h.control().min_stream_id, 0);
@@ -236,20 +230,17 @@ async fn resume_after_finishing_while_paused_starts_the_queue() {
 async fn add_after_finishing_while_paused_keeps_the_pause() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.finish_current();
     h.add(&["b.mp3"]).await;
     assert!(h.control().paused);
     assert_eq!(h.playing(), None);
     assert_eq!(h.queued(), ["b"]);
-    assert_eq!(
-        h.send("!song current"),
-        reply("a (local file, 0:00, paused)")
-    );
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00, paused)"));
+    assert_eq!(h.send("!resume"), None);
     assert!(!h.control().paused);
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -258,16 +249,13 @@ async fn pause_holds_the_end_of_the_last_track() {
     h.add(&["a.mp3"]).await;
     let a = h.current_id();
     h.finish_current();
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!pause"), None);
     assert!(h.control().paused);
-    assert_eq!(
-        h.send("!song current"),
-        reply("a (local file, 0:00, paused)")
-    );
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00, paused)"));
     assert!(!h.bot.player.is_playing());
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!resume"), None);
     assert!(!h.control().paused);
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
     h.played(a);
     assert!(h.is_idle());
 }
@@ -280,7 +268,7 @@ async fn an_end_heard_before_the_end_of_decoding_does_not_get_stuck() {
     h.played(a);
     h.finish_current_id(a);
     assert!(h.is_idle());
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
 }
 
 #[tokio::test]
@@ -291,8 +279,8 @@ async fn an_end_heard_before_the_end_of_decoding_moves_on_to_the_next_song() {
     h.played(a);
     h.finish_current_id(a);
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
-    assert_eq!(h.send("!queue show"), reply("Now: b\nthe queue is empty"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: b\nthe queue is empty"));
 }
 
 #[tokio::test]
@@ -301,7 +289,7 @@ async fn next_cancels_the_track_and_drops_its_frames() {
     h.add(&["a.mp3", "b.mp3"]).await;
     let old_id = h.current_id();
     let old_stop = h.current_stop();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.playing(), Some("b"));
     assert!(old_stop.is_stopped());
     assert!(h.control().min_stream_id > old_id.0);
@@ -314,7 +302,7 @@ async fn next_with_an_empty_queue_stops() {
     h.add(&["a.mp3"]).await;
     let old_id = h.current_id();
     let old_stop = h.current_stop();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert!(h.is_idle());
     assert!(old_stop.is_stopped());
     assert!(h.control().min_stream_id > old_id.0);
@@ -324,8 +312,8 @@ async fn next_with_an_empty_queue_stops() {
 async fn next_while_paused_unpauses_for_the_next_track() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
-    h.send("!song pause");
-    h.send("!song next");
+    h.send("!pause");
+    h.send("!next");
     assert_eq!(h.playing(), Some("b"));
     assert!(!h.control().paused);
 }
@@ -337,10 +325,10 @@ async fn a_failed_track_is_heard_to_its_end_before_the_next() {
     let a = h.current_id();
     h.fail_current("playback failed");
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
     assert_eq!(h.control().min_stream_id, 0);
     h.played(a);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -348,8 +336,8 @@ async fn next_during_the_rest_of_a_failed_track_skips_only_the_rest() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
     h.fail_current("playback failed");
-    assert_eq!(h.send("!song next"), None);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     assert_eq!(h.queued(), ["c"]);
 }
 
@@ -364,7 +352,7 @@ async fn a_track_whose_thread_panicked_is_dropped_and_the_next_starts() {
         end_frame: false,
     });
     assert_eq!(h.playing(), Some("b"));
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     assert!(h.control().min_stream_id > a.0);
 }
 
@@ -373,17 +361,17 @@ async fn a_paused_track_whose_thread_panicked_leaves_the_queue_waiting() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
     let a = h.current_id();
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!pause"), None);
     h.bot.finished(Ended {
         id: a,
         failure: Some("playback failed".to_owned()),
         end_frame: false,
     });
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
     assert_eq!(h.queued(), ["b"]);
     assert!(h.control().min_stream_id > a.0);
     assert!(h.control().paused);
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("b"));
     assert!(!h.control().paused);
 }
@@ -395,10 +383,10 @@ async fn two_streams_heard_at_once_leave_nothing_waiting() {
     h.finish_current();
     let b = h.current_id();
     h.played(b);
-    assert_eq!(h.send("!song current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     h.finish_current_id(b);
     assert!(h.is_idle());
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
 }
 
 #[tokio::test]
@@ -410,7 +398,7 @@ async fn a_tail_and_the_next_heard_at_once_move_on_to_the_third() {
     h.played(b);
     h.finish_current_id(b);
     assert_eq!(h.playing(), Some("c"));
-    assert_eq!(h.send("!song current"), reply("c (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -418,7 +406,7 @@ async fn a_song_added_after_a_panicked_paused_track_waits_for_resume() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
     let a = h.current_id();
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!pause"), None);
     h.bot.finished(Ended {
         id: a,
         failure: Some("playback failed".to_owned()),
@@ -427,6 +415,6 @@ async fn a_song_added_after_a_panicked_paused_track_waits_for_resume() {
     h.add(&["b.mp3"]).await;
     assert_eq!(h.playing(), None);
     assert_eq!(h.queued(), ["b"]);
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("b"));
 }

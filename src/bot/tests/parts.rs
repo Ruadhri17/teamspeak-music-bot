@@ -40,7 +40,7 @@ case "$*" in
 esac
 "#;
 
-const SET: &str = "!song add https://soundcloud.com/lofi_girl/sets/chill-guitar";
+const SET: &str = "!play https://soundcloud.com/lofi_girl/sets/chill-guitar";
 
 fn release(h: &Harness, name: &str) {
     fs::write(h.scripts.as_ref().unwrap().path().join(name), "").unwrap();
@@ -95,7 +95,7 @@ async fn a_long_set_plays_before_it_is_read_to_the_end() {
 async fn a_command_after_a_set_waits_for_the_whole_set() {
     let mut h = Harness::with_yt_dlp(SCRIPT);
     assert_eq!(h.send(SET), None);
-    assert_eq!(h.send("!song add later"), None);
+    assert_eq!(h.send("!play later"), None);
     h.next_part().await;
     release(&h, "go");
     h.settle().await;
@@ -108,7 +108,7 @@ async fn a_command_after_a_set_waits_for_the_whole_set() {
 #[tokio::test]
 async fn a_set_after_a_slower_command_waits_for_it() {
     let mut h = Harness::with_yt_dlp(SCRIPT);
-    assert_eq!(h.send("!song add slow"), None);
+    assert_eq!(h.send("!play slow"), None);
     assert_eq!(h.send(SET), None);
     h.next_part().await;
     assert_eq!(h.playing(), None);
@@ -144,7 +144,7 @@ async fn a_part_of_a_cleared_set_is_dropped() {
     assert_eq!(h.send(SET), None);
     part_in_the_channel(&h).await;
     assert_eq!(h.send("!queue clear"), None);
-    assert_eq!(h.send("!song add later"), None);
+    assert_eq!(h.send("!play later"), None);
     settle_soon(&mut h).await;
     assert_eq!(h.playing(), Some("later"));
     assert!(h.queued().is_empty());

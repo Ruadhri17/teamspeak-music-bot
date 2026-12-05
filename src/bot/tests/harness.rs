@@ -185,7 +185,7 @@ impl Harness {
 
     pub async fn add(&mut self, names: &[&str]) {
         for name in names {
-            assert_eq!(self.send(&format!("!song add {name}")), None);
+            assert_eq!(self.send(&format!("!play {name}")), None);
         }
         self.settle().await;
     }

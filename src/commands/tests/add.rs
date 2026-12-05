@@ -26,7 +26,7 @@ fn add_link(link: &str) -> Command {
 #[test]
 fn phrase_without_flags() {
     assert_eq!(
-        ok("!song add daft punk one more time"),
+        ok("!play daft punk one more time"),
         add("daft punk one more time", None, SearchKind::Track)
     );
 }
@@ -34,7 +34,7 @@ fn phrase_without_flags() {
 #[test]
 fn link_becomes_a_link() {
     assert_eq!(
-        ok("!song add https://tidal.com/browse/track/123"),
+        ok("!play https://tidal.com/browse/track/123"),
         add_link("https://tidal.com/browse/track/123")
     );
 }
@@ -42,7 +42,7 @@ fn link_becomes_a_link() {
 #[test]
 fn schemeless_youtube_link_becomes_a_link() {
     assert_eq!(
-        ok("!song add youtu.be/5NV6Rdv1a3I"),
+        ok("!play youtu.be/5NV6Rdv1a3I"),
         add_link("https://youtu.be/5NV6Rdv1a3I")
     );
 }
@@ -50,7 +50,7 @@ fn schemeless_youtube_link_becomes_a_link() {
 #[test]
 fn ts3_url_tag_is_removed() {
     assert_eq!(
-        ok("!song add [URL]https://www.youtube.com/watch?v=5NV6Rdv1a3I[/URL]"),
+        ok("!play [URL]https://www.youtube.com/watch?v=5NV6Rdv1a3I[/URL]"),
         add_link("https://www.youtube.com/watch?v=5NV6Rdv1a3I")
     );
 }
@@ -58,7 +58,7 @@ fn ts3_url_tag_is_removed() {
 #[test]
 fn url_tag_is_case_insensitive() {
     assert_eq!(
-        ok("!song add [url]https://youtu.be/5NV6Rdv1a3I[/Url]"),
+        ok("!play [url]https://youtu.be/5NV6Rdv1a3I[/Url]"),
         add_link("https://youtu.be/5NV6Rdv1a3I")
     );
 }
@@ -66,7 +66,7 @@ fn url_tag_is_case_insensitive() {
 #[test]
 fn url_tag_with_value_gives_the_link_not_the_text() {
     assert_eq!(
-        ok("!song add [URL=https://youtu.be/5NV6Rdv1a3I]my favourite song[/URL]"),
+        ok("!play [URL=https://youtu.be/5NV6Rdv1a3I]my favourite song[/URL]"),
         add_link("https://youtu.be/5NV6Rdv1a3I")
     );
 }
@@ -74,16 +74,16 @@ fn url_tag_with_value_gives_the_link_not_the_text() {
 #[test]
 fn a_link_takes_no_flags() {
     for text in [
-        "!song add --source youtube https://youtu.be/5NV6Rdv1a3I",
-        "!song add --source youtube [URL]https://youtu.be/5NV6Rdv1a3I[/URL]",
-        "!song add --track https://youtu.be/5NV6Rdv1a3I",
-        "!song add --album https://www.youtube.com/playlist?list=PL1234567890",
-        "!song add --playlist youtu.be/5NV6Rdv1a3I",
-        "!song add --source local --track https://example.com/song",
-        "!song add --track [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL]",
-        "!song add https://youtu.be/5NV6Rdv1a3I --album",
-        "!song add [URL]https://youtu.be/5NV6Rdv1a3I[/URL] --playlist",
-        "!song add [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL] --source youtube",
+        "!play --source youtube https://youtu.be/5NV6Rdv1a3I",
+        "!play --source youtube [URL]https://youtu.be/5NV6Rdv1a3I[/URL]",
+        "!play --track https://youtu.be/5NV6Rdv1a3I",
+        "!play --album https://www.youtube.com/playlist?list=PL1234567890",
+        "!play --playlist youtu.be/5NV6Rdv1a3I",
+        "!play --source local --track https://example.com/song",
+        "!play --track [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL]",
+        "!play https://youtu.be/5NV6Rdv1a3I --album",
+        "!play [URL]https://youtu.be/5NV6Rdv1a3I[/URL] --playlist",
+        "!play [URL=https://youtu.be/5NV6Rdv1a3I]a song[/URL] --source youtube",
     ] {
         assert_eq!(err(text), CommandError::FlagsWithLink, "{text}");
     }
@@ -92,7 +92,7 @@ fn a_link_takes_no_flags() {
 #[test]
 fn a_path_after_the_local_source_is_not_a_link() {
     assert_eq!(
-        ok("!song add --source local albums/discovery/one.mp3"),
+        ok("!play --source local albums/discovery/one.mp3"),
         add(
             "albums/discovery/one.mp3",
             Some(SourceKind::Local),
@@ -104,7 +104,7 @@ fn a_path_after_the_local_source_is_not_a_link() {
 #[test]
 fn flags_still_work_with_a_phrase() {
     assert_eq!(
-        ok("!song add --source youtube --album random access memories"),
+        ok("!play --source youtube --album random access memories"),
         add(
             "random access memories",
             Some(SourceKind::Youtube),
@@ -116,7 +116,7 @@ fn flags_still_work_with_a_phrase() {
 #[test]
 fn id_keeps_its_case_inside_url_tag() {
     assert_eq!(
-        ok("!song add [URL]https://youtu.be/AbCdEfGhIjK[/URL]"),
+        ok("!play [URL]https://youtu.be/AbCdEfGhIjK[/URL]"),
         add_link("https://youtu.be/AbCdEfGhIjK")
     );
 }
@@ -124,15 +124,15 @@ fn id_keeps_its_case_inside_url_tag() {
 #[test]
 fn half_a_tag_is_left_alone() {
     assert_eq!(
-        ok("!song add [URL]lofi"),
+        ok("!play [URL]lofi"),
         add("[URL]lofi", None, SearchKind::Track)
     );
     assert_eq!(
-        ok("!song add lofi[/URL]"),
+        ok("!play lofi[/URL]"),
         add("lofi[/URL]", None, SearchKind::Track)
     );
     assert_eq!(
-        ok("!song add [URL=lofi[/URL]"),
+        ok("!play [URL=lofi[/URL]"),
         add("[URL=lofi[/URL]", None, SearchKind::Track)
     );
 }
@@ -140,24 +140,21 @@ fn half_a_tag_is_left_alone() {
 #[test]
 fn tag_in_the_middle_of_a_phrase_is_left_alone() {
     assert_eq!(
-        ok("!song add songs like [URL]x[/URL] please"),
+        ok("!play songs like [URL]x[/URL] please"),
         add("songs like [URL]x[/URL] please", None, SearchKind::Track)
     );
 }
 
 #[test]
 fn multi_byte_text_near_the_tag_does_not_panic() {
-    assert_eq!(ok("!song add żółć"), add("żółć", None, SearchKind::Track));
-    assert_eq!(
-        ok("!song add ąę[/URL"),
-        add("ąę[/URL", None, SearchKind::Track)
-    );
+    assert_eq!(ok("!play żółć"), add("żółć", None, SearchKind::Track));
+    assert_eq!(ok("!play ąę[/URL"), add("ąę[/URL", None, SearchKind::Track));
 }
 
 #[test]
 fn path_with_spaces_is_kept_whole() {
     assert_eq!(
-        ok("!song add /mnt/c/Users/Some User/a b.mp3"),
+        ok("!play /mnt/c/Users/Some User/a b.mp3"),
         add("/mnt/c/Users/Some User/a b.mp3", None, SearchKind::Track)
     );
 }
@@ -165,7 +162,7 @@ fn path_with_spaces_is_kept_whole() {
 #[test]
 fn source_flag() {
     assert_eq!(
-        ok("!song add --source youtube lofi"),
+        ok("!play --source youtube lofi"),
         add("lofi", Some(SourceKind::Youtube), SearchKind::Track)
     );
 }
@@ -180,7 +177,7 @@ fn every_source_name() {
         ("local", SourceKind::Local),
     ];
     for (name, kind) in names {
-        let command = ok(&format!("!song add --source {name} x"));
+        let command = ok(&format!("!play --source {name} x"));
         assert_eq!(command, add("x", Some(kind), SearchKind::Track));
     }
 }
@@ -188,17 +185,17 @@ fn every_source_name() {
 #[test]
 fn source_name_is_case_insensitive() {
     assert_eq!(
-        ok("!song add --source Tidal x"),
+        ok("!play --source Tidal x"),
         add("x", Some(SourceKind::Tidal), SearchKind::Track)
     );
 }
 
 #[test]
 fn every_kind_flag() {
-    assert_eq!(ok("!song add --track x"), add("x", None, SearchKind::Track));
-    assert_eq!(ok("!song add --album x"), add("x", None, SearchKind::Album));
+    assert_eq!(ok("!play --track x"), add("x", None, SearchKind::Track));
+    assert_eq!(ok("!play --album x"), add("x", None, SearchKind::Album));
     assert_eq!(
-        ok("!song add --playlist x"),
+        ok("!play --playlist x"),
         add("x", None, SearchKind::Playlist)
     );
 }
@@ -206,14 +203,14 @@ fn every_kind_flag() {
 #[test]
 fn flags_in_any_order() {
     let expected = add("discovery", Some(SourceKind::Tidal), SearchKind::Album);
-    assert_eq!(ok("!song add --album --source tidal discovery"), expected);
-    assert_eq!(ok("!song add --source tidal --album discovery"), expected);
+    assert_eq!(ok("!play --album --source tidal discovery"), expected);
+    assert_eq!(ok("!play --source tidal --album discovery"), expected);
 }
 
 #[test]
 fn flags_after_the_phrase_are_part_of_it() {
     assert_eq!(
-        ok("!song add daft punk --album"),
+        ok("!play daft punk --album"),
         add("daft punk --album", None, SearchKind::Track)
     );
 }
@@ -221,26 +218,26 @@ fn flags_after_the_phrase_are_part_of_it() {
 #[test]
 fn missing_query() {
     let usage = CommandError::Usage(
-        "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
+        "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
     );
-    assert_eq!(err("!song add"), usage);
-    assert_eq!(err("!song add --album"), usage);
-    assert_eq!(err("!song add --source tidal"), usage);
+    assert_eq!(err("!play"), usage);
+    assert_eq!(err("!play --album"), usage);
+    assert_eq!(err("!play --source tidal"), usage);
 }
 
 #[test]
 fn empty_url_tag_is_missing_query() {
     let usage = CommandError::Usage(
-        "!song add <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
+        "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>",
     );
-    assert_eq!(err("!song add [URL][/URL]"), usage);
-    assert_eq!(err("!song add [URL=]text[/URL]"), usage);
+    assert_eq!(err("!play [URL][/URL]"), usage);
+    assert_eq!(err("!play [URL=]text[/URL]"), usage);
 }
 
 #[test]
 fn source_without_value() {
     assert_eq!(
-        err("!song add --source"),
+        err("!play --source"),
         CommandError::MissingValue("--source")
     );
 }
@@ -248,7 +245,7 @@ fn source_without_value() {
 #[test]
 fn source_followed_by_flag_is_unknown_source() {
     assert_eq!(
-        err("!song add --source --album x"),
+        err("!play --source --album x"),
         CommandError::UnknownSource("--album".into())
     );
 }
@@ -256,7 +253,7 @@ fn source_followed_by_flag_is_unknown_source() {
 #[test]
 fn unknown_source() {
     assert_eq!(
-        err("!song add --source deezer x"),
+        err("!play --source deezer x"),
         CommandError::UnknownSource("deezer".into())
     );
 }
@@ -264,7 +261,7 @@ fn unknown_source() {
 #[test]
 fn unknown_flag() {
     assert_eq!(
-        err("!song add --sorce tidal x"),
+        err("!play --sorce tidal x"),
         CommandError::UnknownFlag("--sorce".into())
     );
 }
@@ -272,7 +269,7 @@ fn unknown_flag() {
 #[test]
 fn repeated_source() {
     assert_eq!(
-        err("!song add --source tidal --source youtube x"),
+        err("!play --source tidal --source youtube x"),
         CommandError::RepeatedFlag("--source")
     );
 }
@@ -280,11 +277,11 @@ fn repeated_source() {
 #[test]
 fn conflicting_kinds() {
     assert_eq!(
-        err("!song add --album --playlist x"),
+        err("!play --album --playlist x"),
         CommandError::ConflictingKinds
     );
     assert_eq!(
-        err("!song add --track --track x"),
+        err("!play --track --track x"),
         CommandError::ConflictingKinds
     );
 }
@@ -292,15 +289,11 @@ fn conflicting_kinds() {
 #[test]
 fn typed_words_in_errors_cannot_format_the_chat() {
     assert_eq!(
-        err("!song add --x[b] y").to_string(),
+        err("!play --x[b] y").to_string(),
         "unknown flag --x\\[b\\], try: --source, --track, --album, --playlist"
     );
     assert_eq!(
-        err("!song add --source [url]x y").to_string(),
+        err("!play --source [url]x y").to_string(),
         "unknown source \\[url\\]x, try: tidal, spotify, youtube, soundcloud, local"
-    );
-    assert_eq!(
-        err("!queue remove [b]").to_string(),
-        "\\[b\\] is not a positive number"
     );
 }

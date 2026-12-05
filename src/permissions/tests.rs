@@ -100,26 +100,26 @@ fn parse(text: &str) -> Command {
 }
 
 const CHANNEL_COMMANDS: [&str; 10] = [
-    "!song add abba",
-    "!song pause",
-    "!song resume",
-    "!song next",
-    "!song current",
-    "!bot volume",
-    "!bot volume 30",
-    "!queue show",
+    "!play abba",
+    "!pause",
+    "!resume",
+    "!next",
+    "!current",
+    "!volume",
+    "!volume 30",
+    "!queue",
     "!queue remove 1",
     "!queue clear",
 ];
 
 const CONFIG_COMMANDS: [&str; 4] = [
-    "!bot config list",
-    "!bot config get audio.bitrate",
-    "!bot config set audio.bitrate 96",
-    "!bot config reload",
+    "!config list",
+    "!config get audio.bitrate",
+    "!config set audio.bitrate 96",
+    "!config reload",
 ];
 
-const ANYWHERE_COMMANDS: [&str; 3] = ["!help", "!bot ping", "!bot summon"];
+const ANYWHERE_COMMANDS: [&str; 3] = ["!help", "!ping", "!summon"];
 
 #[test]
 fn user_in_the_bot_channel_controls_it() {
