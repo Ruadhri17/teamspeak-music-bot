@@ -26,8 +26,8 @@ Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The 
   - it has been **alone** in the channel for **1 minute**.
 
   Before leaving, it may play a **goodbye** sound. While the goodbye plays:
-  - adding or resuming a song cancels the return, the bot stays;
-  - `!next` or `!queue clear` skips the goodbye, the bot leaves at once;
+  - adding or resuming a song, `!queue jump`, or `!next` with songs in the queue cancels the return, the bot stays;
+  - `!next` with an empty queue or `!queue clear` skips the goodbye, the bot leaves at once;
   - dragging the bot to another channel cancels the return.
 
   When the bot arrives home, however it got there, **the queue is cleared**. If the bot is left playing music to an empty home channel, it stops after 1 minute.
@@ -59,7 +59,7 @@ Commands from other channels are rejected with a short message. `!help`, `!ping`
 | `!queue remove <from>..<to>` | Removes the songs from one number to the other, both included |
 | `!queue remove last` | Removes the last song in the queue |
 | `!queue remove <name>` | Removes the one song whose name contains these words and says which one |
-| `!queue jump <number>` | Plays the song with that number now and removes the songs before it |
+| `!queue jump <number>` | Skips to the song with that number and removes the songs before it |
 | `!queue clear` | Stops the current song and empties the whole queue |
 | `!summon` | *(private message)* Brings the bot from its home channel to yours |
 | `!volume [0-100]` | Shows the volume, or sets it for everything played |
@@ -166,7 +166,7 @@ Songs are shown as `artist - track` when YouTube names the artist, which it does
 
 ### `!queue [page]`
 
-Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue 2` shows the second page. In the last seconds of a song, the next one is shown as `Next:` without a number: it is already being prepared, so `!queue remove` does not reach it, `!next` skips to it, `!queue jump` skips it.
+Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue 2` shows the second page. In the last seconds of a song, the next one is shown as `Next:` without a number: it is already being prepared, so `!queue remove` does not reach it, `!next` skips to it, `!queue jump` skips it. When it appears, every number below it goes down by one: check `!queue` again before removing or jumping in the last seconds of a song.
 
 ### `!queue remove <number>` / `<from>..<to>` / `last` / `<name>`
 
@@ -178,7 +178,7 @@ To skip the song that is playing now, use `!next`. Removing by name does not rea
 
 ### `!queue jump <number>`
 
-Plays the song with the given number, as shown by `!queue`, at once. The song playing now stops, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
+Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube or SoundCloud starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
 
 ### `!queue clear`
 
