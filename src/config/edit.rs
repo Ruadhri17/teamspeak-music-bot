@@ -1,4 +1,4 @@
-//! `!bot config set`: one key of the config file changed in its text with `toml_edit`, so the
+//! `!config set`: one key of the config file changed in its text with `toml_edit`, so the
 //! comments, the order and the layout of the file stay as the admin wrote them.
 
 use toml_edit::{DocumentMut, Item, Table, TableLike, TomlError, Value};

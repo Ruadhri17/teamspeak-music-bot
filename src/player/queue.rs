@@ -17,7 +17,7 @@ pub(super) struct Queue {
 #[error("the queue is full ({0} songs)")]
 pub(crate) struct QueueFull(pub(crate) NonZeroUsize);
 
-/// One page of `!queue show`.
+/// One page of `!queue`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Page<'a> {
     pub(crate) number: NonZeroUsize,
@@ -59,7 +59,7 @@ impl Queue {
         self.tracks.pop_front()
     }
 
-    /// `position` as shown by `!queue show`. `None` when there is no such position.
+    /// `position` as shown by `!queue`. `None` when there is no such position.
     pub(super) fn remove(&mut self, position: NonZeroUsize) -> Option<TrackRef> {
         self.tracks.remove(position.get() - 1)
     }

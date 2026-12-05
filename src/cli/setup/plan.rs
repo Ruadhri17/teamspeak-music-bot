@@ -380,7 +380,7 @@ pub fn config_file(template: &str) -> String {
 
 /// The systemd unit. Restarts after a kick, gives up when every start fails (a ban).
 /// The bot may write only the state directory and the config directory, the second for
-/// `!bot config set`.
+/// `!config set`.
 pub fn unit_file() -> String {
     format!(
         "\
@@ -397,7 +397,7 @@ StartLimitBurst=5
 User={SERVICE}
 Group={SERVICE}
 ExecStart={BIN} --config {CONFIG_FILE} run
-# `systemctl reload tsmusic` reads the config again, like `!bot config reload`.
+# `systemctl reload tsmusic` reads the config again, like `!config reload`.
 ExecReload=/bin/kill -HUP $MAINPID
 # Each track decodes on a new thread, and glibc keeps the freed frames in an arena per
 # thread: with two arenas the bot stays near 15 MB instead of 35-40 MB after song changes.

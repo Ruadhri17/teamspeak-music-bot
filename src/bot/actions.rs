@@ -6,8 +6,8 @@
 //! sound ended:
 //! - played to its end: the rest runs
 //! - played to its end after a welcome or `on_connect`: the waiting tracks start
-//! - stopped by music (`!song add`, `!song resume`): the goodbye is over, the bot stays
-//! - stopped by a command with nothing to play after it (`!song next`, `!queue clear`):
+//! - stopped by music (`!play`, `!resume`): the goodbye is over, the bot stays
+//! - stopped by a command with nothing to play after it (`!next`, `!queue clear`):
 //!   the sound is skipped, the rest runs, so the bot still leaves
 //! - the bot moved, or another event's sound: the rest is dropped
 
@@ -261,7 +261,7 @@ impl Bot {
         self.run_rest(trigger);
     }
 
-    /// Music wanted during a goodbye (`!song add`, `!song resume`) ends it: the bot stays,
+    /// Music wanted during a goodbye (`!play`, `!resume`) ends it: the bot stays,
     /// the rest is dropped and the queue starts. Without tracks to play the goodbye goes
     /// on, or the bot would stay away from home with nothing to do.
     /// A welcome is not ended, the music waits for it.

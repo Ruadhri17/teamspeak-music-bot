@@ -3,7 +3,7 @@
 //! as they were, so the running config always says what the bot does.
 //!
 //! Works on the config as a TOML tree: `reload` compares two trees key by key, `get` and
-//! `list` show the values as TOML for `!bot config`.
+//! `list` show the values as TOML for `!config`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,7 +23,7 @@ pub enum Apply {
 /// Who may change a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
-    /// The file, and admins with `!bot config set`.
+    /// The file, and admins with `!config set`.
     Chat,
     /// Only the file: the key names a file or a program, which an admin on the chat should
     /// not be able to point anywhere on the server.

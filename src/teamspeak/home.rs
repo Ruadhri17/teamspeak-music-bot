@@ -1,4 +1,4 @@
-//! The bot's home channel and the decision for `!bot summon`.
+//! The bot's home channel and the decision for `!summon`.
 //!
 //! Works on plain channel IDs and names, so it is tested without a server.
 

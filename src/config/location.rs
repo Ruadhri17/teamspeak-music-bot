@@ -16,7 +16,7 @@ use crate::secrets::file::{FileError, write_atomic};
 /// The mode of a config file the bot writes: the owner and its group read it.
 const CONFIG_MODE: u32 = 0o640;
 
-/// Why `!bot config set` changed nothing. Shown on the chat to an admin.
+/// Why `!config set` changed nothing. Shown on the chat to an admin.
 #[derive(Debug, thiserror::Error)]
 pub enum SetError {
     #[error("there is no key {0}")]
@@ -105,7 +105,7 @@ impl ConfigLocation {
         self.parse(&self.read()?)
     }
 
-    /// `!bot config set`: the file read again with `key` set to `value` and checked like a
+    /// `!config set`: the file read again with `key` set to `value` and checked like a
     /// load, the new text for `save` and its config. `key` may be one level inside a value,
     /// like `events.on_idle.move_to.channel`. Keys of `Change::FileOnly` are refused. When
     /// no reading of `value` (see `edit::values`) fits, the error is the first that is not

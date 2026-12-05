@@ -14,7 +14,7 @@ use crate::{
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
 };
 
-/// The longest title in `!queue show`: 15 entries of this length fit in one message.
+/// The longest title in `!queue`: 15 entries of this length fit in one message.
 const QUEUE_TITLE_LEN: usize = 50;
 
 impl Bot {
@@ -119,7 +119,7 @@ impl Bot {
         }
     }
 
-    /// `!song current`. Always replies (informational command). The position counts the
+    /// `!current`. Always replies (informational command). The position counts the
     /// frames the client sent, so it is what the channel has heard.
     fn current(&self) -> String {
         let Some(current) = self.player.current() else {
@@ -139,7 +139,7 @@ impl Bot {
         name + &details
     }
 
-    /// `!queue show [page]`. Always replies (informational command), in one message.
+    /// `!queue [page]`. Always replies (informational command), in one message.
     /// Every line gets an equal share of the message and titles are cut to it, counted in
     /// bytes: a title in Korean or with emoji takes 3-4 bytes a character, and a page that
     /// did not fit would hide its last entries, which no other page shows.
@@ -180,7 +180,7 @@ impl Bot {
     }
 
     /// `!queue clear`. Empties the queue, stops the current track and cancels the lookups
-    /// of `!song add` that have not finished yet.
+    /// of `!play` that have not finished yet.
     pub(super) fn queue_clear(&mut self) {
         self.lookups.abort_all();
         self.pending.clear();

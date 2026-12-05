@@ -17,7 +17,7 @@ pub enum TeamspeakRequest {
         to: ReplyTo,
         text: String,
     },
-    /// `!bot summon`: move to the sender's channel if the bot is at home, or always for an admin.
+    /// `!summon`: move to the sender's channel if the bot is at home, or always for an admin.
     Summon {
         sender_id: u16,
         reply_to: ReplyTo,

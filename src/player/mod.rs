@@ -88,7 +88,7 @@ pub struct Enqueued {
     pub full: Option<QueueFull>,
 }
 
-/// The track that plays now, for `!song current` and `!queue show`.
+/// The track that plays now, for `!current` and `!queue`.
 #[derive(Debug, Clone, Copy)]
 pub struct Current<'a> {
     pub track: &'a TrackRef,

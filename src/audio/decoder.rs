@@ -69,7 +69,7 @@ impl Decoder {
             // Written on a separate thread, otherwise the stdin and stdout pipes can deadlock.
             std::thread::spawn(move || {
                 match io::copy(&mut stream, &mut stdin) {
-                    // Normal when ffmpeg exits early: killed (`!song next`) or failed on bad input.
+                    // Normal when ffmpeg exits early: killed (`!next`) or failed on bad input.
                     Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
                     result => result.map(drop),
                 }

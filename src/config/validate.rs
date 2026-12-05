@@ -10,7 +10,7 @@ use super::{
     TeamspeakConfig, Trigger, Volume, duration::format as format_duration,
 };
 
-/// A page of `!queue show` is one chat message, more entries would leave each title only
+/// A page of `!queue` is one chat message, more entries would leave each title only
 /// a few characters.
 const MAX_PAGE_SIZE: usize = 30;
 
@@ -160,7 +160,7 @@ use fields;
 /// `song_start` is `on_song_start`: the only event with a song for its placeholders,
 /// and the only one without a sound, its song already plays.
 /// An empty `description` is valid, it clears the description. `set_volume` has the limit
-/// of `!bot volume`.
+/// of `!volume`.
 fn event(
     event: &Event,
     fields: EventFields,
