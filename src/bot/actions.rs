@@ -6,7 +6,8 @@
 //! sound ended:
 //! - played to its end: the rest runs
 //! - played to its end after a welcome or `on_connect`: the waiting tracks start
-//! - stopped by music (`!play`, `!resume`): the goodbye is over, the bot stays
+//! - stopped by music (`!play`, `!resume`, `!queue jump`, `!next` with songs waiting): the
+//!   goodbye is over, the bot stays
 //! - stopped by a command with nothing to play after it (`!next`, `!queue clear`):
 //!   the sound is skipped, the rest runs, so the bot still leaves
 //! - the bot moved, or another event's sound: the rest is dropped
