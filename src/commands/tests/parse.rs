@@ -16,79 +16,79 @@ fn normal_chat_is_not_a_command() {
 }
 
 #[test]
-fn other_prefixes_are_ignored() {
+fn words_far_from_every_command_are_ignored() {
     for text in [
-        "!play x",
         "!stop",
-        "!skip",
         "!list",
-        "!next",
         "!vol 50",
+        "!song add x",
+        "!bot summon",
         "!so",
-        "!b",
         "!",
-        "song add x",
-        "sond add x",
+        "play x",
+        "plya x",
     ] {
         assert_eq!(Command::parse(text), None, "{text}");
     }
 }
 
 #[test]
-fn prefix_with_a_typo_gets_a_suggestion() {
+fn command_with_a_typo_gets_a_suggestion() {
     let cases = [
-        ("!sond add x", "!song"),
-        ("!son", "!song"),
-        ("!songs add x", "!song"),
-        ("!snog", "!song"),
-        ("!Song add x", "!song"),
-        ("!SONG", "!song"),
-        ("!qeue show", "!queue"),
-        ("!queu", "!queue"),
-        ("!bto summon", "!bot"),
-        ("!boot", "!bot"),
+        ("!paly x", "!play"),
+        ("!pla", "!play"),
+        ("!plays x", "!play"),
+        ("!Play x", "!play"),
+        ("!PAUSE", "!pause"),
+        ("!qeue", "!queue"),
+        ("!queu remove 1", "!queue"),
+        ("!sumon", "!summon"),
+        ("!curent", "!current"),
+        ("!volme 30", "!volume"),
+        ("!confg list", "!config"),
     ];
-    for (text, prefix) in cases {
-        assert_eq!(err(text), CommandError::DidYouMean(prefix), "{text}");
+    for (text, command) in cases {
+        assert_eq!(err(text), CommandError::DidYouMean(command), "{text}");
     }
 }
 
 #[test]
 fn suggestion_never_repeats_the_typed_text() {
-    let message = err("!sond add <script>").to_string();
-    assert_eq!(message, "unknown command, did you mean !song?");
+    let message = err("!paly <script>").to_string();
+    assert_eq!(message, "unknown command, did you mean !play?");
 }
 
 #[test]
 fn multi_byte_typo_counts_as_one_character() {
-    assert_eq!(err("!sóng"), CommandError::DidYouMean("!song"));
-    assert_eq!(Command::parse("!sóńg"), None);
+    assert_eq!(err("!pląy"), CommandError::DidYouMean("!play"));
+    assert_eq!(Command::parse("!płąy"), None);
 }
 
 #[test]
-fn prefix_must_be_the_first_word() {
-    assert_eq!(Command::parse("play it !song add x"), None);
+fn command_must_be_the_first_word() {
+    assert_eq!(Command::parse("play it !play x"), None);
 }
 
 #[test]
 fn extra_whitespace_is_ignored() {
-    assert_eq!(ok("  !song   pause  "), Command::Pause);
-    assert_eq!(ok("!song\tnext"), Command::Next);
+    assert_eq!(ok("  !pause  "), Command::Pause);
+    assert_eq!(ok("\t!next"), Command::Next);
 }
 
 #[test]
 fn error_messages_are_ascii_and_short() {
     let errors = [
-        err("!song dance"),
-        err("!song add"),
-        err("!song add --sorce tidal x"),
-        err("!song add --source"),
-        err("!song add --source tidal --source youtube x"),
-        err("!song add --album --playlist x"),
-        err("!song add --source deezer x"),
-        err("!song add --album https://youtu.be/5NV6Rdv1a3I"),
-        err("!queue remove abc"),
-        err("!sond add x"),
+        err("!pause now"),
+        err("!play"),
+        err("!play --sorce tidal x"),
+        err("!play --source"),
+        err("!play --source tidal --source youtube x"),
+        err("!play --album --playlist x"),
+        err("!play --source deezer x"),
+        err("!play --album https://youtu.be/5NV6Rdv1a3I"),
+        err("!queue remove 0"),
+        err("!queue shuffle"),
+        err("!paly x"),
     ];
     for error in errors {
         let message = error.to_string();

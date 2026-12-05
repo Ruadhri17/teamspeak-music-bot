@@ -41,7 +41,7 @@ impl Bot {
     fn execute(&mut self, command: Command, reply_to: ReplyTo, author: &Author) -> Option<String> {
         // The settings show paths and the like, not for everyone in the channel.
         if command.is_config() && reply_to == ReplyTo::Channel {
-            return Some("send !bot config to me in a private message".to_string());
+            return Some("send !config to me in a private message".to_string());
         }
         match command {
             Command::Add {
@@ -107,12 +107,12 @@ impl Bot {
             }
             // The answers come when the file is read and checked, see `reload_done`.
             Command::ConfigSet { key, value } => {
-                let label = format!("!bot config set {key} by {}", author.name);
+                let label = format!("!config set {key} by {}", author.name);
                 self.start_set(label, reply_to, key, value);
                 None
             }
             Command::ConfigReload => {
-                let label = format!("!bot config reload by {}", author.name);
+                let label = format!("!config reload by {}", author.name);
                 self.start_reload(label, Some(reply_to));
                 None
             }

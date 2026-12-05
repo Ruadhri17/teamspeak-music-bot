@@ -31,7 +31,7 @@ fn with_max_len(max_len: usize) -> Harness {
 #[tokio::test]
 async fn playlist_adds_every_song_in_order_and_says_so() {
     let mut h = harness();
-    let outbox = h.add_outbox(&format!("!song add {LINK}PLthree")).await;
+    let outbox = h.add_outbox(&format!("!play {LINK}PLthree")).await;
     assert_eq!(outbox, on_channel("added 3 songs from Three"));
     assert_eq!(h.playing(), Some("one"));
     assert_eq!(h.queued(), ["two", "three"]);
@@ -40,14 +40,14 @@ async fn playlist_adds_every_song_in_order_and_says_so() {
 #[tokio::test]
 async fn one_song_playlist_says_song() {
     let mut h = harness();
-    let outbox = h.add_outbox(&format!("!song add {LINK}PLone")).await;
+    let outbox = h.add_outbox(&format!("!play {LINK}PLone")).await;
     assert_eq!(outbox, on_channel("added 1 song from One"));
 }
 
 #[tokio::test]
 async fn playlist_over_the_limit_says_how_much_was_added() {
     let mut h = harness();
-    let outbox = h.add_outbox(&format!("!song add {LINK}PLbig")).await;
+    let outbox = h.add_outbox(&format!("!play {LINK}PLbig")).await;
     assert_eq!(outbox, on_channel("added 3 of 10 songs from Big"));
     assert_eq!(h.queued(), ["two", "three"]);
 }
@@ -55,7 +55,7 @@ async fn playlist_over_the_limit_says_how_much_was_added() {
 #[tokio::test]
 async fn full_queue_in_the_middle_of_a_playlist() {
     let mut h = with_max_len(1);
-    let outbox = h.add_outbox(&format!("!song add {LINK}PLthree")).await;
+    let outbox = h.add_outbox(&format!("!play {LINK}PLthree")).await;
     assert_eq!(
         outbox,
         on_channel("the queue is full (1 songs), added 2 of 3 songs from Three")
@@ -67,9 +67,9 @@ async fn full_queue_in_the_middle_of_a_playlist() {
 #[tokio::test]
 async fn full_queue_before_a_playlist() {
     let mut h = with_max_len(1);
-    assert!(h.add_outbox("!song add first").await.is_empty());
-    assert!(h.add_outbox("!song add second").await.is_empty());
-    let reply = h.send(&format!("!song add {LINK}PLthree"));
+    assert!(h.add_outbox("!play first").await.is_empty());
+    assert!(h.add_outbox("!play second").await.is_empty());
+    let reply = h.send(&format!("!play {LINK}PLthree"));
     assert_eq!(reply.as_deref(), Some("the queue is full (1 songs)"));
     assert!(h.bot.pending.is_empty());
     assert_eq!(h.playing(), Some("first"));
@@ -79,20 +79,20 @@ async fn full_queue_before_a_playlist() {
 #[tokio::test]
 async fn a_full_queue_takes_songs_again_after_a_removal() {
     let mut h = with_max_len(1);
-    assert!(h.add_outbox("!song add first").await.is_empty());
-    assert!(h.add_outbox("!song add second").await.is_empty());
-    assert!(h.send("!song add third").is_some());
+    assert!(h.add_outbox("!play first").await.is_empty());
+    assert!(h.add_outbox("!play second").await.is_empty());
+    assert!(h.send("!play third").is_some());
     assert_eq!(h.send("!queue remove last"), None);
-    assert!(h.add_outbox("!song add third").await.is_empty());
+    assert!(h.add_outbox("!play third").await.is_empty());
     assert_eq!(h.queued(), ["third"]);
 }
 
 #[tokio::test]
 async fn songs_still_looked_up_may_fill_the_queue_later() {
     let mut h = with_max_len(1);
-    assert!(h.add_outbox("!song add first").await.is_empty());
-    assert_eq!(h.send("!song add second"), None);
-    assert_eq!(h.send("!song add third"), None);
+    assert!(h.add_outbox("!play first").await.is_empty());
+    assert_eq!(h.send("!play second"), None);
+    assert_eq!(h.send("!play third"), None);
     h.settle().await;
     assert_eq!(h.outbox(), on_channel("the queue is full (1 songs)"));
     assert_eq!(h.queued(), ["second"]);
@@ -101,14 +101,14 @@ async fn songs_still_looked_up_may_fill_the_queue_later() {
 #[tokio::test]
 async fn single_video_is_silent() {
     let mut h = harness();
-    assert!(h.add_outbox("!song add get lucky").await.is_empty());
+    assert!(h.add_outbox("!play get lucky").await.is_empty());
     assert_eq!(h.playing(), Some("get lucky"));
 }
 
 #[tokio::test]
 async fn playlist_title_cannot_format_the_chat() {
     let mut h = harness();
-    let outbox = h.add_outbox(&format!("!song add {LINK}PLbbcode")).await;
+    let outbox = h.add_outbox(&format!("!play {LINK}PLbbcode")).await;
     assert_eq!(outbox, on_channel("added 1 song from \\[b\\]x"));
 }
 
@@ -116,7 +116,7 @@ async fn playlist_title_cannot_format_the_chat() {
 async fn playlist_summary_goes_to_the_sender() {
     let mut h = harness();
     let sender = ReplyTo::Client(7);
-    let text = format!("!song add {LINK}PLone");
+    let text = format!("!play {LINK}PLone");
     assert_eq!(h.send_from(sender, &text), None);
     h.settle().await;
     assert_eq!(h.outbox(), [(sender, "added 1 song from One".to_owned())]);

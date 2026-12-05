@@ -53,8 +53,8 @@ pub(super) fn is_running(pid: &str) -> bool {
 async fn commands_answer_while_a_lookup_runs() {
     let mut h = harness();
     let start = Instant::now();
-    assert_eq!(h.send("!song add slow"), None);
-    assert!(h.send("!queue show").is_some());
+    assert_eq!(h.send("!play slow"), None);
+    assert!(h.send("!queue").is_some());
     assert!(start.elapsed() < Duration::from_millis(500));
     assert!(h.is_idle());
 
@@ -66,10 +66,10 @@ async fn commands_answer_while_a_lookup_runs() {
 async fn track_end_during_a_lookup_starts_the_next_track() {
     let mut h = harness();
     for name in ["a.mp3", "b.mp3"] {
-        assert_eq!(h.send(&format!("!song add --source local {name}")), None);
+        assert_eq!(h.send(&format!("!play --source local {name}")), None);
     }
     h.settle().await;
-    assert_eq!(h.send("!song add slow"), None);
+    assert_eq!(h.send("!play slow"), None);
 
     h.finish_current();
     assert_eq!(h.playing(), Some("b"));
@@ -82,8 +82,8 @@ async fn track_end_during_a_lookup_starts_the_next_track() {
 #[tokio::test]
 async fn tracks_keep_the_order_of_the_commands() {
     let mut h = harness();
-    assert_eq!(h.send("!song add slow one"), None);
-    assert_eq!(h.send("!song add fast"), None);
+    assert_eq!(h.send("!play slow one"), None);
+    assert_eq!(h.send("!play fast"), None);
 
     h.next_lookup().await;
     assert!(h.is_idle());
@@ -97,8 +97,8 @@ async fn tracks_keep_the_order_of_the_commands() {
 #[tokio::test]
 async fn failed_lookup_does_not_hold_back_the_next_one() {
     let mut h = harness();
-    assert_eq!(h.send("!song add fail"), None);
-    assert_eq!(h.send("!song add fast"), None);
+    assert_eq!(h.send("!play fail"), None);
+    assert_eq!(h.send("!play fast"), None);
     h.settle().await;
 
     assert_eq!(h.playing(), Some("fast"));
@@ -111,7 +111,7 @@ async fn failed_lookup_does_not_hold_back_the_next_one() {
 async fn lookup_error_goes_to_the_sender() {
     let mut h = harness();
     let sender = ReplyTo::Client(7);
-    assert_eq!(h.send_from(sender, "!song add fail"), None);
+    assert_eq!(h.send_from(sender, "!play fail"), None);
     h.settle().await;
 
     let outbox = h.outbox();
@@ -123,7 +123,7 @@ async fn lookup_error_goes_to_the_sender() {
 #[tokio::test]
 async fn queue_clear_cancels_lookups_and_kills_yt_dlp() {
     let mut h = harness();
-    assert_eq!(h.send("!song add hang"), None);
+    assert_eq!(h.send("!play hang"), None);
     let pid_file = h.scripts.as_ref().unwrap().path().join("hang.pid");
     let pid = wait_for(&pid_file).await;
     assert!(is_running(&pid));
@@ -163,7 +163,7 @@ async fn most_at_once(parallel: usize) -> usize {
         config.sources.max_parallel_lookups = parallel.try_into().unwrap();
     });
     for name in ["one", "two", "three", "four"] {
-        assert_eq!(h.send(&format!("!song add {name}")), None);
+        assert_eq!(h.send(&format!("!play {name}")), None);
     }
     h.settle().await;
     assert_eq!(h.playing(), Some("one"));
@@ -196,7 +196,7 @@ fn local_by_default() -> Harness {
 async fn a_youtube_link_plays_from_youtube_whatever_the_default() {
     let mut h = local_by_default();
     let outbox = h
-        .add_outbox("!song add https://www.youtube.com/watch?v=aaaaaaaaaaa")
+        .add_outbox("!play https://www.youtube.com/watch?v=aaaaaaaaaaa")
         .await;
     assert!(outbox.is_empty(), "{outbox:?}");
     assert!(h.playing().is_some());
@@ -205,7 +205,7 @@ async fn a_youtube_link_plays_from_youtube_whatever_the_default() {
 #[tokio::test]
 async fn a_youtube_link_without_a_scheme_plays_from_youtube_too() {
     let mut h = local_by_default();
-    let outbox = h.add_outbox("!song add youtu.be/aaaaaaaaaaa").await;
+    let outbox = h.add_outbox("!play youtu.be/aaaaaaaaaaa").await;
     assert!(outbox.is_empty(), "{outbox:?}");
     assert!(h.playing().is_some());
 }
@@ -213,7 +213,7 @@ async fn a_youtube_link_without_a_scheme_plays_from_youtube_too() {
 #[tokio::test]
 async fn a_phrase_still_goes_to_the_default_source() {
     let mut h = local_by_default();
-    let outbox = h.add_outbox("!song add a.mp3").await;
+    let outbox = h.add_outbox("!play a.mp3").await;
     assert!(outbox.is_empty(), "{outbox:?}");
     assert_eq!(h.playing(), Some("a"));
 }
@@ -222,7 +222,7 @@ async fn a_phrase_still_goes_to_the_default_source() {
 async fn a_link_with_a_flag_is_refused_before_a_lookup() {
     let mut h = local_by_default();
     assert_eq!(
-        h.send("!song add --source local https://www.youtube.com/watch?v=aaaaaaaaaaa"),
+        h.send("!play --source local https://www.youtube.com/watch?v=aaaaaaaaaaa"),
         reply("flags are only for search phrases, add a link without them")
     );
     assert!(h.bot.pending.is_empty());
@@ -231,10 +231,7 @@ async fn a_link_with_a_flag_is_refused_before_a_lookup() {
 #[tokio::test]
 async fn the_local_source_has_no_albums_or_playlists() {
     let mut h = local_by_default();
-    for text in [
-        "!song add --album abba gold",
-        "!song add --playlist summer hits",
-    ] {
+    for text in ["!play --album abba gold", "!play --playlist summer hits"] {
         assert_eq!(
             h.add_outbox(text).await,
             on_channel("the local source has no albums or playlists yet"),
@@ -247,7 +244,7 @@ async fn the_local_source_has_no_albums_or_playlists() {
 #[tokio::test]
 async fn a_link_from_an_unknown_service_goes_to_the_default_source() {
     let mut h = local_by_default();
-    let outbox = h.add_outbox("!song add https://example.com/song").await;
+    let outbox = h.add_outbox("!play https://example.com/song").await;
     assert_eq!(
         outbox,
         on_channel("the local source takes a path, not a link")
@@ -266,11 +263,11 @@ esac
 async fn an_album_search_adds_the_album() {
     let mut h = Harness::with_yt_dlp(ALBUM);
     assert_eq!(
-        h.add_outbox("!song add --album discovery").await,
+        h.add_outbox("!play --album discovery").await,
         on_channel("added 2 songs from Discovery")
     );
     assert_eq!(
-        h.send("!song current").as_deref(),
+        h.send("!current").as_deref(),
         Some("Daft Punk - One More Time (YouTube, 0:00)")
     );
     assert_eq!(h.queued().len(), 1);

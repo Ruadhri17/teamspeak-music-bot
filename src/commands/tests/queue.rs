@@ -7,77 +7,70 @@ fn n(value: usize) -> NonZeroUsize {
     NonZeroUsize::new(value).unwrap()
 }
 
-#[test]
-fn show_defaults_to_first_page() {
-    assert_eq!(ok("!queue show"), Command::QueueShow { page: n(1) });
+fn remove(position: QueuePosition) -> Command {
+    Command::QueueRemove { position }
 }
 
 #[test]
-fn show_and_display_are_aliases() {
-    assert_eq!(ok("!queue show 3"), Command::QueueShow { page: n(3) });
-    assert_eq!(ok("!queue display 3"), Command::QueueShow { page: n(3) });
+fn bare_queue_shows_the_first_page() {
+    assert_eq!(ok("!queue"), Command::QueueShow { page: n(1) });
 }
 
 #[test]
-fn show_rejects_bad_pages() {
-    assert_eq!(
-        err("!queue show 0"),
-        CommandError::InvalidNumber("0".into())
-    );
-    assert_eq!(
-        err("!queue show -1"),
-        CommandError::InvalidNumber("-1".into())
-    );
-    assert_eq!(
-        err("!queue show two"),
-        CommandError::InvalidNumber("two".into())
-    );
-    assert_eq!(
-        err("!queue show 1 2"),
-        CommandError::Usage("!queue show|display [page]")
-    );
+fn a_number_is_a_page() {
+    assert_eq!(ok("!queue 3"), Command::QueueShow { page: n(3) });
 }
 
 #[test]
-fn remove() {
-    assert_eq!(
-        ok("!queue remove 5"),
-        Command::QueueRemove {
-            position: QueuePosition::Number(n(5))
-        }
-    );
+fn bad_pages_are_refused() {
+    assert_eq!(err("!queue 0"), CommandError::InvalidNumber("0".into()));
+    assert_eq!(err("!queue -1"), CommandError::InvalidNumber("-1".into()));
+    assert_eq!(err("!queue 1 2"), CommandError::Usage("!queue [page]"));
+}
+
+#[test]
+fn remove_by_number() {
+    assert_eq!(ok("!queue remove 5"), remove(QueuePosition::Number(n(5))));
 }
 
 #[test]
 fn remove_last() {
+    assert_eq!(ok("!queue remove last"), remove(QueuePosition::Last));
+}
+
+#[test]
+fn remove_by_name_keeps_the_words() {
     assert_eq!(
-        ok("!queue remove last"),
-        Command::QueueRemove {
-            position: QueuePosition::Last
-        }
+        ok("!queue remove  get   lucky"),
+        remove(QueuePosition::Name("get lucky".into()))
+    );
+    assert_eq!(
+        ok("!queue remove 3 doors down"),
+        remove(QueuePosition::Name("3 doors down".into()))
+    );
+    assert_eq!(
+        ok("!queue remove last christmas"),
+        remove(QueuePosition::Name("last christmas".into()))
     );
 }
 
 #[test]
-fn remove_takes_a_number_or_last() {
-    assert_eq!(
-        err("!queue remove first"),
-        CommandError::InvalidNumber("first".into())
-    );
-    assert_eq!(
-        err("!queue remove last 2"),
-        CommandError::Usage("!queue remove <number>|last")
-    );
-}
-
-#[test]
-fn remove_needs_one_number() {
-    let usage = CommandError::Usage("!queue remove <number>|last");
-    assert_eq!(err("!queue remove"), usage);
-    assert_eq!(err("!queue remove 1 2"), usage);
+fn a_number_that_is_no_position_is_refused() {
     assert_eq!(
         err("!queue remove 0"),
         CommandError::InvalidNumber("0".into())
+    );
+    assert_eq!(
+        err("!queue remove -2"),
+        CommandError::InvalidNumber("-2".into())
+    );
+}
+
+#[test]
+fn remove_needs_something_to_remove() {
+    assert_eq!(
+        err("!queue remove"),
+        CommandError::Usage("!queue remove <number>|last|<name>")
     );
 }
 
@@ -88,8 +81,11 @@ fn clear() {
 
 #[test]
 fn unknown_queue_command() {
-    assert_eq!(
-        err("!queue shuffle"),
-        CommandError::UnknownCommand("!queue show|remove|clear|help")
-    );
+    for text in ["!queue shuffle", "!queue show", "!queue clear all"] {
+        assert_eq!(
+            err(text),
+            CommandError::UnknownCommand("!queue [page]|remove|clear|help"),
+            "{text}"
+        );
+    }
 }

@@ -63,7 +63,7 @@ pub fn same_name(a: &str, b: &str) -> bool {
 pub enum Denied {
     #[error("you are not allowed to use this bot")]
     Blocked,
-    #[error("join my channel to control me, or summon me with !bot summon")]
+    #[error("join my channel to control me, or summon me with !summon")]
     OtherChannel,
     #[error("only admins can use this command")]
     AdminOnly,

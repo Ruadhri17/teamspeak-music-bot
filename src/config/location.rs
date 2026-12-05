@@ -23,9 +23,7 @@ pub enum SetError {
     Unknown(String),
     #[error("{0} is a section, set one of its keys")]
     Section(String),
-    #[error(
-        "{0} names a file or a program, change it in the config file and use !bot config reload"
-    )]
+    #[error("{0} names a file or a program, change it in the config file and use !config reload")]
     FileOnly(String),
     #[error("{key} cannot be set")]
     Edit {

@@ -4,11 +4,11 @@ use crate::chat;
 /// Words the user typed go through `chat::escape`, so they cannot format the reply.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommandError {
-    /// Known prefix (`!song`, `!queue`, `!bot`), unknown or malformed command after it.
+    /// A command with words after it (`!queue`, `!config`) that it does not know.
     #[error("unknown command, try: {0}")]
     UnknownCommand(&'static str),
 
-    /// Unknown prefix one typo away from a known one, e.g. `!sond`.
+    /// An unknown command one typo away from a known one, e.g. `!paus`.
     #[error("unknown command, did you mean {0}?")]
     DidYouMean(&'static str),
 

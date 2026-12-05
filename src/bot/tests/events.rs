@@ -133,9 +133,9 @@ async fn a_sound_is_not_music() {
     let mut h = with_sounds();
     h.run(&[alone()]);
     assert!(!h.bot.player.is_playing());
-    assert_eq!(h.send("!song current"), Some("nothing is playing".into()));
-    assert_eq!(h.send("!queue show"), Some("the queue is empty".into()));
-    assert_eq!(h.send("!song pause"), None);
+    assert_eq!(h.send("!current"), Some("nothing is playing".into()));
+    assert_eq!(h.send("!queue"), Some("the queue is empty".into()));
+    assert_eq!(h.send("!pause"), None);
     assert_eq!(h.sound(), Some("bye.wav"));
 }
 
@@ -158,7 +158,7 @@ async fn resume_ends_the_goodbye_when_songs_wait() {
     h.run(&[alone()]);
     assert_eq!(h.sound(), Some("bye.wav"));
     h.teamspeak_requests();
-    assert_eq!(h.send("!song resume"), None);
+    assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("b"));
     assert!(h.teamspeak_requests().is_empty());
 }
@@ -168,7 +168,7 @@ async fn resume_with_an_empty_queue_keeps_the_goodbye() {
     let mut h = with_sounds();
     h.run(&[alone()]);
     h.teamspeak_requests();
-    h.send("!song resume");
+    h.send("!resume");
     assert_eq!(h.sound(), Some("bye.wav"));
     h.sound_heard();
     assert_eq!(h.teamspeak_requests(), [GO_HOME]);
@@ -179,7 +179,7 @@ async fn next_skips_the_goodbye_sound_and_the_bot_leaves() {
     let mut h = with_sounds();
     h.run(&[alone()]);
     h.teamspeak_requests();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.teamspeak_requests(), [GO_HOME]);
     assert!(h.is_idle());
 }
@@ -255,7 +255,7 @@ async fn an_interrupted_welcome_still_runs_the_rest() {
     let mut h = with_sounds();
     h.run(&[party()]);
     h.add(&["a.mp3"]).await;
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.playing(), Some("a"));
     assert_eq!(h.teamspeak_requests(), [describe("hello")]);
 }
@@ -264,7 +264,7 @@ async fn an_interrupted_welcome_still_runs_the_rest() {
 async fn a_paused_track_keeps_its_pause_and_skips_the_welcome_sound() {
     let mut h = with_sounds();
     h.add(&["a.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.run(&[party()]);
     assert_eq!(h.paused(), Some("a"));
     assert_eq!(h.sound(), None);
@@ -275,7 +275,7 @@ async fn a_paused_track_keeps_its_pause_and_skips_the_welcome_sound() {
 async fn a_goodbye_replaces_a_paused_track() {
     let mut h = with_sounds();
     h.add(&["a.mp3"]).await;
-    h.send("!song pause");
+    h.send("!pause");
     h.run(&[Action::Run(Trigger::Idle)]);
     assert_eq!(h.paused(), None);
     assert_eq!(h.sound(), Some("bye.wav"));
@@ -368,7 +368,7 @@ async fn next_with_songs_waiting_ends_the_goodbye_and_the_bot_stays() {
     h.add(&["a.mp3", "b.mp3"]).await;
     h.run(&[alone()]);
     h.teamspeak_requests();
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.playing(), Some("b"));
     assert!(h.teamspeak_requests().is_empty());
 }
@@ -444,7 +444,7 @@ async fn song_start_runs_for_every_song() {
     });
     h.add(&["a.mp3", "b.mp3"]).await;
     assert_eq!(h.outbox(), on_channel("Now playing: a"));
-    assert_eq!(h.send("!song next"), None);
+    assert_eq!(h.send("!next"), None);
     assert_eq!(h.outbox(), on_channel("Now playing: b"));
 }
 
@@ -609,10 +609,10 @@ async fn the_volume_stays_after_the_sound() {
 #[tokio::test]
 async fn the_default_brings_back_the_configured_volume() {
     let mut h = with_volumes();
-    assert_eq!(h.send("!bot volume 90"), None);
+    assert_eq!(h.send("!volume 90"), None);
     h.run(&[alone()]);
     assert_eq!(h.control().volume, percent(40));
-    assert_eq!(h.send("!bot volume"), Some("volume: 40".to_owned()));
+    assert_eq!(h.send("!volume"), Some("volume: 40".to_owned()));
 }
 
 #[tokio::test]
@@ -625,7 +625,7 @@ async fn an_event_without_a_sound_sets_the_volume_at_once() {
 #[tokio::test]
 async fn a_goodbye_ended_by_music_has_set_the_volume_already() {
     let mut h = with_volumes();
-    assert_eq!(h.send("!bot volume 90"), None);
+    assert_eq!(h.send("!volume 90"), None);
     h.run(&[alone()]);
     h.teamspeak_requests();
     h.add(&["a.mp3"]).await;
@@ -637,7 +637,7 @@ async fn a_goodbye_ended_by_music_has_set_the_volume_already() {
 #[tokio::test]
 async fn without_set_volume_events_leave_the_volume_alone() {
     let mut h = with_sounds();
-    assert_eq!(h.send("!bot volume 90"), None);
+    assert_eq!(h.send("!volume 90"), None);
     h.run(&[party()]);
     h.run(&[alone()]);
     h.sound_heard();
@@ -791,7 +791,7 @@ async fn song_start_fills_in_the_artist_and_the_track() {
         )
     );
     assert_eq!(
-        h.send("!song current").as_deref(),
+        h.send("!current").as_deref(),
         Some("Daft Punk, Pharrell Williams - Get Lucky (YouTube, 0:00)")
     );
 }

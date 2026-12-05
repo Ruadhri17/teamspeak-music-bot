@@ -18,11 +18,11 @@ fn admin(h: &mut Harness, text: &str) -> Option<String> {
 }
 
 async fn reload(h: &mut Harness) -> String {
-    answer(h, "!bot config reload").await
+    answer(h, "!config reload").await
 }
 
 async fn set(h: &mut Harness, args: &str) -> String {
-    answer(h, &format!("!bot config set {args}")).await
+    answer(h, &format!("!config set {args}")).await
 }
 
 async fn answer(h: &mut Harness, text: &str) -> String {
@@ -53,19 +53,19 @@ fn write(h: &Harness, edit: impl FnOnce(&mut Config)) {
 async fn get_shows_a_key_of_the_running_config() {
     let mut h = Harness::new();
     assert_eq!(
-        admin(&mut h, "!bot config get queue.show_page_size"),
+        admin(&mut h, "!config get queue.show_page_size"),
         reply("queue.show_page_size = 15")
     );
     assert_eq!(
-        admin(&mut h, "!bot config get teamspeak.home_channel"),
+        admin(&mut h, "!config get teamspeak.home_channel"),
         reply("teamspeak.home_channel is not set")
     );
     assert_eq!(
-        admin(&mut h, "!bot config get queue"),
-        reply("queue is a section, see !bot config list queue")
+        admin(&mut h, "!config get queue"),
+        reply("queue is a section, see !config list queue")
     );
     assert_eq!(
-        admin(&mut h, "!bot config get queue.colour"),
+        admin(&mut h, "!config get queue.colour"),
         reply("there is no key queue.colour")
     );
 }
@@ -73,16 +73,16 @@ async fn get_shows_a_key_of_the_running_config() {
 #[tokio::test]
 async fn list_shows_a_section() {
     let mut h = Harness::new();
-    let top = admin(&mut h, "!bot config list").unwrap();
+    let top = admin(&mut h, "!config list").unwrap();
     assert!(top.contains("\\[teamspeak\\]"), "{top}");
-    let queue = admin(&mut h, "!bot config list queue").unwrap();
+    let queue = admin(&mut h, "!config list queue").unwrap();
     assert_eq!(queue, "show_page_size = 15");
     assert_eq!(
-        admin(&mut h, "!bot config list queue.show_page_size"),
-        reply("queue.show_page_size is a key, see !bot config get queue.show_page_size")
+        admin(&mut h, "!config list queue.show_page_size"),
+        reply("queue.show_page_size is a key, see !config get queue.show_page_size")
     );
     assert_eq!(
-        admin(&mut h, "!bot config list nothing"),
+        admin(&mut h, "!config list nothing"),
         reply("there is no section nothing")
     );
 }
@@ -109,9 +109,9 @@ async fn a_reload_applies_the_live_keys_at_once() {
         reply("config reloaded, applied: audio.max_volume, queue.show_page_size")
     );
     assert_eq!(running(&h).queue.show_page_size.get(), 1);
-    let page = h.send("!queue show").unwrap();
+    let page = h.send("!queue").unwrap();
     assert!(page.contains("page 1/2"), "{page}");
-    let refused = h.send("!bot volume 70").unwrap();
+    let refused = h.send("!volume 70").unwrap();
     assert!(refused.contains("60"), "{refused}");
 }
 
@@ -247,7 +247,7 @@ async fn a_set_that_breaks_the_config_changes_nothing() {
     assert_eq!(
         set(&mut h, "paths.ffmpeg_path /bin/sh").await,
         "paths.ffmpeg_path was not set: paths.ffmpeg_path names a file or a program, change it \
-         in the config file and use !bot config reload"
+         in the config file and use !config reload"
     );
     assert_eq!(
         set(&mut h, "queue.colour red").await,
@@ -263,14 +263,8 @@ async fn a_set_that_breaks_the_config_changes_nothing() {
 #[tokio::test]
 async fn one_change_of_the_config_at_a_time() {
     let mut h = Harness::new();
-    assert_eq!(
-        admin(&mut h, "!bot config set queue.show_page_size 1"),
-        None
-    );
-    for text in [
-        "!bot config set queue.show_page_size 2",
-        "!bot config reload",
-    ] {
+    assert_eq!(admin(&mut h, "!config set queue.show_page_size 1"), None);
+    for text in ["!config set queue.show_page_size 2", "!config reload"] {
         assert_eq!(
             admin(&mut h, text),
             reply("the config file is being read, try again in a moment"),
@@ -286,14 +280,14 @@ async fn config_works_only_in_a_private_message() {
     let mut h = Harness::new();
     let admin = author(1, Role::Admin, true);
     for text in [
-        "!bot config list",
-        "!bot config get queue.max_len",
-        "!bot config set queue.show_page_size 5",
-        "!bot config reload",
+        "!config list",
+        "!config get queue.max_len",
+        "!config set queue.show_page_size 5",
+        "!config reload",
     ] {
         assert_eq!(
             h.send_as(ReplyTo::Channel, &admin, text),
-            reply("send !bot config to me in a private message"),
+            reply("send !config to me in a private message"),
             "{text}"
         );
     }
@@ -476,8 +470,8 @@ async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
     );
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
     write(&h, |config| config.paths.yt_dlp_path = script);
-    assert_eq!(admin(&mut h, "!bot config reload"), None);
-    assert_eq!(h.send("!bot ping"), reply("pong"));
+    assert_eq!(admin(&mut h, "!config reload"), None);
+    assert_eq!(h.send("!ping"), reply("pong"));
     h.settle_reloads().await;
     let answer = h.outbox().remove(0).1;
     assert!(answer.contains("did not answer"), "{answer}");

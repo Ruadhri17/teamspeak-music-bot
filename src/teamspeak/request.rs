@@ -72,7 +72,7 @@ fn summon(
     admin: bool,
 ) -> TeamspeakResult<Option<Sent>> {
     let Some(home) = home else {
-        warn!("!bot summon before the home channel is known, ignored");
+        warn!("!summon before the home channel is known, ignored");
         return Ok(None);
     };
     let state = state(connection)?;
@@ -81,14 +81,14 @@ fn summon(
         state.clients.get(&ClientId(sender_id)),
     ) else {
         debug!(
-            "!bot summon from a client the bot cannot see (left, or in an unsubscribed channel), ignored"
+            "!summon from a client the bot cannot see (left, or in an unsubscribed channel), ignored"
         );
         return Ok(None);
     };
 
     let decision = home::summon(bot.channel.0, home.0, sender.channel.0, admin);
     debug!(
-        "!bot summon: bot in {}, home {}, sender in {}, admin {admin}: {decision:?}",
+        "!summon: bot in {}, home {}, sender in {}, admin {admin}: {decision:?}",
         bot.channel.0, home.0, sender.channel.0
     );
     match decision {

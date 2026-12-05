@@ -68,6 +68,17 @@ impl Queue {
         self.tracks.pop_back()
     }
 
+    /// Positions of the songs whose name contains `part` in any case, counted from 1.
+    pub(super) fn find(&self, part: &str) -> Vec<NonZeroUsize> {
+        let part = part.to_lowercase();
+        self.tracks
+            .iter()
+            .zip(1..)
+            .filter(|(track, _)| track.display_name().to_lowercase().contains(&part))
+            .filter_map(|(_, position)| NonZeroUsize::new(position))
+            .collect()
+    }
+
     pub(super) fn clear(&mut self) {
         self.tracks.clear();
     }
@@ -105,12 +116,12 @@ impl Player {
         self.queue.page(number, size)
     }
 
-    /// `Some` when the queue takes no more songs, so `!song add` can refuse before a lookup.
+    /// `Some` when the queue takes no more songs, so `!play` can refuse before a lookup.
     pub fn queue_full(&self) -> Option<QueueFull> {
         self.queue.full()
     }
 
-    /// `position` as shown by `!queue show`, or the last song.
+    /// `position` as shown by `!queue`, the last song, or the one song with that name.
     pub fn queue_remove(&mut self, position: QueuePosition) -> Result<(), PlayerError> {
         match position {
             QueuePosition::Number(number) => match self.queue.remove(number) {
@@ -120,6 +131,14 @@ impl Player {
             QueuePosition::Last => match self.queue.remove_last() {
                 Some(_) => Ok(()),
                 None => Err(PlayerError::QueueEmpty),
+            },
+            QueuePosition::Name(part) => match self.queue.find(&part).as_slice() {
+                [] => Err(PlayerError::NoMatch(part)),
+                [position] => {
+                    self.queue.remove(*position);
+                    Ok(())
+                }
+                several => Err(PlayerError::SeveralMatch(several.to_vec())),
             },
         }
     }

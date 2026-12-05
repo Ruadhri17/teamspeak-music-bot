@@ -15,9 +15,9 @@ async fn current_tells_how_far_the_heard_stream_played() {
     h.add(&["a.mp3"]).await;
     let stream = h.current_id().0;
     h.heard_for(stream, 83);
-    assert_eq!(h.send("!song current"), reply("a (local file, 1:23)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 1:23)"));
     h.heard_for(stream + 1, 83);
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
 }
 
 #[tokio::test]
@@ -29,24 +29,21 @@ async fn current_of_a_tail_tells_its_own_position() {
     let b = h.current_id().0;
     assert_ne!(a, b);
     h.heard_for(a, 83);
-    assert_eq!(h.send("!song current"), reply("a (local file, 1:23)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 1:23)"));
     h.heard_for(b, 1);
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
 }
 
 #[tokio::test]
 async fn current_of_a_later_paused_song_tells_its_position() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
-    h.send("!song next");
+    h.send("!next");
     let b = h.current_id().0;
     assert_ne!(b, 0);
-    h.send("!song pause");
+    h.send("!pause");
     h.heard_for(b, 10);
-    assert_eq!(
-        h.send("!song current"),
-        reply("b (local file, 0:10, paused)")
-    );
+    assert_eq!(h.send("!current"), reply("b (local file, 0:10, paused)"));
 }
 
 const LONG_TRACK: &str =
@@ -59,12 +56,12 @@ async fn current_tells_the_length_when_the_source_knows_it() {
     let stream = h.current_id().0;
     h.heard_for(stream, 65);
     assert_eq!(
-        h.send("!song current"),
+        h.send("!current"),
         reply("Long Mix (YouTube, 1:05 / 1:02:05)")
     );
-    h.send("!song pause");
+    h.send("!pause");
     assert_eq!(
-        h.send("!song current"),
+        h.send("!current"),
         reply("Long Mix (YouTube, 1:05 / 1:02:05, paused)")
     );
 }
@@ -77,7 +74,7 @@ async fn current_cuts_a_long_title_and_keeps_the_details() {
     );
     let mut h = Harness::with_yt_dlp(&script);
     h.add(&["long title"]).await;
-    let reply = h.send("!song current").unwrap();
+    let reply = h.send("!current").unwrap();
     assert!(reply.len() <= MAX_MESSAGE_LEN, "{}", reply.len());
     assert!(
         reply.ends_with("\u{2026} (YouTube, 0:00 / 1:40)"),
@@ -102,44 +99,41 @@ fn clock_shows_minutes_and_hours() {
 #[tokio::test]
 async fn current_in_every_state() {
     let mut h = Harness::new();
-    assert_eq!(h.send("!song current"), reply("nothing is playing"));
+    assert_eq!(h.send("!current"), reply("nothing is playing"));
     h.add(&["a.mp3"]).await;
-    assert_eq!(h.send("!song current"), reply("a (local file, 0:00)"));
-    h.send("!song pause");
-    assert_eq!(
-        h.send("!song current"),
-        reply("a (local file, 0:00, paused)")
-    );
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
+    h.send("!pause");
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00, paused)"));
 }
 
 #[tokio::test]
 async fn queue_show_when_idle_and_empty() {
     let mut h = Harness::new();
-    assert_eq!(h.send("!queue show"), reply("the queue is empty"));
+    assert_eq!(h.send("!queue"), reply("the queue is empty"));
 }
 
 #[tokio::test]
 async fn queue_show_with_the_current_track_only() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
-    assert_eq!(h.send("!queue show"), reply("Now: a\nthe queue is empty"));
+    assert_eq!(h.send("!queue"), reply("Now: a\nthe queue is empty"));
 }
 
 #[tokio::test]
 async fn queue_show_lists_numbered_tracks() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
-    assert_eq!(h.send("!queue show"), reply("Now: a\n1. b\n2. c"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
 }
 
 #[tokio::test]
 async fn queue_show_pages() {
     let mut h = Harness::with_page_size(1);
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
-    assert_eq!(h.send("!queue show"), reply("Now: a\n1. b\npage 1/2"));
-    assert_eq!(h.send("!queue show 2"), reply("Now: a\n2. c\npage 2/2"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\npage 1/2"));
+    assert_eq!(h.send("!queue 2"), reply("Now: a\n2. c\npage 2/2"));
     assert_eq!(
-        h.send("!queue show 3"),
+        h.send("!queue 3"),
         reply("no such page, the queue is shorter")
     );
 }
@@ -170,6 +164,73 @@ async fn queue_remove_last_leaves_the_current_song() {
     assert_eq!(h.playing(), Some("a"));
 }
 
+fn files(h: &Harness, names: &[&str]) {
+    for name in names {
+        std::fs::write(h.dir.path().join(name), b"audio").unwrap();
+    }
+}
+
+#[tokio::test]
+async fn queue_remove_by_a_part_of_the_name_in_any_case() {
+    let mut h = Harness::new();
+    files(&h, &["Get Lucky.mp3", "One More Time.mp3"]);
+    h.add(&["a.mp3", "Get Lucky.mp3", "One More Time.mp3"])
+        .await;
+    assert_eq!(h.send("!queue remove LUCKY"), None);
+    assert_eq!(h.queued(), ["One More Time"]);
+    assert_eq!(h.playing(), Some("a"));
+}
+
+#[tokio::test]
+async fn queue_remove_by_name_skips_the_current_song() {
+    let mut h = Harness::new();
+    files(&h, &["Get Lucky.mp3", "Other.mp3"]);
+    h.add(&["Get Lucky.mp3", "Other.mp3"]).await;
+    assert_eq!(
+        h.send("!queue remove lucky"),
+        reply("no song in the queue matches lucky")
+    );
+    assert_eq!(h.queued(), ["Other"]);
+}
+
+#[tokio::test]
+async fn queue_remove_by_a_name_of_several_songs_removes_nothing() {
+    let mut h = Harness::new();
+    files(&h, &["Song A.mp3", "Other.mp3", "Song B.mp3"]);
+    h.add(&["a.mp3", "Song A.mp3", "Other.mp3", "Song B.mp3"])
+        .await;
+    assert_eq!(
+        h.send("!queue remove song"),
+        reply("2 songs match, remove one by its number: 1, 3")
+    );
+    assert_eq!(h.queued(), ["Song A", "Other", "Song B"]);
+}
+
+#[tokio::test]
+async fn many_matches_list_only_the_first_numbers() {
+    let mut h = Harness::new();
+    let names: Vec<String> = (1..=12).map(|n| format!("t{n}.mp3")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    files(&h, &names);
+    h.add(&["a.mp3"]).await;
+    h.add(&names).await;
+    assert_eq!(
+        h.send("!queue remove t"),
+        reply("12 songs match, remove one by its number: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ...")
+    );
+}
+
+#[tokio::test]
+async fn a_name_that_matches_nothing_cannot_format_the_chat() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    assert_eq!(
+        h.send("!queue remove [b]x"),
+        reply("no song in the queue matches \\[b\\]x")
+    );
+    assert_eq!(h.queued(), ["b"]);
+}
+
 #[tokio::test]
 async fn queue_remove_past_the_end_is_an_error() {
     let mut h = Harness::new();
@@ -197,14 +258,14 @@ async fn queue_clear_stops_everything() {
 #[tokio::test]
 async fn ping_answers_pong() {
     let mut h = Harness::new();
-    assert_eq!(h.send("!bot ping"), reply("pong"));
+    assert_eq!(h.send("!ping"), reply("pong"));
 }
 
 #[tokio::test]
 async fn summon_is_passed_to_the_client_with_the_sender() {
     let mut h = Harness::new();
     let sender = ReplyTo::Client(7);
-    assert_eq!(h.send_from(sender, "!bot summon"), None);
+    assert_eq!(h.send_from(sender, "!summon"), None);
     assert_eq!(
         h.teamspeak_requests(),
         [TeamspeakRequest::Summon {
@@ -220,7 +281,7 @@ async fn summon_is_passed_to_the_client_with_the_sender() {
 async fn summon_by_an_admin_is_marked() {
     let mut h = Harness::new();
     let admin = author(7, Role::Admin, false);
-    assert_eq!(h.send_as(ReplyTo::Client(7), &admin, "!bot summon"), None);
+    assert_eq!(h.send_as(ReplyTo::Client(7), &admin, "!summon"), None);
     assert_eq!(
         h.teamspeak_requests(),
         [TeamspeakRequest::Summon {
@@ -236,8 +297,7 @@ async fn unsupported_source_replies_and_keeps_idle() {
     let mut h = Harness::new();
     for source in ["tidal", "spotify"] {
         assert_eq!(
-            h.add_outbox(&format!("!song add --source {source} x"))
-                .await,
+            h.add_outbox(&format!("!play --source {source} x")).await,
             on_channel("this source is not supported yet")
         );
         assert!(h.is_idle());
@@ -248,7 +308,7 @@ async fn unsupported_source_replies_and_keeps_idle() {
 async fn youtube_without_yt_dlp_replies_and_keeps_idle() {
     let mut h = Harness::new();
     assert_eq!(
-        h.add_outbox("!song add --source youtube daft punk").await,
+        h.add_outbox("!play --source youtube daft punk").await,
         on_channel("yt-dlp could not be started")
     );
     assert!(h.is_idle());
@@ -257,11 +317,8 @@ async fn youtube_without_yt_dlp_replies_and_keeps_idle() {
 #[tokio::test]
 async fn help_is_sent_to_the_chat() {
     let mut h = Harness::new();
-    let help = h.send("!song help").unwrap();
-    assert!(
-        help.starts_with("Available commands:\n!song add "),
-        "{help}"
-    );
+    let help = h.send("!help").unwrap();
+    assert!(help.starts_with("Available commands:\n!play "), "{help}");
     assert!(h.is_idle());
 }
 
@@ -271,12 +328,12 @@ async fn titles_cannot_format_the_chat() {
     std::fs::write(h.dir.path().join("[url=https]x[b].mp3"), b"audio").unwrap();
     h.add(&["a.mp3", "[url=https]x[b].mp3"]).await;
     assert_eq!(
-        h.send("!queue show"),
+        h.send("!queue"),
         reply("Now: a\n1. \\[url=https\\]x\\[b\\]")
     );
     h.track_heard();
     assert_eq!(
-        h.send("!song current"),
+        h.send("!current"),
         reply("\\[url=https\\]x\\[b\\] (local file, 0:00)")
     );
 }
@@ -285,16 +342,16 @@ async fn titles_cannot_format_the_chat() {
 async fn volume_starts_at_the_default_and_is_shown() {
     let mut h = Harness::new();
     assert_eq!(h.control().volume, Volume::new(50).unwrap());
-    assert_eq!(h.send("!bot volume"), reply("volume: 50"));
+    assert_eq!(h.send("!volume"), reply("volume: 50"));
 }
 
 #[tokio::test]
 async fn setting_the_volume_is_silent_and_reaches_the_client() {
     let mut h = Harness::new();
-    assert_eq!(h.send("!bot volume 30"), None);
+    assert_eq!(h.send("!volume 30"), None);
     assert_eq!(h.control().volume, Volume::new(30).unwrap());
-    assert_eq!(h.send("!bot volume"), reply("volume: 30"));
-    assert_eq!(h.send("!bot volume 0"), None);
+    assert_eq!(h.send("!volume"), reply("volume: 30"));
+    assert_eq!(h.send("!volume 0"), None);
     assert_eq!(h.control().volume, Volume::new(0).unwrap());
 }
 
@@ -304,9 +361,9 @@ async fn volume_above_the_maximum_is_refused() {
         config.audio.default_volume = Volume::new(20).unwrap();
         config.audio.max_volume = Volume::new(60).unwrap();
     });
-    assert_eq!(h.send("!bot volume 61"), reply("the highest volume is 60"));
+    assert_eq!(h.send("!volume 61"), reply("the highest volume is 60"));
     assert_eq!(h.control().volume, Volume::new(20).unwrap());
-    assert_eq!(h.send("!bot volume 60"), None);
+    assert_eq!(h.send("!volume 60"), None);
     assert_eq!(h.control().volume, Volume::new(60).unwrap());
 }
 
@@ -315,7 +372,7 @@ async fn volume_does_not_touch_playback() {
     let mut h = Harness::new();
     h.add(&["a.mp3"]).await;
     let stream = h.current_id();
-    assert_eq!(h.send("!bot volume 10"), None);
+    assert_eq!(h.send("!volume 10"), None);
     assert_eq!(h.playing(), Some("a"));
     assert_eq!(h.current_id(), stream);
     assert!(!h.control().paused);
@@ -333,7 +390,7 @@ async fn queue_show_fits_long_titles_into_one_message() {
     let files: Vec<String> = names.iter().map(|name| format!("{name}.mp3")).collect();
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
     h.add(&files).await;
-    let text = h.send("!queue show").unwrap();
+    let text = h.send("!queue").unwrap();
     assert!(text.len() <= crate::chat::MAX_MESSAGE_LEN, "{}", text.len());
     assert!(text.starts_with("Now: 00 Very Long"), "{text}");
     assert!(text.contains("15. 15 Very Long"), "{text}");
@@ -360,10 +417,10 @@ fn assert_whole_page(text: &str) {
 async fn a_page_of_long_korean_titles_shows_every_entry() {
     let mut h = Harness::new();
     full_page_of(&mut h, |i| format!("{}{i:02}", "노래".repeat(24))).await;
-    let text = h.send("!queue show").unwrap();
+    let text = h.send("!queue").unwrap();
     assert_whole_page(&text);
     assert_eq!(
-        h.send("!queue show 2"),
+        h.send("!queue 2"),
         reply("no such page, the queue is shorter")
     );
 }
@@ -372,14 +429,14 @@ async fn a_page_of_long_korean_titles_shows_every_entry() {
 async fn a_page_of_emoji_titles_shows_every_entry() {
     let mut h = Harness::new();
     full_page_of(&mut h, |i| format!("{}{i:02}", "🎵".repeat(48))).await;
-    assert_whole_page(&h.send("!queue show").unwrap());
+    assert_whole_page(&h.send("!queue").unwrap());
 }
 
 #[tokio::test]
 async fn escaped_brackets_count_toward_the_page() {
     let mut h = Harness::new();
     full_page_of(&mut h, |i| format!("{}{i:02}", "[b]".repeat(16))).await;
-    let text = h.send("!queue show").unwrap();
+    let text = h.send("!queue").unwrap();
     assert_whole_page(&text);
     assert!(text.contains("\\[b\\]"), "{text}");
 }
@@ -388,7 +445,7 @@ async fn escaped_brackets_count_toward_the_page() {
 async fn short_titles_are_not_cut() {
     let mut h = Harness::new();
     full_page_of(&mut h, |i| format!("Dancing Queen {i:02}")).await;
-    let text = h.send("!queue show").unwrap();
+    let text = h.send("!queue").unwrap();
     assert_whole_page(&text);
     assert!(text.contains("15. Dancing Queen 15"), "{text}");
 }
@@ -404,7 +461,7 @@ async fn the_largest_page_of_long_titles_fits() {
     }
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     h.add(&names).await;
-    let text = h.send("!queue show").unwrap();
+    let text = h.send("!queue").unwrap();
     assert!(text.len() <= MAX_MESSAGE_LEN, "{} bytes", text.len());
     assert!(text.lines().any(|line| line.starts_with("30. ")), "{text}");
 }

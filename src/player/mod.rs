@@ -28,7 +28,7 @@ use std::{collections::VecDeque, num::NonZeroUsize, sync::Arc};
 
 use tokio::sync::{mpsc, watch};
 
-use crate::{config::Config, sources::TrackRef, teamspeak::AudioControl};
+use crate::{chat, config::Config, sources::TrackRef, teamspeak::AudioControl};
 use queue::Queue;
 use state::{Kind, Playback, State};
 
@@ -39,8 +39,30 @@ pub enum PlayerError {
     QueueEmpty,
     #[error("no song at position {0} in the queue")]
     NoSuchPosition(NonZeroUsize),
+    #[error("no song in the queue matches {}", chat::escape(.0))]
+    NoMatch(String),
+    /// Removing one of them could be the wrong one, so the user picks by number.
+    #[error("{} songs match, remove one by its number: {}", .0.len(), positions(.0))]
+    SeveralMatch(Vec<NonZeroUsize>),
     #[error("the highest volume is {0}")]
     VolumeTooHigh(u8),
+}
+
+/// The most positions `SeveralMatch` lists, so a short name in a long queue still gives
+/// a short reply.
+const LISTED_POSITIONS: usize = 10;
+
+/// `2, 5, 7`, with `...` after the first `LISTED_POSITIONS`.
+fn positions(positions: &[NonZeroUsize]) -> String {
+    let mut listed: Vec<String> = positions
+        .iter()
+        .take(LISTED_POSITIONS)
+        .map(ToString::to_string)
+        .collect();
+    if positions.len() > LISTED_POSITIONS {
+        listed.push("...".to_string());
+    }
+    listed.join(", ")
 }
 
 /// Something that happened during playback that the bot should know about.

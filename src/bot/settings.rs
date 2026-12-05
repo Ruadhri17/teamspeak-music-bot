@@ -183,7 +183,7 @@ impl Bot {
         let text = match keys::get(&self.config(), key) {
             Ok(Some(value)) => format!("{key} = {value}"),
             Ok(None) => format!("{key} is not set"),
-            Err(Lookup::Section) => format!("{key} is a section, see !bot config list {key}"),
+            Err(Lookup::Section) => format!("{key} is a section, see !config list {key}"),
             Err(Lookup::Unknown | Lookup::Value) => format!("there is no key {key}"),
         };
         chat::escape(&text).into_owned()
@@ -194,7 +194,7 @@ impl Bot {
         let section = section.unwrap_or_default();
         let text = match keys::list(&self.config(), section) {
             Ok(lines) => return chat::message(lines.iter().map(|line| chat::escape(line)), None),
-            Err(Lookup::Value) => format!("{section} is a key, see !bot config get {section}"),
+            Err(Lookup::Value) => format!("{section} is a key, see !config get {section}"),
             Err(Lookup::Unknown | Lookup::Section) => format!("there is no section {section}"),
         };
         chat::escape(&text).into_owned()
