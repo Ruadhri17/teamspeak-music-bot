@@ -108,6 +108,21 @@ fn source_message_survives_the_decoder() {
 }
 
 #[tokio::test]
+async fn removing_the_song_decoded_ahead_reports_an_unopenable_next_at_once() {
+    let mut h = Harness::new();
+    fs::write(h.dir.path().join("d.mp3"), b"audio").unwrap();
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    fs::remove_file(h.dir.path().join("c.mp3")).unwrap();
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(
+        h.outbox(),
+        on_channel("could not play c: no such file in the music directory")
+    );
+    assert_eq!(h.playing(), Some("d"));
+}
+
+#[tokio::test]
 async fn jump_to_an_unopenable_song_reports_it_and_plays_the_next() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;

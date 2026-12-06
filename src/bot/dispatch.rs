@@ -82,7 +82,10 @@ impl Bot {
             Command::QueueShow { page } => Some(self.queue_show(page)),
             Command::QueueRemove { position } => {
                 let by_name = matches!(position, QueuePosition::Name(_));
-                match self.player.queue_remove(position) {
+                // Removing the song decoded ahead starts the next one, which may fail.
+                let result = self.player.queue_remove(position);
+                self.report();
+                match result {
                     // The only removal where the bot picks the song, so it says which one.
                     Ok(removed) if by_name => removed.first().map(removed_reply),
                     Ok(_) => None,
@@ -169,12 +172,8 @@ impl Bot {
             return "no such page, the queue is shorter".to_string();
         };
         let current = self.player.current();
-        // Decoding ahead while the end of the current one plays, out of the queue already.
-        let next = self.player.up_next();
         let footer = (page.count > 1).then(|| format!("page {}/{}", page.number, page.count));
-        let count = usize::from(current.is_some())
-            + usize::from(next.is_some())
-            + page.entries.len().max(1);
+        let count = usize::from(current.is_some()) + page.entries.len().max(1);
         let share = chat::line_budget(count, footer.as_deref());
         let line = |prefix: String, track: &TrackRef| {
             let room = share.saturating_sub(prefix.len());
@@ -184,9 +183,6 @@ impl Bot {
         let mut lines = Vec::new();
         if let Some(current) = current {
             lines.push(line("Now: ".into(), current.track));
-        }
-        if let Some(next) = next {
-            lines.push(line("Next: ".into(), next));
         }
         if page.entries.is_empty() {
             lines.push("the queue is empty".to_string());

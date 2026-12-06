@@ -25,7 +25,7 @@ impl Player {
     pub fn enqueue(&mut self, tracks: Vec<TrackRef>) -> Enqueued {
         let mut added = 0;
         for track in tracks {
-            if let Err(full) = self.queue.push(track) {
+            if let Err(full) = self.queue.push(track, self.ahead().count()) {
                 return Enqueued {
                     added,
                     full: Some(full),
@@ -84,18 +84,23 @@ impl Player {
         if self.tails.is_empty() {
             self.stop_current();
             self.play_next();
-            return;
+        } else {
+            self.skip_heard(1);
         }
-        // The end of a decoded track is heard. Only its frames go, the track behind it
-        // keeps what it decoded already.
-        self.tails.pop_front();
+    }
+
+    /// Drops the end heard now and `count - 1` of the tracks decoded ahead after it, the
+    /// next one is heard at once from what it decoded. There must be a tail.
+    pub(super) fn skip_heard(&mut self, count: usize) {
+        // Only their frames go, the tracks behind them keep what they decoded already.
+        self.tails.drain(..count.min(self.tails.len()));
         let keep_from = self
             .tails
             .front()
             .or(self.state.playback())
             .map_or(self.next_id, |playback| playback.id.0);
         self.control.send_modify(|control| {
-            control.min_stream_id = keep_from;
+            control.keep_from(keep_from);
             control.paused = false;
         });
         self.state = match mem::take(&mut self.state) {
@@ -107,6 +112,34 @@ impl Player {
         } else if self.track_heard() {
             self.notices.push(Notice::SongStarted);
         }
+    }
+
+    /// Takes the track at `index` of `ahead` out without a sound: the end heard now and the
+    /// tracks around it play on. One that still decodes stops, and nothing starts in its
+    /// place. `None` when there is no such track.
+    pub(super) fn remove_ahead(&mut self, index: usize) -> Option<TrackRef> {
+        let tail = index + 1;
+        let playback = if tail < self.tails.len() {
+            self.tails.remove(tail)?
+        } else if tail == self.tails.len() {
+            match mem::take(&mut self.state) {
+                State::Playing(playback) | State::Paused(playback)
+                    if playback.kind == Kind::Track =>
+                {
+                    playback.stop.stop();
+                    playback
+                }
+                other => {
+                    self.state = other;
+                    return None;
+                }
+            }
+        } else {
+            return None;
+        };
+        self.control
+            .send_modify(|control| control.skip(playback.id.0));
+        Some(playback.track)
     }
 
     /// Starts the queue when nothing plays. For the bot, after the sound of an event that
@@ -154,9 +187,9 @@ impl Player {
         // The ends of decoded tracks go with them.
         self.tails.clear();
         self.played_early = None;
-        let min_stream_id = self.next_id;
+        let next_id = self.next_id;
         self.control.send_modify(|control| {
-            control.min_stream_id = min_stream_id;
+            control.keep_from(next_id);
             control.paused = false;
         });
     }
@@ -248,6 +281,9 @@ impl Player {
             self.notices.push(Notice::SoundEnded);
             return;
         }
+        // The frames of a skipped stream lie before the end of a later one, all gone by.
+        self.control
+            .send_modify(|control| control.forget_skipped(heard.saturating_add(1)));
         let before = self.tails.len();
         while self.tails.front().is_some_and(|tail| tail.id.0 <= heard) {
             self.tails.pop_front();

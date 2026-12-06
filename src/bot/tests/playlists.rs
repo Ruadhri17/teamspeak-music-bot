@@ -88,6 +88,18 @@ async fn a_full_queue_takes_songs_again_after_a_removal() {
 }
 
 #[tokio::test]
+async fn a_song_decoded_ahead_counts_against_the_limit() {
+    let mut h = with_max_len(1);
+    assert!(h.add_outbox("!play first").await.is_empty());
+    assert!(h.add_outbox("!play second").await.is_empty());
+    h.finish_current();
+    assert!(h.queued().is_empty());
+    let reply = h.send("!play third");
+    assert_eq!(reply.as_deref(), Some("the queue is full (1 songs)"));
+    assert_eq!(h.send("!queue").as_deref(), Some("Now: first\n1. second"));
+}
+
+#[tokio::test]
 async fn songs_still_looked_up_may_fill_the_queue_later() {
     let mut h = with_max_len(1);
     assert!(h.add_outbox("!play first").await.is_empty());

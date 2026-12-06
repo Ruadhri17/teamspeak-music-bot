@@ -4,8 +4,8 @@
 //! Before the bot starts speaking (a new track from silence, or after the buffer ran dry)
 //! it gathers `audio.start_buffer` of audio, so an uneven input does not break up the
 //! start. A stream shorter than that starts as soon as its end is in. Frames of stopped
-//! streams are dropped on the way, and the end of a stream that went out is collected for
-//! the bot.
+//! and skipped streams are dropped on the way, and the end of a stream that went out is
+//! collected for the bot.
 
 use std::collections::VecDeque;
 
@@ -15,6 +15,29 @@ use super::Heard;
 use crate::audio::{FRAME_SAMPLES, Frame};
 
 pub type Pcm = Box<[f32; FRAME_SAMPLES]>;
+
+/// The streams that still play: from `min` on, apart from the `skipped` ones.
+#[derive(Debug, Clone, Copy)]
+pub struct Streams<'a> {
+    /// Lower streams were stopped.
+    pub min: u64,
+    /// Streams above `min` removed while the one before them is still heard, in order.
+    pub skipped: &'a [u64],
+}
+
+impl Streams<'_> {
+    fn plays(self, stream: u64) -> bool {
+        stream >= self.min && self.skipped.binary_search(&stream).is_err()
+    }
+}
+
+/// Every stream from `min` on plays.
+#[cfg(test)]
+impl From<u64> for Streams<'_> {
+    fn from(min: u64) -> Self {
+        Self { min, skipped: &[] }
+    }
+}
 
 pub struct Frames {
     channel: mpsc::Receiver<Frame>,
@@ -49,12 +72,12 @@ impl Frames {
     /// whether the previous tick sent a frame: without it the start buffer must fill first.
     /// The end of a stream reached on the way is collected, and the next stream's first
     /// frame still goes out in this call, so tracks follow each other without a gap.
-    pub fn next(&mut self, min_stream_id: u64, speaking: bool) -> Option<Pcm> {
-        self.drop_stopped(min_stream_id);
-        if !speaking && !self.gather(min_stream_id) {
+    pub fn next(&mut self, streams: Streams<'_>, speaking: bool) -> Option<Pcm> {
+        self.drop_stopped(streams);
+        if !speaking && !self.gather(streams) {
             return None;
         }
-        while let Some(frame) = self.pop(min_stream_id) {
+        while let Some(frame) = self.pop(streams) {
             match frame {
                 Frame::Audio { stream, pcm } => {
                     self.open = Some(stream);
@@ -74,17 +97,17 @@ impl Frames {
 
     /// A stream that still plays has sent frames but not its end yet: an empty buffer now
     /// is an underrun, not the end of the audio.
-    pub fn mid_stream(&self, min_stream_id: u64) -> bool {
-        self.open.is_some_and(|stream| stream >= min_stream_id)
+    pub fn mid_stream(&self, streams: Streams<'_>) -> bool {
+        self.open.is_some_and(|stream| streams.plays(stream))
     }
 
-    /// Nothing is sent (a pause, a reconnect). The frames of stopped streams are dropped
-    /// and one frame is kept, so audio threads blocked on the full channel can see their
-    /// stop and end.
-    pub fn hold(&mut self, min_stream_id: u64) {
-        self.drop_stopped(min_stream_id);
+    /// Nothing is sent (a pause, a reconnect). The frames of stopped and skipped streams
+    /// are dropped and one frame is kept, so audio threads blocked on the full channel can
+    /// see their stop and end.
+    pub fn hold(&mut self, streams: Streams<'_>) {
+        self.drop_stopped(streams);
         if self.held.is_empty()
-            && let Some(frame) = self.pop(min_stream_id)
+            && let Some(frame) = self.pop(streams)
         {
             self.held.push_back(frame);
         }
@@ -107,13 +130,13 @@ impl Frames {
 
     /// Moves frames from the channel into `held` until the start buffer is full or a
     /// stream's end is in. `true` when sending may start.
-    fn gather(&mut self, min_stream_id: u64) -> bool {
+    fn gather(&mut self, streams: Streams<'_>) -> bool {
         let audio = |frames: usize, frame: &Frame| frames + usize::from(!frame.is_end());
         let mut gathered = self.held.iter().fold(0, audio);
         let mut ended = self.held.iter().any(Frame::is_end);
         while gathered < self.start && !ended {
             match self.channel.try_recv() {
-                Ok(frame) if frame.stream() >= min_stream_id => {
+                Ok(frame) if streams.plays(frame.stream()) => {
                     gathered = audio(gathered, &frame);
                     ended = frame.is_end();
                     self.held.push_back(frame);
@@ -126,23 +149,17 @@ impl Frames {
     }
 
     /// The oldest frame of a stream that still plays, held ones first.
-    fn pop(&mut self, min_stream_id: u64) -> Option<Frame> {
+    fn pop(&mut self, streams: Streams<'_>) -> Option<Frame> {
         std::iter::from_fn(|| {
             self.held
                 .pop_front()
                 .or_else(|| self.channel.try_recv().ok())
         })
-        .find(|frame| frame.stream() >= min_stream_id)
+        .find(|frame| streams.plays(frame.stream()))
     }
 
-    /// Stream IDs only go up, so the stopped ones are all at the front.
-    fn drop_stopped(&mut self, min_stream_id: u64) {
-        while self
-            .held
-            .front()
-            .is_some_and(|frame| frame.stream() < min_stream_id)
-        {
-            self.held.pop_front();
-        }
+    /// A skipped stream can sit behind one that plays, so every held frame is checked.
+    fn drop_stopped(&mut self, streams: Streams<'_>) {
+        self.held.retain(|frame| streams.plays(frame.stream()));
     }
 }
