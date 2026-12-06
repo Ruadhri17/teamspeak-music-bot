@@ -74,7 +74,7 @@ async fn current_is_the_heard_track_until_its_end_went_out() {
     h.finish_current();
     assert_eq!(h.playing(), Some("b"));
     assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
-    assert_eq!(h.send("!queue"), reply("Now: a\nNext: b\n1. c"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
     h.played(a);
     assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     assert_eq!(h.send("!queue"), reply("Now: b\n1. c"));
@@ -113,10 +113,7 @@ async fn short_tracks_are_heard_in_order() {
     h.finish_current();
     assert_eq!(h.playing(), Some("c"));
     assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
-    assert_eq!(
-        h.send("!queue"),
-        reply("Now: a\nNext: b\nthe queue is empty")
-    );
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
     h.played(a);
     assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     h.played(b);

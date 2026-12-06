@@ -340,7 +340,7 @@ impl Harness {
     }
 
     pub fn control(&self) -> AudioControl {
-        *self.control.borrow()
+        self.control.borrow().clone()
     }
 
     pub fn queued(&self) -> Vec<String> {

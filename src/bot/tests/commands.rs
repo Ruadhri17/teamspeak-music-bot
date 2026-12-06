@@ -1,12 +1,14 @@
-use std::{io::Read, time::Duration};
+use std::{io::Read, num::NonZeroUsize, time::Duration};
 
 use super::harness::{Harness, author, on_channel, reply};
 use crate::{
     audio::AudioInput,
     bot::dispatch::clock,
     chat::MAX_MESSAGE_LEN,
+    commands::QueuePosition,
     config::Volume,
     permissions::Role,
+    player::PlayerError,
     sources::tests::{reply as http_reply, serve},
     teamspeak::{ReplyTo, TeamspeakRequest},
 };
@@ -429,7 +431,7 @@ async fn jump_skips_the_heard_end_and_the_song_decoded_ahead() {
     h.finish_current();
     let b = h.current_id();
     let b_stop = h.current_stop();
-    assert_eq!(h.send("!queue jump 2"), None);
+    assert_eq!(h.send("!queue jump 3"), None);
     assert!(b_stop.is_stopped());
     assert!(h.control().min_stream_id > b.0);
     assert_eq!(h.playing(), Some("d"));
@@ -447,9 +449,201 @@ async fn jump_while_paused_with_the_end_of_a_song_in_the_buffer_plays() {
     h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
     h.finish_current();
     h.send("!pause");
-    assert_eq!(h.send("!queue jump 2"), None);
+    assert_eq!(h.send("!queue jump 3"), None);
     assert_eq!(h.playing(), Some("d"));
     assert!(!h.control().paused);
+}
+
+#[tokio::test]
+async fn numbers_stay_when_the_next_song_starts_decoding_ahead() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
+    h.finish_current();
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
+}
+
+#[tokio::test]
+async fn jump_to_the_song_decoded_ahead_skips_the_heard_end() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    let b = h.current_id();
+    let b_stop = h.current_stop();
+    assert_eq!(h.send("!queue jump 1"), None);
+    assert!(!b_stop.is_stopped());
+    assert_eq!(h.control().min_stream_id, b.0);
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.queued(), ["c"]);
+}
+
+#[tokio::test]
+async fn removing_the_song_decoded_ahead_keeps_the_heard_end() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    let a = h.current_id();
+    h.finish_current();
+    let b = h.current_id();
+    let b_stop = h.current_stop();
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert!(b_stop.is_stopped());
+    assert_eq!(h.control().min_stream_id, 0);
+    assert_eq!(h.control().skipped(), [b.0]);
+    assert_eq!(h.playing(), Some("c"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. c\n2. d"));
+    h.finish_current_id(b);
+    assert_eq!(h.playing(), Some("c"));
+    h.played(a);
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
+    assert_eq!(h.control().skipped(), [b.0]);
+    h.played(h.current_id());
+    assert!(h.control().skipped().is_empty());
+}
+
+#[tokio::test]
+async fn next_forgets_the_removed_song_decoded_ahead() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    let b = h.current_id();
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(h.control().skipped(), [b.0]);
+    let c = h.current_id();
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.control().min_stream_id, c.0);
+    assert!(h.control().skipped().is_empty());
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn clear_forgets_the_removed_song_decoded_ahead() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(h.send("!queue clear"), None);
+    assert!(h.control().skipped().is_empty());
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn removing_the_last_song_decoded_ahead_lets_the_end_finish() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    let a = h.current_id();
+    h.finish_current();
+    assert_eq!(h.send("!queue remove last"), None);
+    assert_eq!(h.playing(), None);
+    assert!(!h.is_idle());
+    assert_eq!(h.send("!queue"), reply("Now: a\nthe queue is empty"));
+    h.played(a);
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn removing_the_song_decoded_ahead_while_paused_waits_for_resume() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    h.send("!pause");
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(h.playing(), None);
+    assert!(h.control().paused);
+    assert_eq!(h.queued(), ["c"]);
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. c"));
+    assert_eq!(h.send("!resume"), None);
+    assert!(!h.control().paused);
+    assert_eq!(h.playing(), Some("c"));
+}
+
+#[tokio::test]
+async fn a_name_finds_the_song_decoded_ahead() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    assert_eq!(h.send("!queue remove B"), reply("removed: b"));
+    assert_eq!(h.playing(), Some("c"));
+    assert!(h.queued().is_empty());
+}
+
+#[tokio::test]
+async fn a_range_from_one_takes_the_song_decoded_ahead_and_the_queue() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    assert_eq!(h.send("!queue remove 1..2"), None);
+    assert_eq!(h.playing(), Some("d"));
+    assert!(h.queued().is_empty());
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. d"));
+}
+
+#[tokio::test]
+async fn a_range_past_the_end_leaves_the_song_decoded_ahead() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    let b_stop = h.current_stop();
+    assert_eq!(
+        h.send("!queue remove 1..3"),
+        reply("no song at position 3 in the queue")
+    );
+    assert!(!b_stop.is_stopped());
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
+}
+
+#[tokio::test]
+async fn a_range_going_down_removes_nothing() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    let (two, three) = (NonZeroUsize::new(2).unwrap(), NonZeroUsize::new(3).unwrap());
+    assert_eq!(
+        h.bot.player.queue_remove(QueuePosition::Range(three..=two)),
+        Err(PlayerError::NoSuchPosition(two))
+    );
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c"));
+}
+
+#[tokio::test]
+async fn removing_a_decoded_short_song_keeps_the_ones_around_it() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    let a = h.current_id();
+    h.finish_current();
+    let b = h.current_id();
+    h.finish_current();
+    let c_stop = h.current_stop();
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\n2. c\n3. d"));
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert!(!c_stop.is_stopped());
+    assert_eq!(h.control().skipped(), [b.0]);
+    assert_eq!(h.playing(), Some("c"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. c\n2. d"));
+    h.played(a);
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn removing_the_song_after_a_decoded_short_one_starts_the_next() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    let b = h.current_id();
+    h.finish_current();
+    let c = h.current_id();
+    assert_eq!(h.send("!queue remove 2"), None);
+    assert_eq!(h.control().skipped(), [c.0]);
+    assert_eq!(h.playing(), Some("d"));
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(h.control().skipped(), [b.0, c.0]);
+    assert_eq!(h.playing(), Some("d"));
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. d"));
 }
 
 #[tokio::test]
@@ -844,5 +1038,125 @@ async fn current_of_a_paused_radio_keeps_its_song() {
         reply(
             "Test \\[FM\\]: Artist - \\[b\\]Title\\[/b\\] ([url=https://test.example/]radio[/url], live 0:00, paused)"
         )
+    );
+}
+
+#[tokio::test]
+async fn next_keeps_skipping_a_removed_song_behind_the_next_end() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    let b = h.current_id();
+    h.finish_current();
+    let c = h.current_id();
+    assert_eq!(h.send("!queue remove 2"), None);
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.control().min_stream_id, b.0);
+    assert_eq!(h.control().skipped(), [c.0]);
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: b\n1. d"));
+}
+
+#[tokio::test]
+async fn a_range_takes_every_song_decoded_ahead() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3", "e.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3", "e.mp3"]).await;
+    h.finish_current();
+    let b = h.current_id();
+    h.finish_current();
+    let c = h.current_id();
+    let c_stop = h.current_stop();
+    assert_eq!(h.send("!queue remove 1..3"), None);
+    assert!(c_stop.is_stopped());
+    assert_eq!(h.control().skipped(), [b.0, c.0]);
+    assert_eq!(h.playing(), Some("e"));
+    assert!(h.queued().is_empty());
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. e"));
+}
+
+#[tokio::test]
+async fn jump_to_the_second_song_decoded_ahead_skips_both_ends() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    h.finish_current();
+    let c = h.current_id();
+    let c_stop = h.current_stop();
+    assert_eq!(h.send("!queue jump 2"), None);
+    assert!(!c_stop.is_stopped());
+    assert_eq!(h.control().min_stream_id, c.0);
+    assert_eq!(h.send("!current"), reply("c (local file, 0:00)"));
+    assert_eq!(h.send("!queue"), reply("Now: c\n1. d"));
+}
+
+#[tokio::test]
+async fn jump_to_the_song_decoded_ahead_while_paused_plays_it() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    let b_stop = h.current_stop();
+    h.send("!pause");
+    assert_eq!(h.send("!queue jump 1"), None);
+    assert!(!b_stop.is_stopped());
+    assert!(!h.control().paused);
+    assert_eq!(h.playing(), Some("b"));
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn removing_a_queued_song_keeps_the_one_decoded_ahead() {
+    let mut h = Harness::new();
+    files(&h, &["d.mp3"]);
+    h.add(&["a.mp3", "b.mp3", "c.mp3", "d.mp3"]).await;
+    h.finish_current();
+    let b_stop = h.current_stop();
+    assert_eq!(h.send("!queue remove 2"), None);
+    assert_eq!(h.send("!queue remove last"), None);
+    assert!(!b_stop.is_stopped());
+    assert!(h.control().skipped().is_empty());
+    assert_eq!(h.playing(), Some("b"));
+    assert!(h.queued().is_empty());
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b"));
+}
+
+#[tokio::test]
+async fn removing_a_decoded_song_when_nothing_decodes_keeps_the_end() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    let a = h.current_id();
+    h.finish_current();
+    let b = h.current_id();
+    h.finish_current();
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b"));
+    assert_eq!(h.send("!queue remove 1"), None);
+    assert_eq!(h.control().skipped(), [b.0]);
+    assert_eq!(h.send("!queue"), reply("Now: a\nthe queue is empty"));
+    assert!(!h.is_idle());
+    h.played(a);
+    assert!(h.is_idle());
+}
+
+#[tokio::test]
+async fn pages_count_the_song_decoded_ahead() {
+    let mut h = Harness::with_page_size(1);
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    assert_eq!(h.send("!queue"), reply("Now: a\n1. b\npage 1/2"));
+    assert_eq!(h.send("!queue 2"), reply("Now: a\n2. c\npage 2/2"));
+}
+
+#[tokio::test]
+async fn several_matches_count_the_song_decoded_ahead() {
+    let mut h = Harness::new();
+    files(&h, &["x lucky.mp3", "y lucky.mp3"]);
+    h.add(&["a.mp3", "x lucky.mp3", "c.mp3", "y lucky.mp3"])
+        .await;
+    h.finish_current();
+    assert_eq!(
+        h.send("!queue remove lucky"),
+        reply("2 songs match, remove one by its number: 1, 3")
     );
 }

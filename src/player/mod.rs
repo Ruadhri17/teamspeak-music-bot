@@ -237,21 +237,14 @@ impl Player {
 }
 
 impl Player {
-    /// The track after the one heard now, while that is the end of a decoded track. It
-    /// decodes ahead already, so it is no longer in the queue.
-    pub fn up_next(&self) -> Option<&TrackRef> {
-        if self.tails.is_empty() {
-            return None;
-        }
-        if let Some(tail) = self.tails.get(1) {
-            return Some(&tail.track);
-        }
-        match &self.state {
-            State::Playing(playback) | State::Paused(playback) if playback.kind == Kind::Track => {
-                Some(&playback.track)
-            }
-            _ => None,
-        }
+    /// The tracks decoded ahead while the end of an earlier one is heard, in the order they
+    /// will be heard. They left the queue already, `!queue` lists them first.
+    fn ahead(&self) -> impl Iterator<Item = &Playback> {
+        let decoding = self
+            .state
+            .playback()
+            .filter(|playback| playback.kind == Kind::Track && !self.tails.is_empty());
+        self.tails.iter().skip(1).chain(decoding)
     }
 
     /// A track is heard now: the oldest tail, or the playing track when no tail is left.
@@ -289,15 +282,9 @@ impl Player {
         self.state.playback().expect("a track plays").stop.clone()
     }
 
+    /// The titles in the queue, without the tracks decoded ahead.
     pub(crate) fn queued(&self) -> Vec<String> {
-        let all = NonZeroUsize::new(usize::MAX).expect("not zero");
-        self.queue
-            .page(NonZeroUsize::MIN, all)
-            .expect("the first page always exists")
-            .entries
-            .into_iter()
-            .map(|(_, track)| track.title.clone())
-            .collect()
+        self.queue.iter().map(|track| track.title.clone()).collect()
     }
 }
 

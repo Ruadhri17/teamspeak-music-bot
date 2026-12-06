@@ -43,7 +43,7 @@ use tsclientlib::{
 };
 use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
 
-use frames::Frames;
+use frames::{Frames, Streams};
 use home::ChannelInfo;
 use metrics::AudioMetrics;
 
@@ -58,11 +58,15 @@ use crate::{
 const RESYNC_AFTER: Duration = Duration::from_millis(200);
 
 /// What the client sends right now. Set by the player, read every tick.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioControl {
     /// The lowest stream ID that still plays. Frames with a lower ID belong to stopped
     /// tracks and are dropped instead of sent.
     pub min_stream_id: u64,
+    /// Streams above `min_stream_id` that are dropped too, in order: songs removed from the
+    /// queue while decoded ahead, the end of the song before them still plays. An `Arc`, so
+    /// the copy the client takes every tick does not allocate.
+    skipped: Arc<[u64]>,
     /// While `true`, no frames are sent and they wait in the channel.
     pub paused: bool,
     /// Applied right before encoding, so a change is heard in the next frame.
@@ -73,9 +77,51 @@ impl Default for AudioControl {
     fn default() -> Self {
         Self {
             min_stream_id: 0,
+            skipped: Arc::default(),
             paused: false,
             volume: Volume::FULL,
         }
+    }
+}
+
+impl AudioControl {
+    /// Drops the frames of `stream` as well, the streams around it play on.
+    pub fn skip(&mut self, stream: u64) {
+        if let Err(at) = self.skipped.binary_search(&stream) {
+            let mut skipped = self.skipped.to_vec();
+            skipped.insert(at, stream);
+            self.skipped = skipped.into();
+        }
+    }
+
+    /// Streams below `stream` stop, their frames are dropped.
+    pub fn keep_from(&mut self, stream: u64) {
+        self.min_stream_id = stream;
+        self.forget_skipped(stream);
+    }
+
+    /// Forgets the skipped streams below `stream`: their frames went by already, or
+    /// `min_stream_id` drops them.
+    pub fn forget_skipped(&mut self, stream: u64) {
+        let gone = self.skipped.partition_point(|&id| id < stream);
+        if gone > 0 {
+            self.skipped = self.skipped[gone..].into();
+        }
+    }
+
+    /// The streams whose frames still go out.
+    fn streams(&self) -> Streams<'_> {
+        Streams {
+            min: self.min_stream_id,
+            skipped: &self.skipped,
+        }
+    }
+}
+
+#[cfg(test)]
+impl AudioControl {
+    pub(crate) fn skipped(&self) -> &[u64] {
+        &self.skipped
     }
 }
 
@@ -508,14 +554,14 @@ impl Client {
 
     /// Sends one frame, called every `FRAME_DURATION`.
     fn send_frame(&mut self) {
-        let control = *self.control.borrow();
+        let control = self.control.borrow().clone();
         // While tsclientlib reconnects, frames wait like during a pause, `send_audio` would
         // fail for every one of them.
         if control.paused || self.home.is_none() {
-            self.frames.hold(control.min_stream_id);
+            self.frames.hold(control.streams());
             self.end_speech();
         } else {
-            match self.frames.next(control.min_stream_id, self.talking) {
+            match self.frames.next(control.streams(), self.talking) {
                 Some(mut pcm) => {
                     let started = std::time::Instant::now();
                     let encoded = self.output.encode(&mut pcm, control.volume);
@@ -530,7 +576,7 @@ impl Client {
                     }
                 }
                 None => {
-                    if self.talking && self.frames.mid_stream(control.min_stream_id) {
+                    if self.talking && self.frames.mid_stream(control.streams()) {
                         self.metrics.underrun();
                     }
                     self.end_speech();
