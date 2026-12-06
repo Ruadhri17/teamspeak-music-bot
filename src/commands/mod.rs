@@ -56,7 +56,7 @@ Available commands:
 const PLAY_HELP: &str = "\
 usage: !play <link> | [--track|--album|--playlist] [--source <name>] <phrase>
 A link plays what it points to and takes no flags, a phrase is searched.
---source tidal|spotify|youtube|soundcloud|local - where to search, default from the config
+--source tidal|spotify|youtube|soundcloud|local|radio - where to search, default from the config
 --track|--album|--playlist - what a phrase looks for, default --track";
 
 const QUEUE_HELP: &str = "\
@@ -391,9 +391,9 @@ fn source_kind(name: &str) -> Option<SourceKind> {
         "youtube" => Some(SourceKind::Youtube),
         "soundcloud" => Some(SourceKind::Soundcloud),
         "local" => Some(SourceKind::Local),
-        // Not in the list of `UnknownSource`, they have no search: the lookup says so.
-        "twitch" => Some(SourceKind::Twitch),
         "radio" => Some(SourceKind::Radio),
+        // Not in the list of `UnknownSource`, it has no search: the lookup says so.
+        "twitch" => Some(SourceKind::Twitch),
         _ => None,
     }
 }

@@ -294,6 +294,6 @@ fn typed_words_in_errors_cannot_format_the_chat() {
     );
     assert_eq!(
         err("!play --source [url]x y").to_string(),
-        "unknown source \\[url\\]x, try: tidal, spotify, youtube, soundcloud, local"
+        "unknown source \\[url\\]x, try: tidal, spotify, youtube, soundcloud, local, radio"
     );
 }

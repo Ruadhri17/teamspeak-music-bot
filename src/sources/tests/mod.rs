@@ -10,7 +10,10 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 
 use tempfile::TempDir;
@@ -54,6 +57,7 @@ pub(crate) struct Reply {
     body: Vec<u8>,
     stall: bool,
     trickle: bool,
+    every: u64,
 }
 
 pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
@@ -62,6 +66,7 @@ pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
         body: body.to_vec(),
         stall: false,
         trickle: false,
+        every: 500,
     }
 }
 
@@ -77,20 +82,25 @@ impl Reply {
             body: Vec::new(),
             stall: true,
             trickle: false,
+            every: 500,
         }
     }
 
-    pub(crate) fn trickle(head: &str) -> Self {
-        Reply {
-            trickle: true,
-            ..reply(head, b"")
-        }
+    pub(crate) fn trickling(mut self) -> Self {
+        self.trickle = true;
+        self
+    }
+
+    pub(crate) fn trickling_every(mut self, millis: u64) -> Self {
+        self.every = millis;
+        self.trickling()
     }
 }
 
 pub(crate) struct Server {
     port: u16,
     requests: Arc<Mutex<Vec<String>>>,
+    hung_up: Arc<AtomicUsize>,
 }
 
 impl Drop for Server {
@@ -107,6 +117,10 @@ impl Server {
     pub(crate) fn requests(&self) -> Vec<String> {
         self.requests.lock().unwrap().clone()
     }
+
+    pub(crate) fn hung_up(&self) -> usize {
+        self.hung_up.load(Ordering::Relaxed)
+    }
 }
 
 pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
@@ -118,12 +132,15 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
         .iter()
         .map(|(path, reply)| ((*path).to_owned(), reply.clone()))
         .collect();
+    let hung_up = Arc::new(AtomicUsize::new(0));
     let seen = Arc::clone(&requests);
+    let gone = Arc::clone(&hung_up);
     tokio::spawn(async move {
         loop {
             let (mut socket, _) = listener.accept().await.unwrap();
             let routes = routes.clone();
             let seen = Arc::clone(&seen);
+            let gone = Arc::clone(&gone);
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
@@ -146,8 +163,9 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
                 let _ = socket.write_all(&reply.body).await;
                 if reply.trickle {
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        tokio::time::sleep(std::time::Duration::from_millis(reply.every)).await;
                         if socket.write_all(b"#").await.is_err() {
+                            gone.fetch_add(1, Ordering::Relaxed);
                             return;
                         }
                     }
@@ -158,5 +176,9 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
             });
         }
     });
-    Server { port, requests }
+    Server {
+        port,
+        requests,
+        hung_up,
+    }
 }

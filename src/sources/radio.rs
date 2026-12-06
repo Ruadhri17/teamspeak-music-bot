@@ -13,9 +13,14 @@
 //! - The song the station plays now comes from the ICY metadata of the stream
 //!   (`StreamTitle`), when the station sends it, see `NowPlaying`.
 //! - A stream plays until the station ends it or the connection drops, then the queue
-//!   moves on.
+//!   moves on. A stream not heard for `UNHEARD` (a pause) is let go, and fetched again
+//!   when it is heard again, see `send_stream`.
+//! - A search phrase finds a station by its name in Radio Browser, a public database of
+//!   stations, see `search`. Its links come from anyone who adds a station there, so they
+//!   are checked like links on the chat.
 
 use std::{
+    error::Error,
     fmt, io,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError},
@@ -28,6 +33,7 @@ use reqwest::{
     header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, LOCATION},
     redirect,
 };
+use serde::Deserialize;
 use tokio::{
     runtime::Handle,
     sync::mpsc::{self, error::TrySendError},
@@ -40,7 +46,7 @@ use url::{Host, Url};
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Found, Location, QueryType, TrackRef},
+    sources::{Found, Location, QueryType, SearchKind, TrackRef},
 };
 
 /// How long a connection may take, TLS included.
@@ -87,6 +93,33 @@ const MAX_TEXT: usize = 200;
 /// The longest page of a station kept, in bytes, it goes into a chat message.
 const MAX_PAGE: usize = 256;
 const USER_AGENT: &str = concat!("tsmusic/", env!("CARGO_PKG_VERSION"));
+/// How long a stream may go unheard before the bot lets it go: ffmpeg reads nothing while
+/// the bot is paused. Counted from the last chunk that got into the channel, once the
+/// buffers of the bot are full. A station sends all the time, about 60 MB an hour at
+/// 128 kbit/s.
+const UNHEARD: Duration = if cfg!(test) {
+    Duration::from_millis(500)
+} else {
+    Duration::from_secs(30)
+};
+/// The search of Radio Browser. One name for all its servers, a server that refuses the
+/// connection is skipped for the next, one that fails in another way fails the search.
+/// Tests never reach it, a local address is refused.
+const RADIO_BROWSER: &str = if cfg!(test) {
+    "http://127.0.0.1:1"
+} else {
+    "https://all.api.radio-browser.info"
+};
+/// Stations a search asks for, the most played first.
+const SEARCH_LIMIT: &str = "10";
+/// Links of a search tried in turn, the next one plays when one does not answer.
+const MAX_TRIES: usize = 3;
+/// How long a link of a search may take. A search asks Radio Browser within
+/// `ANSWER_TIMEOUT` and tries `MAX_TRIES` links, 45 s at most, so that every link gets
+/// its turn.
+const TRY_TIMEOUT: Duration = Duration::from_secs(LOOKUP_TIMEOUT.as_secs() / MAX_TRIES as u64);
+/// Ten stations are a few KB, a bigger answer is not a search.
+const MAX_SEARCH: usize = 256 * 1024;
 
 /// The link of a stream. Holds its path and query, which may hold a token, so `Debug`
 /// shows only its host and there is no `Display`.
@@ -110,8 +143,9 @@ impl fmt::Debug for StreamUrl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Station {
     stream: StreamUrl,
-    /// The homepage the station gives (`icy-url`), never the stream. At most `MAX_PAGE`
-    /// bytes, without brackets or spaces, so safe in a chat link.
+    /// The homepage Radio Browser lists or the station gives (`icy-url`), never the
+    /// stream. At most `MAX_PAGE` bytes, without brackets or spaces, so safe in a chat
+    /// link.
     page: Option<Url>,
 }
 
@@ -145,8 +179,15 @@ impl NowPlaying {
 /// Details stay in `source()` for the log.
 #[derive(Debug, thiserror::Error)]
 pub enum RadioError {
-    #[error("radio takes a link to a stream, it has no search")]
-    NoSearch,
+    #[error("the radio search finds stations, not albums or playlists")]
+    NoAlbums,
+    #[error("no radio station found")]
+    NoStation,
+    #[error("the radio search is not available, try again later")]
+    Search(#[source] Box<dyn Error + Send + Sync>),
+    /// Why the last station failed, in the log. A link it holds was not the user's.
+    #[error("none of the radio stations found plays now")]
+    NotPlaying(#[source] Box<RadioError>),
     #[error("this link points to a private network")]
     Private,
     #[error("cannot reach the radio")]
@@ -193,6 +234,8 @@ impl RadioError {
                 | RadioError::Stalled
                 | RadioError::Dropped(_)
                 | RadioError::Ended
+                | RadioError::Search(_)
+                | RadioError::NotPlaying(_)
                 | RadioError::Setup
         )
     }
@@ -248,10 +291,15 @@ pub(super) fn own_addresses() -> Vec<IpAddr> {
     .collect()
 }
 
+/// An `http` or `https` link.
+fn is_web(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
 /// The scheme and an address in the link itself. A name is checked by `PublicOnly`
 /// when it is resolved.
 fn check(url: &Url) -> Result<(), RadioError> {
-    if !matches!(url.scheme(), "http" | "https") {
+    if !is_web(url) {
         return Err(RadioError::BadRedirect);
     }
     let ip = match url.host() {
@@ -372,13 +420,17 @@ fn client() -> Result<&'static Client, RadioError> {
     CLIENT.as_ref().ok_or(RadioError::Setup)
 }
 
-/// `GET` with ICY metadata asked for, following up to `MAX_REDIRECTS` redirects. Each
-/// address is checked before it is reached. Gives a successful answer.
-async fn get(client: &Client, url: &Url) -> Result<Response, RadioError> {
+/// `GET`, with ICY metadata asked for when `icy`, following up to `MAX_REDIRECTS`
+/// redirects. Each address is checked before it is reached. Gives a successful answer.
+async fn get(client: &Client, url: &Url, icy: bool) -> Result<Response, RadioError> {
     let mut url = url.clone();
     for _ in 0..=MAX_REDIRECTS {
         check(&url)?;
-        let request = client.get(url.clone()).header("Icy-MetaData", "1").send();
+        let mut request = client.get(url.clone());
+        if icy {
+            request = request.header("Icy-MetaData", "1");
+        }
+        let request = request.send();
         let response = timeout(ANSWER_TIMEOUT, request)
             .await
             .map_err(|_| RadioError::Timeout)?
@@ -498,7 +550,7 @@ pub(super) fn playlist_entries(
     let urls: Vec<Url> = entries
         .into_iter()
         .filter_map(|entry| base.join(entry).ok())
-        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .filter(is_web)
         .take(MAX_ENTRIES)
         .collect();
     if urls.is_empty() {
@@ -508,14 +560,31 @@ pub(super) fn playlist_entries(
     }
 }
 
-/// The station of a link, by the headers of its stream: the stream itself is not read.
-/// A failure is logged with its causes and the host of the link only.
-pub async fn resolve(query: &QueryType) -> Result<Found, RadioError> {
-    let QueryType::Link(url) = query else {
-        return Err(RadioError::NoSearch);
+/// The station of a link, or the one a search phrase finds, by the headers of its stream:
+/// the stream itself is not read. A failure is logged with its causes and the host of the
+/// link only.
+pub async fn resolve(query: &QueryType, kind: SearchKind) -> Result<Found, RadioError> {
+    let track = match query {
+        QueryType::Link(url) => look_up(url).await,
+        QueryType::Phrase(_) if kind != SearchKind::Track => Err(RadioError::NoAlbums),
+        QueryType::Phrase(phrase) => look_for(phrase).await,
     };
+    track.map(Found::track)
+}
+
+async fn look_for(phrase: &str) -> Result<TrackRef, RadioError> {
+    let result = search(RADIO_BROWSER, phrase).await;
+    match &result {
+        Ok(track) => debug!("the radio search found {}", track.title),
+        Err(err) if err.is_failure() => warn!("the radio search failed: {}", chain(err)),
+        Err(err) => debug!("the radio search found no station: {}", chain(err)),
+    }
+    result
+}
+
+async fn look_up(url: &Url) -> Result<TrackRef, RadioError> {
     let host = url.host_str().unwrap_or_default();
-    let result = timeout(LOOKUP_TIMEOUT, find(url))
+    let result = timeout(LOOKUP_TIMEOUT, find(url, None))
         .await
         .unwrap_or(Err(RadioError::Timeout));
     match &result {
@@ -523,22 +592,138 @@ pub async fn resolve(query: &QueryType) -> Result<Found, RadioError> {
         Err(err) if err.is_failure() => warn!("the radio at {host} failed: {}", chain(err)),
         Err(err) => debug!("the link at {host} is no radio: {}", chain(err)),
     }
-    result.map(Found::track)
+    result
 }
 
-async fn find(url: &Url) -> Result<TrackRef, RadioError> {
+/// A station as Radio Browser lists it. Anyone may add a station there, so its links are
+/// checked like links on the chat, and its name and page like those a station gives.
+#[derive(Default, Deserialize)]
+pub(super) struct Listing {
+    #[serde(default, deserialize_with = "or_default")]
+    pub(super) name: String,
+    /// The link the station was added with, followed by the bot like a link on the chat.
+    #[serde(default, deserialize_with = "or_default")]
+    pub(super) url: String,
+    /// `url` with its playlist and redirects followed when Radio Browser last checked it.
+    /// Tried after `url`: a redirect of a station often leads to a link with a token that
+    /// runs out.
+    #[serde(default, deserialize_with = "or_default")]
+    pub(super) url_resolved: String,
+    #[serde(default, deserialize_with = "or_default")]
+    pub(super) homepage: String,
+    /// 1 for HLS, which the bot cannot play yet.
+    #[serde(default, deserialize_with = "or_default")]
+    pub(super) hls: u8,
+}
+
+/// `null` as the default, one listing with a `null` must not fail the whole search.
+fn or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Option::<T>::deserialize(deserializer).map(Option::unwrap_or_default)
+}
+
+impl Listing {
+    /// The links to try, the one the station was added with first. None for HLS.
+    fn streams(&self) -> impl Iterator<Item = Url> {
+        let web = |link: &str| Url::parse(link).ok().filter(is_web);
+        [&self.url, &self.url_resolved]
+            .into_iter()
+            .filter(|_| self.hls == 0)
+            .filter_map(move |link| web(link))
+    }
+}
+
+/// The station Radio Browser finds first by the name `phrase` among those that work, the
+/// most played first. When a link does not answer as a radio, the next one plays, at
+/// most `MAX_TRIES` different links, each within `TRY_TIMEOUT`. `NotPlaying` when none
+/// does. Its name and homepage are those Radio Browser lists, a station often gives a
+/// placeholder or nothing.
+pub(super) async fn search(api: &str, phrase: &str) -> Result<TrackRef, RadioError> {
     let client = client()?;
-    let mut response = get(client, url).await?;
+    let listings = timeout(ANSWER_TIMEOUT, listings(client, api, phrase))
+        .await
+        .unwrap_or_else(|_| Err(Box::new(RadioError::Timeout)))
+        .map_err(RadioError::Search)?;
+    let mut tried: Vec<Url> = Vec::new();
+    let mut failure = None;
+    for listing in &listings {
+        for stream in listing.streams() {
+            if tried.len() == MAX_TRIES || tried.contains(&stream) {
+                continue;
+            }
+            tried.push(stream.clone());
+            let found = timeout(TRY_TIMEOUT, find(&stream, Some(listing)))
+                .await
+                .unwrap_or(Err(RadioError::Timeout));
+            match found {
+                Ok(track) => return Ok(track),
+                Err(err) => {
+                    debug!(
+                        "a station of the radio search at {} failed: {}",
+                        stream.host_str().unwrap_or_default(),
+                        chain(&err)
+                    );
+                    failure = Some(err);
+                }
+            }
+        }
+    }
+    match failure {
+        Some(err) => Err(RadioError::NotPlaying(Box::new(err))),
+        None if listings.iter().any(|listing| listing.hls != 0) => {
+            debug!("the radio search found only HLS stations");
+            Err(RadioError::Hls)
+        }
+        None => {
+            debug!(
+                "the radio search found {} stations without a link",
+                listings.len()
+            );
+            Err(RadioError::NoStation)
+        }
+    }
+}
+
+/// The stations named like `phrase` that worked when Radio Browser last checked them.
+async fn listings(
+    client: &Client,
+    api: &str,
+    phrase: &str,
+) -> Result<Vec<Listing>, Box<dyn Error + Send + Sync>> {
+    let url = Url::parse_with_params(
+        &format!("{api}/json/stations/search"),
+        [
+            ("name", phrase),
+            ("limit", SEARCH_LIMIT),
+            ("hidebroken", "true"),
+            ("order", "clickcount"),
+            ("reverse", "true"),
+        ],
+    )?;
+    let mut response = get(client, &url, false).await?;
+    let body = read_body(&mut response, MAX_SEARCH)
+        .await?
+        .ok_or("the answer is too big")?;
+    Ok(serde_json::from_slice(&body)?)
+}
+
+/// The station at `url`, named after `listing` when it comes from a search.
+async fn find(url: &Url, listing: Option<&Listing>) -> Result<TrackRef, RadioError> {
+    let client = client()?;
+    let mut response = get(client, url, true).await?;
     let format = match kind(response.url(), response.headers())? {
-        Kind::Stream => return station(url.clone(), response.headers()),
+        Kind::Stream => return station(url.clone(), response.headers(), listing),
         Kind::Playlist(format) => format,
     };
     let text = read_playlist(&mut response).await?;
     let mut failure = RadioError::EmptyPlaylist;
     for entry in playlist_entries(&text, format, response.url())? {
-        let found = match get(client, &entry).await {
+        let found = match get(client, &entry, true).await {
             Ok(response) => match kind(response.url(), response.headers()) {
-                Ok(Kind::Stream) => station(entry.clone(), response.headers()),
+                Ok(Kind::Stream) => station(entry.clone(), response.headers(), listing),
                 Ok(Kind::Playlist(_)) => Err(RadioError::NestedPlaylist),
                 Err(err) => Err(err),
             },
@@ -561,14 +746,22 @@ async fn find(url: &Url) -> Result<TrackRef, RadioError> {
 
 /// Reads a playlist up to `MAX_PLAYLIST` bytes.
 async fn read_playlist(response: &mut Response) -> Result<String, RadioError> {
+    let body = read_body(response, MAX_PLAYLIST)
+        .await?
+        .ok_or(RadioError::NotStream)?;
+    Ok(decode(&body))
+}
+
+/// The whole answer, `None` when it is over `max` bytes.
+async fn read_body(response: &mut Response, max: usize) -> Result<Option<Vec<u8>>, RadioError> {
     let mut body = Vec::new();
     while let Some(chunk) = next_chunk(response).await? {
         body.extend_from_slice(&chunk);
-        if body.len() > MAX_PLAYLIST {
-            return Err(RadioError::NotStream);
+        if body.len() > max {
+            return Ok(None);
         }
     }
-    Ok(decode(&body))
+    Ok(Some(body))
 }
 
 /// The next chunk of an answer, `None` at its end.
@@ -595,15 +788,23 @@ pub(super) fn metaint(headers: &HeaderMap) -> Result<Option<usize>, RadioError> 
         .ok_or(RadioError::BadMetadata)
 }
 
-/// The station as a track: its name (`icy-name`) as the title, its host without one.
-pub(super) fn station(stream: Url, headers: &HeaderMap) -> Result<TrackRef, RadioError> {
+/// The station as a track. Its name as the title: the one `listing` gives, the one the
+/// station gives (`icy-name`), or its host without either. Its page the same way.
+pub(super) fn station(
+    stream: Url,
+    headers: &HeaderMap,
+    listing: Option<&Listing>,
+) -> Result<TrackRef, RadioError> {
     metaint(headers)?;
     let stream = StreamUrl(stream);
     let header = |name: &str| headers.get(name).map(|value| decode(value.as_bytes()));
-    let title = header("icy-name")
-        .and_then(|name| clean(&name))
+    let title = listing
+        .and_then(|listing| words(&listing.name))
+        .or_else(|| header("icy-name").and_then(|name| words(&name)))
         .unwrap_or_else(|| stream.host().to_owned());
-    let page = header("icy-url").and_then(|page| homepage(&page, &stream));
+    let page = listing
+        .and_then(|listing| homepage(&listing.homepage, &stream))
+        .or_else(|| header("icy-url").and_then(|page| homepage(&page, &stream)));
     Ok(TrackRef {
         location: Location::Radio(Station { stream, page }),
         title,
@@ -623,7 +824,7 @@ fn homepage(text: &str, stream: &StreamUrl) -> Option<Url> {
         Url::parse(&format!("http://{text}"))
     }
     .ok()
-    .filter(|page| matches!(page.scheme(), "http" | "https"))?;
+    .filter(is_web)?;
     let host = page.host_str()?;
     let same = page.host_str() == stream.0.host_str() && page.path() == stream.0.path();
     let usable = host.contains('.')
@@ -650,6 +851,12 @@ fn clean(text: &str) -> Option<String> {
         .collect();
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// `clean` text with a letter or a digit. A name or a title of only punctuation (`-`) is
+/// a placeholder of the station.
+fn words(text: &str) -> Option<String> {
+    clean(text).filter(|text| text.chars().any(char::is_alphanumeric))
 }
 
 /// Splits ICY metadata out of a stream: `metaint` bytes of audio, a length byte (times
@@ -730,7 +937,7 @@ impl Icy {
 }
 
 /// The `StreamTitle` of a metadata block (`StreamTitle='Artist - Title'`, other keys may
-/// follow). `None` when the block has none, `Some(None)` when it is empty.
+/// follow). `None` when the block has none, `Some(None)` when it is empty or a placeholder.
 fn stream_title(block: &[u8]) -> Option<Option<String>> {
     const KEY: &str = "StreamTitle='";
     let text = decode(block);
@@ -740,7 +947,7 @@ fn stream_title(block: &[u8]) -> Option<Option<String>> {
     let end = rest
         .find("';")
         .unwrap_or(rest.trim_end().trim_end_matches('\'').len());
-    Some(clean(&rest[..end]))
+    Some(words(&rest[..end]))
 }
 
 /// Starts the stream of a station. It is fetched on a task of the runtime, and its audio
@@ -782,14 +989,51 @@ async fn download(
     }
 }
 
-/// `Ok` when ffmpeg is gone. A station never ends its stream on its own, so its end is
-/// `Ended`.
+/// `Ok` when ffmpeg is gone. A stream not heard for `UNHEARD` is let go, it costs the
+/// network and the station drops a listener that falls behind anyway. It is fetched again
+/// once ffmpeg read what the channel held, while the rest of the audio the bot kept ready
+/// plays, so it goes on live.
 async fn send_stream(
     stream: &StreamUrl,
     sender: &mpsc::Sender<io::Result<Vec<u8>>>,
     now: &NowPlaying,
 ) -> Result<(), RadioError> {
-    let mut response = get(client()?, &stream.0).await?;
+    loop {
+        match listen(stream, sender, now).await? {
+            Listened::Closed => return Ok(()),
+            Listened::Unheard { dropped } => {
+                debug!(
+                    "let the radio at {} go while it is not heard, {dropped} chunks dropped",
+                    stream.host()
+                );
+                // ffmpeg read all the channel holds: room for the burst a station sends
+                // on connecting. With less, most of it would be dropped, a gap after the
+                // first chunk.
+                if sender.reserve_many(CHUNKS).await.is_err() {
+                    return Ok(());
+                }
+                debug!("the radio at {} is heard again", stream.host());
+            }
+        }
+    }
+}
+
+/// Why `listen` let a stream go.
+enum Listened {
+    /// ffmpeg is gone.
+    Closed,
+    /// Nothing reached ffmpeg for `UNHEARD`, `dropped` chunks meanwhile.
+    Unheard { dropped: usize },
+}
+
+/// One connection to a stream. A station never ends its stream on its own, so its end is
+/// `Ended`.
+async fn listen(
+    stream: &StreamUrl,
+    sender: &mpsc::Sender<io::Result<Vec<u8>>>,
+    now: &NowPlaying,
+) -> Result<Listened, RadioError> {
+    let mut response = get(client()?, &stream.0, true).await?;
     if kind(response.url(), response.headers())? != Kind::Stream {
         return Err(RadioError::NotStream);
     }
@@ -797,6 +1041,7 @@ async fn send_stream(
     let started = Instant::now();
     let mut received: u128 = 0;
     let mut dropped = 0;
+    let mut heard = started;
     while let Some(chunk) = next_chunk(&mut response).await? {
         received += chunk.len() as u128;
         let allowed = MAX_BURST as u128 + started.elapsed().as_millis() * MAX_RATE as u128 / 1000;
@@ -809,19 +1054,25 @@ async fn send_stream(
             continue;
         }
         match sender.try_send(Ok(audio)) {
-            Ok(()) if dropped > 0 => {
-                debug!(
-                    "dropped {dropped} chunks of the radio at {} while it was not heard",
-                    stream.host()
-                );
-                dropped = 0;
+            Ok(()) => {
+                if dropped > 0 {
+                    debug!(
+                        "dropped {dropped} chunks of the radio at {} while it was not heard",
+                        stream.host()
+                    );
+                    dropped = 0;
+                }
+                heard = Instant::now();
             }
-            Ok(()) => {}
-            // Paused: ffmpeg reads nothing while the frame buffer is full. The download
-            // goes on, a station drops a listener that falls behind, so what it sends
-            // meanwhile is missed and the stream goes on live after a resume.
-            Err(TrySendError::Full(_)) => dropped += 1,
-            Err(TrySendError::Closed(_)) => return Ok(()),
+            // Paused: ffmpeg reads nothing while the frame buffer is full. What the station
+            // sends meanwhile is missed, so the stream goes on live after a resume.
+            Err(TrySendError::Full(_)) => {
+                dropped += 1;
+                if heard.elapsed() >= UNHEARD {
+                    return Ok(Listened::Unheard { dropped });
+                }
+            }
+            Err(TrySendError::Closed(_)) => return Ok(Listened::Closed),
         }
     }
     Err(RadioError::Ended)

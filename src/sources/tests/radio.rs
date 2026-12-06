@@ -8,15 +8,16 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use std::net::SocketAddr;
 use url::Url;
 
-use super::{Reply, Server, reply, serve};
+use super::{Reply, Server, TEST_PORTS, reply, serve};
 use crate::{
     audio::AudioInput,
     process::Stopper,
     sources::{
-        Location, QueryType, TrackRef,
+        Location, QueryType, SearchKind, TrackRef,
         radio::{
-            Blocked, Format, Icy, Kind, NowPlaying, RadioError, is_public, kind, metaint, open,
-            own_addresses, playlist_entries, public_only, reachable, resolve, station,
+            Blocked, Format, Icy, Kind, Listing, NowPlaying, RadioError, is_public, kind, metaint,
+            open, own_addresses, playlist_entries, public_only, reachable, resolve, search,
+            station,
         },
     },
 };
@@ -377,7 +378,7 @@ fn without_metadata_everything_is_audio() {
 }
 
 fn station_of(stream: &str, pairs: &[(&str, &str)]) -> TrackRef {
-    station(Url::parse(stream).unwrap(), &headers(pairs)).unwrap()
+    station(Url::parse(stream).unwrap(), &headers(pairs), None).unwrap()
 }
 
 fn page(track: &TrackRef) -> Option<String> {
@@ -456,7 +457,7 @@ const STREAM: &str = "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test 
 
 async fn found(link: &str) -> Result<TrackRef, RadioError> {
     let query = QueryType::Link(Url::parse(link).unwrap());
-    resolve(&query).await.map(|found| {
+    resolve(&query, SearchKind::Track).await.map(|found| {
         assert_eq!(found.tracks.len(), 1);
         assert_eq!(found.playlist, None);
         found.tracks.into_iter().next().unwrap()
@@ -685,9 +686,14 @@ async fn an_old_shoutcast_answer_cannot_be_read() {
 }
 
 #[tokio::test]
-async fn a_radio_has_no_search() {
+async fn a_radio_search_finds_no_albums_or_playlists() {
     let query = QueryType::Phrase("jazz".to_owned());
-    assert!(matches!(resolve(&query).await, Err(RadioError::NoSearch)));
+    for kind in [SearchKind::Album, SearchKind::Playlist] {
+        assert!(matches!(
+            resolve(&query, kind).await,
+            Err(RadioError::NoAlbums)
+        ));
+    }
 }
 
 async fn opened(server: &Server, path: &str, stop: &Stopper) -> (Box<dyn Read + Send>, NowPlaying) {
@@ -913,7 +919,7 @@ async fn a_dead_stream_of_a_playlist_is_skipped() {
 async fn a_slow_playlist_cannot_hold_a_lookup() {
     let server = serve(&[(
         "/slow.pls",
-        Reply::trickle("HTTP/1.1 200 OK\nContent-Type: audio/x-scpls"),
+        reply("HTTP/1.1 200 OK\nContent-Type: audio/x-scpls", b"").trickling(),
     )])
     .await;
     let started = Instant::now();
@@ -1026,7 +1032,7 @@ async fn a_dropped_stream_never_shows_its_link() {
 async fn a_name_that_leads_to_a_private_address_is_never_played() {
     let server = serve(&[("/live", reply(STREAM, b"abcd").stalling())]).await;
     let link = server.url("/live").replace("127.0.0.1", "localhost");
-    let track = station(Url::parse(&link).unwrap(), &HeaderMap::new()).unwrap();
+    let track = station(Url::parse(&link).unwrap(), &HeaderMap::new(), None).unwrap();
     let Location::Radio(station) = &track.location else {
         panic!("not a radio: {track:?}");
     };
@@ -1162,7 +1168,12 @@ async fn a_station_that_now_sends_a_playlist_is_not_played() {
         ),
     )])
     .await;
-    let track = station(Url::parse(&server.url("/live")).unwrap(), &HeaderMap::new()).unwrap();
+    let track = station(
+        Url::parse(&server.url("/live")).unwrap(),
+        &HeaderMap::new(),
+        None,
+    )
+    .unwrap();
     let Location::Radio(station) = &track.location else {
         panic!("not a radio: {track:?}");
     };
@@ -1223,6 +1234,424 @@ fn a_station_name_loses_control_characters() {
         "icy-name",
         HeaderValue::from_bytes(b"Test\x9b31m\tFM").unwrap(),
     );
-    let track = station(Url::parse("https://stream.example/live").unwrap(), &headers).unwrap();
+    let track = station(
+        Url::parse("https://stream.example/live").unwrap(),
+        &headers,
+        None,
+    )
+    .unwrap();
     assert_eq!(track.title, "Test31mFM");
+}
+
+#[test]
+fn a_placeholder_name_or_title_is_none() {
+    for name in ["-", " - ", "...", "|"] {
+        let track = station_of("https://stream.example/live", &[("icy-name", name)]);
+        assert_eq!(track.title, "stream.example", "{name}");
+    }
+    assert_eq!(
+        station_of("https://stream.example/live", &[("icy-name", "357")]).title,
+        "357"
+    );
+    let (_, title) = fed(Some(4), &icy_stream(b"StreamTitle=' - ';"), 3);
+    assert_eq!(title, None);
+}
+
+fn listing(name: &str, url: &str, homepage: &str) -> Listing {
+    Listing {
+        name: name.to_owned(),
+        url: url.to_owned(),
+        homepage: homepage.to_owned(),
+        ..Listing::default()
+    }
+}
+
+#[test]
+fn a_listed_name_and_page_come_before_the_stations_own() {
+    let stream = Url::parse("https://stream.example/live").unwrap();
+    let own = headers(&[("icy-name", "Own FM"), ("icy-url", "https://own.example/")]);
+    let listed = listing("Listed FM", "", "https://listed.example/");
+    let track = station(stream.clone(), &own, Some(&listed)).unwrap();
+    assert_eq!(track.title, "Listed FM");
+    assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
+    let placeholder = listing("-", "", "N/A");
+    let track = station(stream, &own, Some(&placeholder)).unwrap();
+    assert_eq!(track.title, "Own FM");
+    assert_eq!(page(&track).as_deref(), Some("https://own.example/"));
+}
+
+const SEARCH: &str =
+    "/json/stations/search?name=test+fm&limit=10&hidebroken=true&order=clickcount&reverse=true";
+const JSON: &str = "HTTP/1.1 200 OK\nContent-Type: application/json";
+
+#[tokio::test]
+async fn a_search_plays_the_first_listed_station_that_answers() {
+    let stations = serve(&[
+        ("/live", reply(STREAM, b"").stalling()),
+        ("/hls", reply(STREAM, b"").stalling()),
+    ])
+    .await;
+    let entries = serde_json::json!([
+        {"name": "HLS FM", "url_resolved": stations.url("/hls"), "hls": 1},
+        {"name": "Gone FM", "url": "pls", "url_resolved": stations.url("/gone")},
+        {"name": "Ftp FM", "url": "ftp://ftp.example/live", "url_resolved": "ftp://ftp.example/live"},
+        {"name": "Listed FM", "url": stations.url("/live"), "homepage": "https://listed.example/", "url_resolved": stations.url("/stale")},
+        {"name": "Later FM", "url_resolved": stations.url("/live")},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let track = search(&api.url(""), "test fm").await.unwrap();
+    assert_eq!(track.title, "Listed FM");
+    assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
+    let requests = api.requests();
+    assert_eq!(requests.len(), 1);
+    assert!(
+        !requests[0].to_ascii_lowercase().contains("icy-metadata"),
+        "{}",
+        requests[0]
+    );
+    let targets: Vec<String> = stations
+        .requests()
+        .iter()
+        .map(|request| request.split(' ').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(targets, ["/gone", "/live"]);
+}
+
+#[tokio::test]
+async fn a_search_tries_at_most_three_stations() {
+    let stations = serve(&[]).await;
+    let entries: Vec<serde_json::Value> = (0..5)
+        .map(|i| serde_json::json!({"name": format!("FM {i}"), "url_resolved": stations.url(&format!("/{i}"))}))
+        .collect();
+    let body = serde_json::to_vec(&entries).unwrap();
+    let api = serve(&[(SEARCH, reply(JSON, &body))]).await;
+    let err = search(&api.url(""), "test fm").await.unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "none of the radio stations found plays now"
+    );
+    let RadioError::NotPlaying(last) = err else {
+        panic!("{err:?}");
+    };
+    assert!(matches!(*last, RadioError::Status(404)), "{last:?}");
+    assert_eq!(stations.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_search_without_a_playable_station_finds_none() {
+    for body in [
+        "[]",
+        r#"[{"name": "No FM"}]"#,
+        r#"[{"url": ""}]"#,
+        r#"[{"name": "Ftp FM", "url": "ftp://ftp.example/live"}]"#,
+        r#"[{"name": null, "url": null, "url_resolved": null, "homepage": null, "hls": null}]"#,
+    ] {
+        let api = serve(&[(SEARCH, reply(JSON, body.as_bytes()))]).await;
+        assert!(
+            matches!(
+                search(&api.url(""), "test fm").await,
+                Err(RadioError::NoStation)
+            ),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_search_that_fails_is_not_available() {
+    let huge = format!("[{}]", " ".repeat(300 * 1024));
+    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = closed.local_addr().unwrap().port();
+    drop(closed);
+    TEST_PORTS.lock().unwrap().push(port);
+    let err = search(&format!("http://127.0.0.1:{port}"), "test fm")
+        .await
+        .unwrap_err();
+    TEST_PORTS.lock().unwrap().retain(|&open| open != port);
+    let RadioError::Search(cause) = err else {
+        panic!("{err:?}");
+    };
+    assert!(
+        matches!(
+            cause.downcast_ref::<RadioError>(),
+            Some(RadioError::Connect(_))
+        ),
+        "{cause:?}"
+    );
+    for answer in [
+        reply("HTTP/1.1 503 Service Unavailable\nContent-Length: 0", b""),
+        reply(JSON, b"<html>maintenance</html>"),
+        reply(JSON, br#"{"name": "Not a list"}"#),
+        reply(JSON, huge.as_bytes()),
+    ] {
+        let api = serve(&[(SEARCH, answer)]).await;
+        let err = search(&api.url(""), "test fm").await.unwrap_err();
+        assert!(matches!(err, RadioError::Search(_)), "{err:?}");
+        assert_eq!(
+            err.to_string(),
+            "the radio search is not available, try again later"
+        );
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let err = search(&format!("http://127.0.0.1:{port}"), "test fm")
+        .await
+        .unwrap_err();
+    assert!(matches!(err, RadioError::Search(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_listed_station_on_a_private_address_is_refused() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let body =
+        format!(r#"[{{"name": "Home FM", "url_resolved": "http://127.0.0.1:{port}/live"}}]"#);
+    let api = serve(&[(SEARCH, reply(JSON, body.as_bytes()))]).await;
+    let err = search(&api.url(""), "test fm").await.unwrap_err();
+    let RadioError::NotPlaying(last) = err else {
+        panic!("{err:?}");
+    };
+    assert!(matches!(*last, RadioError::Private), "{last:?}");
+    let accepted = tokio::time::timeout(Duration::from_millis(100), listener.accept()).await;
+    assert!(accepted.is_err());
+}
+
+#[tokio::test]
+async fn a_stream_not_heard_is_let_go_and_fetched_again_when_heard() {
+    let body: Vec<u8> = (0..1500 * 1024).map(|i| (i % 251) as u8).collect();
+    let server = serve(&[(
+        "/live",
+        reply("HTTP/1.1 200 OK\nContent-Type: audio/mpeg", &body).trickling(),
+    )])
+    .await;
+    let (mut reader, _) = opened(&server, "/live", &Stopper::new()).await;
+    let started = Instant::now();
+    while server.hung_up() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(server.requests().len(), 2);
+    let mut reader = tokio::task::spawn_blocking(move || {
+        let mut first = [0u8; 1];
+        reader.read_exact(&mut first).unwrap();
+        reader
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(server.requests().len(), 2);
+    let wanted = body.len() + 1;
+    let data = tokio::task::spawn_blocking(move || {
+        let mut data = vec![0u8; wanted];
+        reader.read_exact(&mut data).map(|()| data)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(data[..3], body[1..4]);
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[tokio::test]
+#[ignore = "reaches Radio Browser and a real station over the network"]
+async fn real_search_finds_a_station_by_its_name() {
+    let track = search("https://all.api.radio-browser.info", "groove salad")
+        .await
+        .unwrap();
+    assert!(
+        track.title.starts_with("SomaFM Groove Salad"),
+        "{}",
+        track.title
+    );
+    assert_eq!(
+        page(&track).as_deref(),
+        Some("https://somafm.com/groovesalad/")
+    );
+}
+
+#[tokio::test]
+async fn a_stream_that_is_heard_is_kept() {
+    let body: Vec<u8> = (0..1500 * 1024).map(|i| (i % 251) as u8).collect();
+    let server = serve(&[(
+        "/live",
+        reply("HTTP/1.1 200 OK\nContent-Type: audio/mpeg", &body).trickling_every(50),
+    )])
+    .await;
+    let (mut reader, _) = opened(&server, "/live", &Stopper::new()).await;
+    let reader = tokio::task::spawn_blocking(move || {
+        let mut buf = vec![0u8; 1 << 20];
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(1500) {
+            assert!(reader.read(&mut buf).unwrap() > 0);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        reader
+    })
+    .await
+    .unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(server.hung_up(), 1);
+    assert_eq!(server.requests().len(), 2);
+    drop(reader);
+}
+
+#[tokio::test]
+async fn a_stream_that_cannot_be_fetched_again_fails_its_playback() {
+    let body: Vec<u8> = (0..1500 * 1024).map(|i| (i % 251) as u8).collect();
+    let server = serve(&[(
+        "/live",
+        reply("HTTP/1.1 200 OK\nContent-Type: audio/mpeg", &body).trickling(),
+    )])
+    .await;
+    let (reader, _) = opened(&server, "/live", &Stopper::new()).await;
+    let started = Instant::now();
+    while server.hung_up() < 2 {
+        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let requests = server.requests();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.to_ascii_lowercase().contains("icy-metadata: 1")),
+        "{requests:?}"
+    );
+    drop(server);
+    let (data, end) = read_all(reader).await;
+    assert!(!data.is_empty());
+    assert!(matches!(radio_failure(end), RadioError::Private));
+}
+
+#[tokio::test]
+async fn a_listed_playlist_is_named_after_its_listing() {
+    let stations = serve(&[
+        (
+            "/listen.pls",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: audio/x-scpls",
+                b"[playlist]\nFile1=/live\n",
+            ),
+        ),
+        ("/live", reply(STREAM, b"").stalling()),
+    ])
+    .await;
+    let entries = serde_json::json!([
+        {"name": "Ftp FM", "url": "ftp://ftp.example/live", "url_resolved": stations.url("/live")},
+        {"name": "Listed FM", "url": stations.url("/listen.pls"), "homepage": "https://listed.example/"},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    assert_eq!(
+        search(&api.url(""), "test fm").await.unwrap().title,
+        "Ftp FM"
+    );
+    let entries = serde_json::json!([
+        {"name": "Ftp FM", "url": "ftp://ftp.example/live"},
+        {"name": "Listed FM", "url": stations.url("/listen.pls"), "homepage": "https://listed.example/"},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let track = search(&api.url(""), "test fm").await.unwrap();
+    assert_eq!(track.title, "Listed FM");
+    assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
+    let requests = stations.requests();
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.to_ascii_lowercase().contains("icy-metadata: 1")),
+        "{requests:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_search_tries_each_link_once_and_the_resolved_one_after_the_added_one() {
+    let stations = serve(&[
+        (
+            "/page",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: text/html\nContent-Length: 2",
+                b"hi",
+            ),
+        ),
+        ("/live", reply(STREAM, b"").stalling()),
+    ])
+    .await;
+    let entries = serde_json::json!([
+        {"name": "Gone FM", "url": stations.url("/gone")},
+        {"name": "Gone FM", "url": stations.url("/gone"), "url_resolved": stations.url("/gone")},
+        {"name": "Page FM", "url": stations.url("/page"), "url_resolved": stations.url("/live")},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    assert_eq!(
+        search(&api.url(""), "test fm").await.unwrap().title,
+        "Page FM"
+    );
+    let targets: Vec<String> = stations
+        .requests()
+        .iter()
+        .map(|request| request.split(' ').nth(1).unwrap().to_owned())
+        .collect();
+    assert_eq!(targets, ["/gone", "/page", "/live"]);
+}
+
+#[tokio::test]
+async fn a_search_of_only_hls_stations_says_so() {
+    let body = r#"[{"name": "HLS FM", "url": "https://hls.example/live.m3u8", "hls": 1}]"#;
+    let api = serve(&[(SEARCH, reply(JSON, body.as_bytes()))]).await;
+    assert!(matches!(
+        search(&api.url(""), "test fm").await,
+        Err(RadioError::Hls)
+    ));
+}
+
+#[tokio::test]
+async fn silent_stations_each_get_their_turn() {
+    let stations = serve(&[
+        ("/a", Reply::silent()),
+        ("/b", Reply::silent()),
+        ("/c", Reply::silent()),
+    ])
+    .await;
+    let entries = serde_json::json!([
+        {"name": "A FM", "url": stations.url("/a")},
+        {"name": "B FM", "url": stations.url("/b")},
+        {"name": "C FM", "url": stations.url("/c")},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let err = search(&api.url(""), "test fm").await.unwrap_err();
+    let RadioError::NotPlaying(last) = err else {
+        panic!("{err:?}");
+    };
+    assert!(matches!(*last, RadioError::Timeout), "{last:?}");
+    assert_eq!(stations.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_slow_search_is_not_available() {
+    let api = serve(&[(SEARCH, reply(JSON, b"[").trickling_every(100))]).await;
+    let err = tokio::time::timeout(Duration::from_secs(5), search(&api.url(""), "test fm"))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(matches!(err, RadioError::Search(_)), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_trickling_station_cannot_hold_a_search() {
+    let stations = serve(&[
+        (
+            "/slow.pls",
+            reply("HTTP/1.1 200 OK\nContent-Type: audio/x-scpls", b"").trickling_every(100),
+        ),
+        ("/live", reply(STREAM, b"").stalling()),
+    ])
+    .await;
+    let entries = serde_json::json!([
+        {"name": "Slow FM", "url": stations.url("/slow.pls")},
+        {"name": "Live FM", "url": stations.url("/live")},
+    ]);
+    let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let track = tokio::time::timeout(Duration::from_secs(5), search(&api.url(""), "test fm"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(track.title, "Live FM");
 }

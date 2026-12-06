@@ -34,7 +34,7 @@ pub enum CommandError {
     #[error("flags are only for search phrases, add a link without them")]
     FlagsWithLink,
 
-    #[error("unknown source {}, try: tidal, spotify, youtube, soundcloud, local", chat::escape(.0))]
+    #[error("unknown source {}, try: tidal, spotify, youtube, soundcloud, local, radio", chat::escape(.0))]
     UnknownSource(String),
 
     #[error("{} is not a positive number", chat::escape(.0))]

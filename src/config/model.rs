@@ -380,7 +380,8 @@ pub enum SourceKind {
     /// Only for links, it has no search: never a default source or a `--source`.
     #[serde(skip)]
     Twitch,
-    /// Only for links, like `Twitch`.
+    /// Links, and `--source radio` to find a station by its name. Never a default source:
+    /// a phrase without `--source` looks for a song.
     #[serde(skip)]
     Radio,
 }

@@ -8,7 +8,8 @@
 //! - `lookup_changed`: whether a new config changes how a link is looked up
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
 //! - `yt_dlp`: the runner of YouTube, SoundCloud and Twitch
-//! - `radio`: streams the bot fetches itself, from public addresses only
+//! - `radio`: streams the bot fetches itself, from public addresses only, and the search of
+//!   stations by their names
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
 pub mod cookies;
@@ -263,7 +264,9 @@ pub async fn resolve(
         SourceKind::Twitch => twitch::resolve(yt_dlp, query)
             .await
             .map_err(|err| err.to_string()),
-        SourceKind::Radio => radio::resolve(query).await.map_err(|err| err.to_string()),
+        SourceKind::Radio => radio::resolve(query, kind)
+            .await
+            .map_err(|err| err.to_string()),
         SourceKind::Local => match query {
             // TODO: an album is a subdirectory of `music_dir`.
             QueryType::Phrase(_) if kind != SearchKind::Track => {
