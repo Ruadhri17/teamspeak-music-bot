@@ -193,11 +193,11 @@ Songs are shown as `artist - track` when YouTube names the artist, which it does
 
 ### `!queue [page]`
 
-Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue 2` shows the second page. In the last seconds of a song, the next one is shown as `Next:` without a number: it is already being prepared, so `!queue remove` does not reach it, `!next` skips to it, `!queue jump` skips it. When it appears, every number below it goes down by one: check `!queue` again before removing or jumping in the last seconds of a song.
+Shows the song that is playing now and the upcoming songs, numbered from 1. A long queue is split into pages: `!queue 2` shows the second page. The numbers change only when the next song starts playing, when songs are added or removed, or when a song that cannot be played is skipped. In the last seconds of a song the next one is already being prepared, it still shows as `1.` and every command reaches it by that number.
 
 ### `!queue remove <number>` / `<from>..<to>` / `last` / `<name>`
 
-Removes the song with the given number, as shown by `!queue`. `!queue remove 2..5` removes the songs from 2 to 5, both included. A range that goes past the end of the queue, or starts at the bigger number, removes nothing and the bot says why. `!queue remove last` removes the song at the end of the queue, for example one you have just added by mistake, without looking up its number.
+Removes the song with the given number, as shown by `!queue`. In the last seconds of a song this works for the song already being prepared too: the song playing now ends as usual and the one after the removed song follows, a song from YouTube, SoundCloud, Twitch or a radio after a few seconds of loading. `!queue remove 2..5` removes the songs from 2 to 5, both included. A range that goes past the end of the queue, or starts at the bigger number, removes nothing and the bot says why. `!queue remove last` removes the song at the end of the queue, for example one you have just added by mistake, without looking up its number.
 
 `!queue remove get lucky` removes the song whose name contains `get lucky`, in any case, and the bot answers with its full name, e.g. `removed: Daft Punk - Get Lucky`, so a song picked by mistake can be added again. When several songs match, nothing is removed and the bot lists their numbers, e.g. `2 songs match, remove one by its number: 3, 7`. A single word that is a number is always a position, also written as `#3`, `3.` or `+3`. `last` alone, in any case, is always the last song: `!queue remove last christmas` searches for the name. Several numbers, such as `!queue remove 1 2`, are refused, use a range or remove one song at a time. Removing by number or range is silent, `!queue` shows the result.
 
@@ -205,7 +205,7 @@ To skip the song that is playing now, use `!next`. Removing by name does not rea
 
 ### `!queue jump <number>`
 
-Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube, SoundCloud, Twitch or a radio starts after a few seconds of loading, and the songs before the chosen one leave the queue, the one shown as `Next:` too. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
+Skips to the song with the given number, as shown by `!queue`, and plays it. The song playing now stops at once, a song from YouTube, SoundCloud, Twitch or a radio starts after a few seconds of loading, and the songs before the chosen one leave the queue. In the last seconds of a song, `!queue jump 1` is the same as `!next`: the song is ready and starts at once. A paused bot starts playing. A number past the end of the queue changes nothing and the bot says so. The command takes a number only.
 
 ### `!queue clear`
 
