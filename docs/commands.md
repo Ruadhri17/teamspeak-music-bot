@@ -91,6 +91,7 @@ Examples:
 !play --playlist chill evening
 !play --source youtube get lucky daft punk
 !play --source soundcloud get lucky
+!play --source radio groove salad
 !play https://soundcloud.com/<artist>/sets/<name>
 !play https://www.twitch.tv/<channel>
 !play https://stream.example.com/live.mp3
@@ -135,12 +136,13 @@ Internet radio:
 - Any other `http://` or `https://` link is taken as an internet radio stream (Icecast or Shoutcast), for example the address a station gives for its player or for VLC. Write the link with `https://` or `http://`, without it the bot searches for the text instead.
 - The link may point to the stream itself or to a playlist of it (`.pls` or `.m3u`). The first stream of the playlist that answers plays, a station often lists a few mirrors. HLS streams (`.m3u8` with `#EXT-X-` lines) are not supported yet (`HLS radio streams are not supported yet`), nor servers that answer in the old Shoutcast way (`ICY 200 OK`, the bot says `cannot reach the radio`).
 - The stream plays until you skip it with `!next`. When the station ends it, the connection drops or the stream sends nothing for 20 seconds, the bot says so (`the radio ended its stream`, `the radio connection dropped`, `the radio stopped sending`) and the queue moves on. Add the station again to go on listening.
-- `!current` shows the name the station gives itself, and the song it plays now when the station sends it, e.g. `Some Radio: Artist - Title (radio, live 12:03)`. A station that sends no song shows only its name, one without a name shows the name of its server. The programme is not shown, stations do not send it in the stream. The song changes in `!current` up to half a minute before it is heard: the station sends the song ahead of the audio the bot keeps ready.
+- `!current` shows the name the station gives itself, and the song it plays now when the station sends it, e.g. `Some Radio: Artist - Title (radio, live 12:03)`. A station that sends no song shows only its name, one without a name shows the name of its server. A name or a song of only punctuation, like `-`, counts as none. The programme is not shown, stations do not send it in the stream. The song changes in `!current` up to half a minute before it is heard: the station sends the song ahead of the audio the bot keeps ready.
 - The bot only connects to public addresses on the internet. A link to a private network (`192.168.x.x`, `10.x.x.x`, `localhost` and the like) or to the bot's own server, also through a redirect, is refused (`this link points to a private network`). Links to web pages of other sites are refused (`this link is not from a supported site or a radio stream`), and so are audio files (`this link is an audio file, not a radio stream`), also one that comes faster than a radio sends, which is found out only when it starts.
 - A link may contain a private token of your account at the station (`?token=...`). The bot never writes the link to the chat or to its log, only the name of the server goes to the log. `!current` links to the homepage the station gives, never to the stream. Your own `!play` message with the link is still seen by everyone in the channel, send it in a private message to the bot to keep the token to yourself.
 - A playlist is read when the station is added. A link that holds a token valid for a short time may stop working while it waits in the queue.
-- Pausing a radio does not stop the station. After `!resume` the bot plays what it had ready (up to about half a minute), then goes on live, the rest of the pause is missed. The bot keeps receiving the stream during the pause, about 60 MB an hour at 128 kbit/s.
-- Radio has no search in the bot (`--source radio` says so), add a station by the link of its stream. A radio cannot be the sound of an event, it would never end, so the sound of an event cannot be a link of another site at all.
+- Pausing a radio does not stop the station. After `!resume` the bot plays what it had ready (up to about half a minute), then goes on live, the rest of the pause is missed. During a longer pause the bot disconnects from the station, half a minute after its buffer is full, which is about a minute into the pause with the default `audio.max_buffer` and later with a bigger one. A long pause then costs no data. After `!resume` the bot plays what it had ready and meanwhile connects again. Where the two connections meet up to a second of sound may be lost. If the station cannot be reached at that moment, the bot says so and the queue moves on.
+- `!play --source radio <name>` finds a station by its name in [Radio Browser](https://www.radio-browser.info), a public database of stations, e.g. `!play --source radio groove salad`. The most played station whose name contains the phrase plays, among those that worked when Radio Browser last checked them. `!current` then shows the name and the homepage Radio Browser lists. When a station does not answer, the next one found plays, at most three are tried. When none of them plays, the bot says `none of the radio stations found plays now`. Stations that only send HLS are left out, a search that finds only those says `HLS radio streams are not supported yet`. Nothing found is `no radio station found`, Radio Browser down is `the radio search is not available, try again later`. The links in Radio Browser are added by anyone, so the bot checks them like links on the chat. A search is never a default source, a phrase without `--source radio` searches for a song.
+- A radio cannot be the sound of an event, it would never end, so the sound of an event cannot be a link of another site at all.
 
 **Search phrases** are free text, passed to the service's search just as you typed them. You can write the title alone, the artist and the title, the title and the artist, and so on. The bot adds the **first result**.
 
@@ -150,6 +152,7 @@ Internet radio:
   - `--playlist` searches **public playlists** on YouTube. YouTube mixes in the results are skipped.
   - The local source has no albums or playlists yet.
   - SoundCloud searches only tracks. Add a SoundCloud album or playlist by its link.
+  - The radio search finds stations, not albums or playlists.
 - The search uses the **default source** (YouTube, unless changed in the configuration). Use `--source` to pick another one:
 
 | `--source` value | What it plays | Status |
@@ -159,6 +162,7 @@ Internet radio:
 | `youtube` | YouTube / YouTube Music (default) | Supported |
 | `soundcloud` | SoundCloud | Supported |
 | `local` | Audio files stored on the bot's server | Supported |
+| `radio` | Internet radio stations by their names, from Radio Browser | Supported |
 
 After adding:
 
