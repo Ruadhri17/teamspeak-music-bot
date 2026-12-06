@@ -985,11 +985,15 @@ async fn current_of_a_radio_shows_its_song_and_links_its_page() {
 }
 
 #[tokio::test]
-async fn a_radio_search_is_refused() {
+async fn a_radio_search_that_fails_is_told() {
     let mut h = Harness::new();
     assert_eq!(
         h.add_outbox("!play --source radio jazz").await,
-        on_channel("radio takes a link to a stream, it has no search")
+        on_channel("the radio search is not available, try again later")
+    );
+    assert_eq!(
+        h.add_outbox("!play --album --source radio jazz").await,
+        on_channel("the radio search finds stations, not albums or playlists")
     );
     assert!(h.is_idle());
 }
