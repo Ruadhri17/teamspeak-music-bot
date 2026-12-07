@@ -11,7 +11,7 @@ use crate::{
     process::Stopper,
     sources::radio::{
         RadioError,
-        net::{Blocked, is_public, own_addresses, public_only, reachable},
+        net::{Blocked, head_end, icy_head, is_public, own_addresses, public_only, reachable},
         station::station,
     },
 };
@@ -284,4 +284,41 @@ async fn a_redirect_without_a_target_is_refused() {
         found(&server.url("/same")).await,
         Err(RadioError::Status(304))
     ));
+}
+
+#[test]
+fn an_old_shoutcast_head_gives_its_headers() {
+    let head = b"ICY 200 OK\r\nicy-name:Old FM \r\nICY-METAINT: 8192\r\nno header\r\ncontent-type: audio/mpeg";
+    let headers = icy_head(head).unwrap();
+    assert_eq!(headers["icy-name"], "Old FM");
+    assert_eq!(headers["icy-metaint"], "8192");
+    assert_eq!(headers["content-type"], "audio/mpeg");
+    assert_eq!(headers.len(), 3);
+    let latin = icy_head(b"ICY 200 OK\nicy-name: Caf\xe9 FM").unwrap();
+    assert_eq!(latin["icy-name"].as_bytes(), b"Caf\xe9 FM");
+}
+
+#[test]
+fn an_old_shoutcast_head_with_another_status_fails() {
+    assert!(matches!(
+        icy_head(b"ICY 302 Found"),
+        Err(RadioError::Status(302))
+    ));
+    assert!(matches!(
+        icy_head(b"HTTP/1.1 200 OK"),
+        Err(RadioError::BadAnswer)
+    ));
+    assert!(matches!(
+        icy_head(b"XYZ 200 OK"),
+        Err(RadioError::BadAnswer)
+    ));
+}
+
+#[test]
+fn a_head_ends_at_the_first_empty_line() {
+    assert_eq!(head_end(b"ICY 200 OK\r\na: b\r\n\r\nabcd"), Some((17, 20)));
+    assert_eq!(head_end(b"ICY 200 OK\na: b\n\nabcd"), Some((15, 17)));
+    assert_eq!(head_end(b"ICY 200 OK\na: b\n\r\nabcd"), Some((15, 18)));
+    assert_eq!(head_end(b"ICY 200 OK\n\nab\r\n\r\n"), Some((10, 12)));
+    assert_eq!(head_end(b"ICY 200 OK\r\na: b\r\n"), None);
 }

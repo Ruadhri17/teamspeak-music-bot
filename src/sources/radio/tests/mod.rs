@@ -128,6 +128,7 @@ pub(crate) struct Reply {
     stall: bool,
     trickle: bool,
     every: u64,
+    piece: usize,
 }
 
 pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
@@ -137,6 +138,7 @@ pub(crate) fn reply(head: &str, body: &[u8]) -> Reply {
         stall: false,
         trickle: false,
         every: 500,
+        piece: 0,
     }
 }
 
@@ -153,7 +155,24 @@ impl Reply {
             stall: true,
             trickle: false,
             every: 500,
+            piece: 0,
         }
+    }
+
+    pub(crate) fn raw_in_pieces(data: &[u8], piece: usize) -> Self {
+        Reply {
+            head: String::new(),
+            body: data.to_vec(),
+            stall: false,
+            trickle: false,
+            every: 5,
+            piece,
+        }
+    }
+
+    pub(crate) fn apart(mut self, millis: u64) -> Self {
+        self.every = millis;
+        self
     }
 
     pub(crate) fn trickling(mut self) -> Self {
@@ -230,7 +249,16 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
                     .map(|(_, reply)| reply.clone())
                     .unwrap_or_else(|| reply("HTTP/1.1 404 Not Found\nContent-Length: 0", b""));
                 let _ = socket.write_all(reply.head.as_bytes()).await;
-                let _ = socket.write_all(&reply.body).await;
+                if reply.piece == 0 {
+                    let _ = socket.write_all(&reply.body).await;
+                } else {
+                    for piece in reply.body.chunks(reply.piece) {
+                        tokio::time::sleep(std::time::Duration::from_millis(reply.every)).await;
+                        if socket.write_all(piece).await.is_err() {
+                            return;
+                        }
+                    }
+                }
                 if reply.trickle {
                     loop {
                         tokio::time::sleep(std::time::Duration::from_millis(reply.every)).await;

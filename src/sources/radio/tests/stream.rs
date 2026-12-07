@@ -7,8 +7,8 @@ use reqwest::header::HeaderMap;
 use url::Url;
 
 use super::{
-    STREAM, Server, found, metadata_stream, open_track, radio_failure, read_all, reply, serve,
-    shown,
+    Reply, STREAM, Server, found, metadata_stream, open_track, radio_failure, read_all, reply,
+    serve, shown,
 };
 use crate::{
     process::Stopper,
@@ -54,6 +54,41 @@ async fn an_old_shoutcast_stream_plays_with_its_song() {
     let err = end.unwrap_err();
     let err = err.get_ref().unwrap().downcast_ref::<RadioError>().unwrap();
     assert!(matches!(err, RadioError::Ended), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_head_in_pieces_plays() {
+    let mut data = b"ICY 200 OK\nicy-name: Old FM\nicy-metaint: 4\n\n".to_vec();
+    data.extend(metadata_stream(b"StreamTitle='Artist - Title';"));
+    let server = serve(&[("/;", Reply::raw_in_pieces(&data, 43))]).await;
+    let track = found(&server.url("/;")).await.unwrap();
+    assert_eq!(track.title, "Old FM");
+    let (reader, now) = open_track(&track, &Stopper::new());
+    let (data, end) = read_all(reader).await;
+    assert_eq!(data, b"abcdefghijkl");
+    assert_eq!(now.get().as_deref(), Some("Artist - Title"));
+    assert!(matches!(radio_failure(end), RadioError::Ended));
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_head_that_never_ends_times_out() {
+    let server = serve(&[(
+        "/;",
+        Reply::raw_in_pieces(b"ICY 200 OK\nicy-name: Old FM", 0).trickling_every(100),
+    )])
+    .await;
+    let track = station(
+        Url::parse(&server.url("/;")).unwrap(),
+        &HeaderMap::new(),
+        None,
+    )
+    .unwrap();
+    let (reader, _) = open_track(&track, &Stopper::new());
+    let (data, end) = tokio::time::timeout(Duration::from_secs(5), read_all(reader))
+        .await
+        .unwrap();
+    assert!(data.is_empty());
+    assert!(matches!(radio_failure(end), RadioError::Timeout));
 }
 
 #[tokio::test]
