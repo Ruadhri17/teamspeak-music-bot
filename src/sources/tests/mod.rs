@@ -3,6 +3,7 @@ mod local;
 mod query;
 mod radio;
 mod soundcloud;
+mod stations;
 mod twitch;
 mod youtube;
 

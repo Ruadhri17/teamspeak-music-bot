@@ -2484,6 +2484,7 @@ dependencies = [
  "clap",
  "cliclack",
  "futures",
+ "icu_normalizer",
  "percent-encoding",
  "reqwest",
  "rustix",

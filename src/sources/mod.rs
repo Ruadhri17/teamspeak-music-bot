@@ -8,8 +8,8 @@
 //! - `lookup_changed`: whether a new config changes how a link is looked up
 //! - `music_dir`: the folder of the local source, used for lookups and for opening tracks
 //! - `yt_dlp`: the runner of YouTube, SoundCloud and Twitch
-//! - `radio`: streams the bot fetches itself, from public addresses only, and the search of
-//!   stations by their names
+//! - `radio`: streams the bot fetches itself, from public addresses only
+//! - `stations`: stations found by their names in TuneIn and Radio Browser, played by `radio`
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
 pub mod cookies;
@@ -17,6 +17,7 @@ pub mod local;
 pub mod radio;
 pub mod soundcloud;
 mod spotify;
+mod stations;
 pub mod twitch;
 pub mod youtube;
 mod yt_dlp;
