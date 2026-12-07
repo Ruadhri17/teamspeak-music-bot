@@ -202,11 +202,7 @@ fn a_name_keeps_only_its_public_addresses() {
 async fn a_failed_request_never_shows_its_link() {
     let server = serve(&[(
         "/;?token=secret",
-        reply(
-            "ICY 200 OK\nicy-name: Old FM\nContent-Type: audio/mpeg",
-            b"abcd",
-        )
-        .stalling(),
+        reply("HTTP/1.1 ABC OK\nContent-Type: audio/mpeg", b"abcd").stalling(),
     )])
     .await;
     let err = found(&server.url("/;?token=secret")).await.unwrap_err();
