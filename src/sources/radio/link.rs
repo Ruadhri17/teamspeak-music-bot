@@ -1,15 +1,12 @@
 //! What a link leads to: a stream, a file or a `.pls` or `.m3u` playlist of streams.
 
-use reqwest::{
-    Response,
-    header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap},
-};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap};
 use tracing::debug;
 use url::Url;
 
 use super::{
     RadioError, chain,
-    net::{client, get, is_web, read_body},
+    net::{Answer, client, get, is_web},
     station::{Listed, decode, station},
 };
 use crate::sources::TrackRef;
@@ -114,17 +111,17 @@ pub(super) fn playlist_entries(
 /// The station at `url`, named after `listed` when it comes from a search.
 pub(super) async fn find(url: &Url, listed: Option<Listed<'_>>) -> Result<TrackRef, RadioError> {
     let client = client()?;
-    let mut response = get(client, url, true).await?;
-    let format = match kind(response.url(), response.headers())? {
-        Kind::Stream => return station(url.clone(), response.headers(), listed),
+    let mut answer = get(client, url, true).await?;
+    let format = match kind(answer.url(), answer.headers())? {
+        Kind::Stream => return station(url.clone(), answer.headers(), listed),
         Kind::Playlist(format) => format,
     };
-    let text = read_playlist(&mut response).await?;
+    let text = read_playlist(&mut answer).await?;
     let mut failure = RadioError::EmptyPlaylist;
-    for entry in playlist_entries(&text, format, response.url())? {
-        let found = get(client, &entry, true).await.and_then(|response| {
-            match kind(response.url(), response.headers())? {
-                Kind::Stream => station(entry.clone(), response.headers(), listed),
+    for entry in playlist_entries(&text, format, answer.url())? {
+        let found = get(client, &entry, true).await.and_then(|answer| {
+            match kind(answer.url(), answer.headers())? {
+                Kind::Stream => station(entry.clone(), answer.headers(), listed),
                 Kind::Playlist(_) => Err(RadioError::NestedPlaylist),
             }
         });
@@ -144,8 +141,9 @@ pub(super) async fn find(url: &Url, listed: Option<Listed<'_>>) -> Result<TrackR
 }
 
 /// Reads a playlist up to `MAX_PLAYLIST` bytes.
-async fn read_playlist(response: &mut Response) -> Result<String, RadioError> {
-    let body = read_body(response, MAX_PLAYLIST)
+async fn read_playlist(answer: &mut Answer) -> Result<String, RadioError> {
+    let body = answer
+        .body(MAX_PLAYLIST)
         .await?
         .ok_or(RadioError::NotStream)?;
     Ok(decode(&body))

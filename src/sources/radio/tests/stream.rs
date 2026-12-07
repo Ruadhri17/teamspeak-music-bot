@@ -37,6 +37,26 @@ async fn the_stream_plays_without_its_metadata() {
 }
 
 #[tokio::test]
+async fn an_old_shoutcast_stream_plays_with_its_song() {
+    let body = metadata_stream(b"StreamTitle='Artist - Title';");
+    let server = serve(&[(
+        "/;",
+        reply(
+            "ICY 200 OK\nicy-name: Old FM\nicy-metaint: 4\nContent-Type: audio/mpeg",
+            &body,
+        ),
+    )])
+    .await;
+    let (reader, now) = opened(&server, "/;", &Stopper::new()).await;
+    let (data, end) = read_all(reader).await;
+    assert_eq!(data, b"abcdefghijkl");
+    assert_eq!(now.get().as_deref(), Some("Artist - Title"));
+    let err = end.unwrap_err();
+    let err = err.get_ref().unwrap().downcast_ref::<RadioError>().unwrap();
+    assert!(matches!(err, RadioError::Ended), "{err:?}");
+}
+
+#[tokio::test]
 async fn a_stalled_stream_fails_as_stalled() {
     let server = serve(&[("/live", reply(STREAM, b"abcd").stalling())]).await;
     let (reader, _) = opened(&server, "/live", &Stopper::new()).await;
@@ -149,7 +169,7 @@ async fn a_radio_with_a_token_fails_into_the_log() {
             ),
         ),
         ("/live?token=secret", reply(STREAM, b"abcd").stalling()),
-        ("/gone?token=secret", reply("ICY 200 OK", b"")),
+        ("/gone?token=secret", reply("HTTP/1.1 ABC OK", b"")),
     ])
     .await;
     assert!(found(&server.url("/gone?token=secret")).await.is_err());

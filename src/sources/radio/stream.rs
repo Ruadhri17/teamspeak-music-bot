@@ -14,7 +14,7 @@ use super::{
     RadioError, chain,
     link::{Kind, kind},
     metadata::{NowPlaying, Splitter, metaint},
-    net::{client, get, next_chunk},
+    net::{client, get},
     station::{Station, StreamUrl},
 };
 use crate::{audio::AudioInput, process::Stopper};
@@ -122,16 +122,16 @@ async fn listen(
     sender: &mpsc::Sender<io::Result<Vec<u8>>>,
     now: &NowPlaying,
 ) -> Result<Listened, RadioError> {
-    let mut response = get(client()?, &stream.0, true).await?;
-    if kind(response.url(), response.headers())? != Kind::Stream {
+    let mut answer = get(client()?, &stream.0, true).await?;
+    if kind(answer.url(), answer.headers())? != Kind::Stream {
         return Err(RadioError::NotStream);
     }
-    let mut splitter = Splitter::new(metaint(response.headers())?);
+    let mut splitter = Splitter::new(metaint(answer.headers())?);
     let started = Instant::now();
     let mut received: u128 = 0;
     let mut dropped = 0;
     let mut heard = started;
-    while let Some(chunk) = next_chunk(&mut response).await? {
+    while let Some(chunk) = answer.chunk().await? {
         received += chunk.len() as u128;
         let allowed = MAX_BURST as u128 + started.elapsed().as_millis() * MAX_RATE as u128 / 1000;
         if received > allowed {
