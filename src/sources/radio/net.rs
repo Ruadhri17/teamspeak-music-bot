@@ -5,6 +5,7 @@
 #[cfg(test)]
 use std::sync::Mutex;
 use std::{
+    mem,
     net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     sync::LazyLock,
     time::Duration,
@@ -17,7 +18,7 @@ use reqwest::{
     redirect,
 };
 use serde::de::DeserializeOwned;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 use tracing::{debug, error};
 use url::{Host, Url};
 
@@ -25,7 +26,8 @@ use super::{BoxError, RadioError, chain, sources};
 
 /// How long a connection may take, TLS included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the answer to a request may take once connected.
+/// How long the answer to a request may take, connecting included, and the head of an
+/// old Shoutcast answer with it.
 const ANSWER_TIMEOUT: Duration = if cfg!(test) {
     Duration::from_secs(1)
 } else {
@@ -205,7 +207,8 @@ pub(super) fn public_only(
 /// resolves through `PublicOnly`, follows no redirect itself (`get` checks each one) and
 /// uses no proxy (a proxy would resolve names itself). Every request gets a new
 /// connection: a server may close a kept one while the next request goes out. It takes
-/// an answer without an HTTP status line, see `Answer`.
+/// an answer without an HTTP status line, see `Answer`. One that is no `ICY` answer
+/// cannot be read, also from a directory of stations.
 static CLIENT: LazyLock<Option<Client>> = LazyLock::new(|| {
     Client::builder()
         .dns_resolver(PublicOnly)
@@ -229,10 +232,11 @@ pub(super) fn client() -> Result<&'static Client, RadioError> {
 /// A successful answer: its headers and its body. An old Shoutcast server answers
 /// `ICY 200 OK` in place of `HTTP/1.1 200 OK`. The HTTP client takes that for an
 /// HTTP/0.9 answer, which has no headers, so its status line and headers are read here
-/// from the start of the body. Any other answer without a status line is no stream.
+/// from the start of the body. Any other answer without an HTTP status line, like
+/// another protocol on the port, cannot be read.
 pub(super) struct Answer {
+    /// Holds the headers of an old Shoutcast answer too.
     response: Response,
-    headers: HeaderMap,
     /// The body read together with the headers of an old Shoutcast answer.
     first: Vec<u8>,
 }
@@ -244,13 +248,13 @@ impl Answer {
     }
 
     pub(super) fn headers(&self) -> &HeaderMap {
-        &self.headers
+        self.response.headers()
     }
 
     /// The next chunk of the body, `None` at its end.
     pub(super) async fn chunk(&mut self) -> Result<Option<Vec<u8>>, RadioError> {
         if !self.first.is_empty() {
-            return Ok(Some(std::mem::take(&mut self.first)));
+            return Ok(Some(mem::take(&mut self.first)));
         }
         next_chunk(&mut self.response).await
     }
@@ -269,49 +273,56 @@ impl Answer {
 }
 
 /// The answer of an old Shoutcast server, its status line and headers read from the
-/// start of the body within `ANSWER_TIMEOUT`.
-async fn icy_answer(mut response: Response) -> Result<Answer, RadioError> {
+/// start of the body by `deadline`. An answer that does not start with `ICY ` fails at
+/// once. One that ends within its head fails with its status, or as ended.
+async fn icy_answer(mut response: Response, deadline: Instant) -> Result<Answer, RadioError> {
     let read = async {
         let mut data = Vec::new();
         loop {
+            if !b"ICY ".starts_with(&data[..data.len().min(4)]) {
+                return Err(RadioError::BadAnswer);
+            }
             if let Some((head, body)) = head_end(&data[..data.len().min(MAX_ICY_HEAD)]) {
-                return Ok((icy_head(&data[..head])?, data[body..].to_vec()));
+                *response.headers_mut() = icy_head(&data[..head])?;
+                data.drain(..body);
+                return Ok(data);
             }
             if data.len() >= MAX_ICY_HEAD {
-                return Err(RadioError::NotStream);
+                return Err(RadioError::BadAnswer);
             }
             match next_chunk(&mut response).await? {
                 Some(chunk) => data.extend_from_slice(&chunk),
-                None => return Err(RadioError::NotStream),
+                None if data.contains(&b'\n') => {
+                    return Err(icy_head(&data).err().unwrap_or(RadioError::Ended));
+                }
+                None => return Err(RadioError::BadAnswer),
             }
         }
     };
-    let (headers, first) = timeout(ANSWER_TIMEOUT, read)
+    let first = timeout_at(deadline, read)
         .await
         .map_err(|_| RadioError::Timeout)??;
-    Ok(Answer {
-        response,
-        headers,
-        first,
-    })
+    Ok(Answer { response, first })
 }
 
 /// Where the head of an answer ends and where its body starts, after the first empty
-/// line.
+/// line. A line may end in `\r\n` or in `\n` alone.
 pub(super) fn head_end(data: &[u8]) -> Option<(usize, usize)> {
-    let crlf = data
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .map(|at| (at, at + 4));
-    let lf = data
-        .windows(2)
-        .position(|window| window == b"\n\n")
-        .map(|at| (at, at + 2));
-    crlf.into_iter().chain(lf).min()
+    (0..data.len()).find_map(|at| {
+        let rest = &data[at..];
+        if rest.starts_with(b"\n\n") {
+            Some((at, at + 2))
+        } else if rest.starts_with(b"\n\r\n") {
+            Some((at, at + 3))
+        } else {
+            None
+        }
+    })
 }
 
-/// The headers of an `ICY 200 OK` head. Another status is an error like in HTTP, a line
-/// that is no header is left out.
+/// The headers of an `ICY 200 OK` head. Another status is an error, a redirect is not
+/// followed. A line that is no header is left out, but a broken `icy-metaint` fails: its
+/// metadata would play as audio.
 pub(super) fn icy_head(head: &[u8]) -> Result<HeaderMap, RadioError> {
     let mut lines = head.split(|&byte| byte == b'\n');
     let status = lines
@@ -319,18 +330,26 @@ pub(super) fn icy_head(head: &[u8]) -> Result<HeaderMap, RadioError> {
         .and_then(|line| line.strip_prefix(b"ICY "))
         .and_then(|rest| std::str::from_utf8(rest).ok())
         .and_then(|rest| rest.split_whitespace().next()?.parse::<u16>().ok())
-        .ok_or(RadioError::NotStream)?;
+        .ok_or(RadioError::BadAnswer)?;
     if !(200..300).contains(&status) {
         return Err(RadioError::Status(status));
     }
-    Ok(lines
-        .filter_map(|line| {
-            let colon = line.iter().position(|&byte| byte == b':')?;
-            let name = HeaderName::from_bytes(line[..colon].trim_ascii()).ok()?;
-            let value = HeaderValue::from_bytes(line[colon + 1..].trim_ascii()).ok()?;
-            Some((name, value))
-        })
-        .collect())
+    let mut headers = HeaderMap::new();
+    for line in lines {
+        let Some(colon) = line.iter().position(|&byte| byte == b':') else {
+            continue;
+        };
+        let name = line[..colon].trim_ascii();
+        let value = line[colon + 1..].trim_ascii();
+        match (HeaderName::from_bytes(name), HeaderValue::from_bytes(value)) {
+            (Ok(name), Ok(value)) => {
+                headers.append(name, value);
+            }
+            _ if name.eq_ignore_ascii_case(b"icy-metaint") => return Err(RadioError::BadMetadata),
+            _ => {}
+        }
+    }
+    Ok(headers)
 }
 
 /// `GET`, with the metadata of a stream asked for when `metadata`, following up to
@@ -344,13 +363,13 @@ pub(super) async fn get(client: &Client, url: &Url, metadata: bool) -> Result<An
         if metadata {
             request = request.header("Icy-MetaData", "1");
         }
-        let request = request.send();
-        let response = timeout(ANSWER_TIMEOUT, request)
+        let deadline = Instant::now() + ANSWER_TIMEOUT;
+        let response = timeout_at(deadline, request.send())
             .await
             .map_err(|_| RadioError::Timeout)?
             .map_err(request_error)?;
         if response.version() == Version::HTTP_09 {
-            return icy_answer(response).await;
+            return icy_answer(response, deadline).await;
         }
         let status = response.status();
         if status.is_redirection() && status != StatusCode::NOT_MODIFIED {
@@ -370,7 +389,6 @@ pub(super) async fn get(client: &Client, url: &Url, metadata: bool) -> Result<An
             return Err(RadioError::Status(status.as_u16()));
         }
         return Ok(Answer {
-            headers: response.headers().clone(),
             response,
             first: Vec::new(),
         });

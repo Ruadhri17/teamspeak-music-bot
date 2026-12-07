@@ -73,8 +73,10 @@ pub enum RadioError {
     Connect(#[source] reqwest::Error),
     #[error("the radio did not answer in time")]
     Timeout,
-    #[error("the radio answered with HTTP {0}")]
+    #[error("the radio answered with status {0}")]
     Status(u16),
+    #[error("the radio answered in a way the bot cannot read")]
+    BadAnswer,
     #[error("the radio link redirects too many times")]
     Redirects,
     #[error("the radio link redirects somewhere the bot cannot follow")]
@@ -110,6 +112,7 @@ impl RadioError {
             RadioError::Connect(_)
                 | RadioError::Timeout
                 | RadioError::Status(_)
+                | RadioError::BadAnswer
                 | RadioError::Stalled
                 | RadioError::Dropped(_)
                 | RadioError::Ended
