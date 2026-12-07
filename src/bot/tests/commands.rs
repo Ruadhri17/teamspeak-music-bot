@@ -9,7 +9,7 @@ use crate::{
     config::Volume,
     permissions::Role,
     player::PlayerError,
-    sources::tests::{reply as http_reply, serve},
+    sources::radio::tests::{reply as http_reply, serve},
     teamspeak::{ReplyTo, TeamspeakRequest},
 };
 

@@ -2,22 +2,19 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{Reply, Server, TEST_PORTS, reply, serve};
+use super::{Reply, STREAM, Server, TEST_PORTS, page, reply, serve};
 use crate::sources::{
-    Location, TrackRef,
-    radio::RadioError,
-    stations::{Directories, search_in},
+    Location, QueryType, SearchKind, TrackRef,
+    radio::{
+        RadioError, resolve,
+        search::{Directories, search_in},
+    },
 };
 
-const STREAM: &str = "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test FM\nicy-url: https://test.example/\nicy-metaint: 4";
 const TUNEIN_SEARCH: &str = "/profiles?query=test+fm&fullTextSearch=true";
 const SEARCH: &str =
     "/json/stations/search?name=test+fm&limit=10&hidebroken=true&order=clickcount&reverse=true";
 const JSON: &str = "HTTP/1.1 200 OK\nContent-Type: application/json";
-
-fn page(track: &TrackRef) -> Option<String> {
-    track.location.page()
-}
 
 async fn rb_search_at(base: &str, phrase: &str) -> Result<TrackRef, RadioError> {
     let directories = Directories {
@@ -949,4 +946,15 @@ async fn a_slow_tunein_station_leaves_the_next_its_turn() {
     let radio_browser = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
     let track = both(&tunein, &radio_browser, "test fm").await.unwrap();
     assert_eq!(track.title, "Test FM Two");
+}
+
+#[tokio::test]
+async fn a_radio_search_finds_no_albums_or_playlists() {
+    let query = QueryType::Phrase("jazz".to_owned());
+    for kind in [SearchKind::Album, SearchKind::Playlist] {
+        assert!(matches!(
+            resolve(&query, kind).await,
+            Err(RadioError::NoAlbums)
+        ));
+    }
 }
