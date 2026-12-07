@@ -2,11 +2,10 @@ use std::time::{Duration, Instant};
 
 use url::Url;
 
-use super::{STREAM, found, headers, page, reply, serve};
+use super::{Reply, STREAM, found, headers, page, reply, serve};
 use crate::sources::radio::{
     RadioError,
     link::{Format, Kind, kind, playlist_entries},
-    net::{head_end, icy_head},
 };
 
 fn kind_of(path: &str, pairs: &[(&str, &str)]) -> Result<Kind, RadioError> {
@@ -348,6 +347,96 @@ async fn an_old_shoutcast_stream_of_a_playlist_is_found() {
 }
 
 #[tokio::test]
+async fn an_old_shoutcast_station_behind_a_redirect_is_found() {
+    let server = serve(&[
+        (
+            "/old",
+            reply("HTTP/1.1 302 Found\nLocation: /;\nContent-Length: 0", b""),
+        ),
+        ("/;", reply("ICY 200 OK\nicy-name: Old FM", b"").stalling()),
+    ])
+    .await;
+    let track = found(&server.url("/old")).await.unwrap();
+    assert_eq!(track.title, "Old FM");
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_playlist_keeps_its_first_bytes() {
+    let mut data = b"ICY 200 OK\nContent-Type: audio/x-scpls\n\n".to_vec();
+    data.extend_from_slice(b"[playlist]\nFile1=/;\n");
+    let server = serve(&[
+        ("/listen.pls", Reply::raw_in_pieces(&data, data.len())),
+        ("/;", reply("ICY 200 OK\nicy-name: Old FM", b"").stalling()),
+    ])
+    .await;
+    let track = found(&server.url("/listen.pls")).await.unwrap();
+    assert_eq!(track.title, "Old FM");
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_error_without_its_end_is_its_status() {
+    let server = serve(&[(
+        "/;",
+        Reply::raw_in_pieces(b"ICY 401 Service Unavailable\r\n", 64),
+    )])
+    .await;
+    let err = found(&server.url("/;")).await.unwrap_err();
+    assert!(matches!(err, RadioError::Status(401)), "{err:?}");
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_head_cut_short_ends() {
+    let server = serve(&[(
+        "/;",
+        Reply::raw_in_pieces(b"ICY 200 OK\r\nicy-name: Old FM\r\n", 64),
+    )])
+    .await;
+    let err = found(&server.url("/;")).await.unwrap_err();
+    assert!(matches!(err, RadioError::Ended), "{err:?}");
+}
+
+#[tokio::test]
+async fn another_protocol_fails_at_once() {
+    for reply in [
+        Reply::raw_in_pieces(b"SSH-2.0-OpenSSH_9.6\r\n", 64),
+        Reply::raw_in_pieces(b"SSH-2.0-OpenSSH_9.6\r\n", 64).trickling_every(100),
+    ] {
+        let server = serve(&[("/", reply)]).await;
+        let started = Instant::now();
+        let err = found(&server.url("/")).await.unwrap_err();
+        assert!(matches!(err, RadioError::BadAnswer), "{err:?}");
+        assert!(err.is_failure());
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+}
+
+#[tokio::test]
+async fn an_old_shoutcast_head_shares_the_time_of_its_answer() {
+    let head = b"ICY 200 OK\nicy-name: Old FM\nContent-Type: audio/mpeg\n\n";
+    let server = serve(&[(
+        "/;",
+        Reply::raw_in_pieces(head, head.len().div_ceil(2)).apart(700),
+    )])
+    .await;
+    let err = found(&server.url("/;")).await.unwrap_err();
+    assert!(matches!(err, RadioError::Timeout), "{err:?}");
+}
+
+#[tokio::test]
+async fn a_broken_metaint_of_an_old_shoutcast_head_is_refused() {
+    let server = serve(&[(
+        "/;",
+        Reply::raw_in_pieces(
+            b"ICY 200 OK\r\nicy-name: Old FM\r\nicy-metaint: 4\x01\r\n\r\nabcd",
+            64,
+        ),
+    )])
+    .await;
+    let err = found(&server.url("/;")).await.unwrap_err();
+    assert!(matches!(err, RadioError::BadMetadata), "{err:?}");
+}
+
+#[tokio::test]
 async fn an_old_shoutcast_error_is_its_status() {
     let server = serve(&[(
         "/;",
@@ -359,55 +448,23 @@ async fn an_old_shoutcast_error_is_its_status() {
 }
 
 #[tokio::test]
-async fn an_answer_without_a_status_line_is_no_stream() {
+async fn an_answer_without_a_status_code_cannot_be_read() {
     for head in [
         "SOURCE /live\nContent-Type: audio/mpeg",
         "ICY OK\nicy-name: Old FM",
     ] {
         let server = serve(&[("/;", reply(head, b"abcd").stalling())]).await;
         let err = found(&server.url("/;")).await.unwrap_err();
-        assert!(matches!(err, RadioError::NotStream), "{head}: {err:?}");
+        assert!(matches!(err, RadioError::BadAnswer), "{head}: {err:?}");
     }
 }
 
 #[tokio::test]
-async fn an_endless_old_shoutcast_head_is_refused() {
+async fn an_oversized_old_shoutcast_head_is_refused() {
     let head = format!("ICY 200 OK\nicy-notice: {}", "a".repeat(20 * 1024));
     let server = serve(&[("/;", reply(&head, b"abcd").stalling())]).await;
     let err = found(&server.url("/;")).await.unwrap_err();
-    assert!(matches!(err, RadioError::NotStream), "{err:?}");
-}
-
-#[test]
-fn an_old_shoutcast_head_gives_its_headers() {
-    let head = b"ICY 200 OK\r\nicy-name:Old FM \r\nICY-METAINT: 8192\r\nno header\r\ncontent-type: audio/mpeg";
-    let headers = icy_head(head).unwrap();
-    assert_eq!(headers["icy-name"], "Old FM");
-    assert_eq!(headers["icy-metaint"], "8192");
-    assert_eq!(headers["content-type"], "audio/mpeg");
-    assert_eq!(headers.len(), 3);
-    let latin = icy_head(b"ICY 200 OK\nicy-name: Caf\xe9 FM").unwrap();
-    assert_eq!(latin["icy-name"].as_bytes(), b"Caf\xe9 FM");
-    assert!(matches!(
-        icy_head(b"ICY 302 Found"),
-        Err(RadioError::Status(302))
-    ));
-    assert!(matches!(
-        icy_head(b"HTTP/1.1 200 OK"),
-        Err(RadioError::NotStream)
-    ));
-    assert!(matches!(
-        icy_head(b"XYZ 200 OK"),
-        Err(RadioError::NotStream)
-    ));
-}
-
-#[test]
-fn a_head_ends_at_the_first_empty_line() {
-    assert_eq!(head_end(b"ICY 200 OK\r\na: b\r\n\r\nabcd"), Some((16, 20)));
-    assert_eq!(head_end(b"ICY 200 OK\na: b\n\nabcd"), Some((15, 17)));
-    assert_eq!(head_end(b"ICY 200 OK\n\nab\r\n\r\n"), Some((10, 12)));
-    assert_eq!(head_end(b"ICY 200 OK\r\na: b\r\n"), None);
+    assert!(matches!(err, RadioError::BadAnswer), "{err:?}");
 }
 
 #[test]
