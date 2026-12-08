@@ -216,7 +216,7 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     TEST_PORTS.lock().unwrap().push(port);
-    let requests = Arc::new(Mutex::new(Vec::new()));
+    let requests = Arc::new(Mutex::new(Vec::<String>::new()));
     let routes: Vec<(String, Reply)> = routes
         .iter()
         .map(|(path, reply)| ((*path).to_owned(), reply.clone()))
@@ -242,11 +242,23 @@ pub(crate) async fn serve(routes: &[(&str, Reply)]) -> Server {
                 }
                 let request = String::from_utf8_lossy(&request).into_owned();
                 let target = request.split(' ').nth(1).unwrap_or_default().to_owned();
-                seen.lock().unwrap().push(request);
-                let reply = routes
+                let asked_before = {
+                    let mut seen = seen.lock().unwrap();
+                    let before = seen
+                        .iter()
+                        .filter(|earlier| earlier.split(' ').nth(1) == Some(target.as_str()))
+                        .count();
+                    seen.push(request);
+                    before
+                };
+                let matching: Vec<&Reply> = routes
                     .iter()
-                    .find(|(path, _)| *path == target)
-                    .map(|(_, reply)| reply.clone())
+                    .filter(|(path, _)| *path == target)
+                    .map(|(_, reply)| reply)
+                    .collect();
+                let reply = matching
+                    .get(asked_before.min(matching.len().saturating_sub(1)))
+                    .map(|reply| (*reply).clone())
                     .unwrap_or_else(|| reply("HTTP/1.1 404 Not Found\nContent-Length: 0", b""));
                 let _ = socket.write_all(reply.head.as_bytes()).await;
                 if reply.piece == 0 {
