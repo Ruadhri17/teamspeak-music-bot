@@ -1,7 +1,7 @@
 //! `!play`: lookups run in the background and their tracks join the queue in the order
 //! of the commands, not in the order the lookups finish.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use tokio::task::{AbortHandle, Id, JoinError};
 use tracing::{debug, warn};
@@ -60,18 +60,30 @@ impl Bot {
         let config = self.config();
         let slots = Arc::clone(&self.lookup_slots);
         let sender = self.early_sender.clone();
-        let task = self.lookups.spawn(async move {
-            // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
-            let _slot = slots.acquire_owned().await.expect("never closed");
-            let id = tokio::task::id();
-            let early = move |found| {
-                // Fails only when the bot is gone, and nobody waits for the part then.
-                let _ = sender.send((id, found));
-            };
-            let max_playlist_len = config.sources.max_playlist_len;
-            let early: Early<'_> = &early;
-            sources::resolve(&config, &query, kind, source, max_playlist_len, Some(early)).await
-        });
+        self.start_lookup(
+            async move {
+                // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
+                let _slot = slots.acquire_owned().await.expect("never closed");
+                let id = tokio::task::id();
+                let early = move |found| {
+                    // Fails only when the bot is gone, and nobody waits for the part then.
+                    let _ = sender.send((id, found));
+                };
+                let max_playlist_len = config.sources.max_playlist_len;
+                let early: Early<'_> = &early;
+                sources::resolve(&config, &query, kind, source, max_playlist_len, Some(early)).await
+            },
+            reply_to,
+        );
+    }
+
+    /// Runs `lookup` in the background, its tracks wait for the lookups started before it.
+    pub(super) fn start_lookup(
+        &mut self,
+        lookup: impl Future<Output = Result<Found, String>> + Send + 'static,
+        reply_to: ReplyTo,
+    ) {
+        let task = self.lookups.spawn(lookup);
         self.pending.push_back(Pending {
             task,
             reply_to,
