@@ -980,3 +980,69 @@ async fn a_move_during_a_goodbye_waiting_for_a_lookup_drops_the_goodbye() {
     h.settle().await;
     assert_eq!(h.teamspeak_requests(), [say("YouTube lookup failed")]);
 }
+
+#[tokio::test]
+async fn resume_during_a_goodbye_waiting_for_a_lookup_keeps_waiting() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    assert_eq!(h.send("!resume").as_deref(), Some("the queue is empty"));
+    assert!(h.teamspeak_requests().is_empty());
+    h.settle().await;
+    assert_eq!(
+        h.teamspeak_requests(),
+        [say("YouTube lookup failed"), GO_HOME]
+    );
+}
+
+#[tokio::test]
+async fn a_jump_during_a_goodbye_waiting_for_a_lookup_keeps_the_bot() {
+    let mut h = with_slow_lookups();
+    h.add(&["one", "two", "three"]).await;
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    assert_eq!(h.send("!queue jump 2"), None);
+    assert_eq!(h.playing(), Some("three"));
+    h.track_heard();
+    h.settle().await;
+    assert_eq!(h.teamspeak_requests(), [say("YouTube lookup failed")]);
+}
+
+#[tokio::test]
+async fn a_song_found_after_a_failed_lookup_keeps_the_waiting_goodbye_from_going_home() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    assert_eq!(h.send("!play song"), None);
+    h.sound_heard();
+    h.settle().await;
+    assert_eq!(h.playing(), Some("song"));
+    assert_eq!(h.teamspeak_requests(), [say("YouTube lookup failed")]);
+}
+
+#[tokio::test]
+async fn a_failure_is_told_before_the_song_that_starts_after_it() {
+    let mut h = song_start(Event {
+        message: text("now {song}"),
+        ..Event::default()
+    });
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.outbox();
+    fs::remove_file(h.dir.path().join("b.mp3")).unwrap();
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(
+        h.outbox(),
+        [
+            (
+                ReplyTo::Channel,
+                "could not play b: no such file in the music directory".to_owned()
+            ),
+            (ReplyTo::Channel, "now c".to_owned()),
+        ]
+    );
+}
