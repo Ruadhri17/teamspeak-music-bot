@@ -313,4 +313,40 @@ mod tests {
         assert!(file.to_string_lossy().contains("tsmusic-setup-XXXXXX"));
         assert!(!file.parent().unwrap().exists());
     }
+
+    const BINARY_SHA256: &str = "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd";
+
+    fn download(sums: &str) -> (TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tsmusic");
+        fs::write(&file, b"binary").unwrap();
+        let sums_file = dir.path().join("SHA256SUMS");
+        fs::write(&sums_file, sums).unwrap();
+        (dir, file, sums_file)
+    }
+
+    #[test]
+    fn a_download_with_its_checksum_is_accepted() {
+        for sums in [
+            format!("{BINARY_SHA256}  tsmusic\n"),
+            format!("{}  *tsmusic\n", BINARY_SHA256.to_uppercase()),
+        ] {
+            let (_dir, file, sums) = download(&sums);
+            verify(&file, &sums, "tsmusic").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_download_with_another_checksum_is_refused() {
+        let (_dir, file, sums) = download(&format!("{}  tsmusic\n", "0".repeat(64)));
+        let err = verify(&file, &sums, "tsmusic").unwrap_err().to_string();
+        assert!(err.contains("does not match"), "{err}");
+    }
+
+    #[test]
+    fn a_download_the_checksums_do_not_list_is_refused() {
+        let (_dir, file, sums) = download(&format!("{BINARY_SHA256}  other\n"));
+        let err = verify(&file, &sums, "tsmusic").unwrap_err().to_string();
+        assert!(err.contains("do not list tsmusic"), "{err}");
+    }
 }
