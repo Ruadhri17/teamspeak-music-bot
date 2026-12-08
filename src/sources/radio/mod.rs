@@ -45,14 +45,54 @@ pub use stream::open;
 
 type BoxError = Box<dyn Error + Send + Sync>;
 
+#[cfg(test)]
+thread_local! {
+    /// Whether the radios on this thread wait as long as the bot, see `use_real_timeouts`.
+    static REAL_LIMITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Radios reached from this thread from now on wait as long as the bot. For the tests
+/// that reach real servers, the others keep the short limits so a stalled server is quick.
+#[cfg(test)]
+pub(crate) fn use_real_timeouts() {
+    REAL_LIMITS.set(true);
+}
+
+/// A time limit of the bot, and a short one for the tests of a stalled server.
+#[derive(Debug, Clone, Copy)]
+struct Limit {
+    test: Duration,
+    real: Duration,
+}
+
+impl Limit {
+    const fn new(test: Duration, real: Duration) -> Self {
+        Limit { test, real }
+    }
+
+    fn get(self) -> Duration {
+        if cfg!(test) && !real_limits() {
+            self.test
+        } else {
+            self.real
+        }
+    }
+}
+
+#[cfg(test)]
+fn real_limits() -> bool {
+    REAL_LIMITS.get()
+}
+
+#[cfg(not(test))]
+fn real_limits() -> bool {
+    true
+}
+
 /// How long a whole lookup may take, playlist and redirects included. Results of the
 /// lookups keep the order of the commands, a lookup that never ends would hold back
 /// every later one.
-const LOOKUP_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(3)
-} else {
-    Duration::from_secs(30)
-};
+const LOOKUP_TIMEOUT: Limit = Limit::new(Duration::from_secs(3), Duration::from_secs(30));
 
 /// Messages go to the chat, so they never contain a link or server output.
 /// Details stay in `source()` for the log.
@@ -147,7 +187,7 @@ async fn look_for(phrase: &str) -> Result<TrackRef, RadioError> {
 
 async fn look_up(url: &Url) -> Result<TrackRef, RadioError> {
     let host = url.host_str().unwrap_or_default();
-    let result = timeout(LOOKUP_TIMEOUT, find(url, None))
+    let result = timeout(LOOKUP_TIMEOUT.get(), find(url, None))
         .await
         .unwrap_or(Err(RadioError::Timeout));
     match &result {

@@ -14,7 +14,7 @@ use tokio::time::{Instant, timeout_at};
 use tracing::{debug, warn};
 use url::Url;
 
-use super::{BoxError, RadioError, chain, link::find, net::client, station::Listed};
+use super::{BoxError, Limit, RadioError, chain, link::find, net::client, station::Listed};
 use crate::sources::TrackRef;
 use radio_browser::listings;
 use tunein::TuneIn;
@@ -46,31 +46,15 @@ const DIRECTORIES: Directories<'static> = if cfg!(test) {
 const MAX_TRIES: usize = 3;
 
 /// How long a request to a directory may take. Its answers are small.
-const ASK_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(1)
-} else {
-    Duration::from_secs(15)
-};
+const ASK_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(15));
 /// How long TuneIn may take of a search, the rest is left for Radio Browser.
-const TUNEIN_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_millis(2500)
-} else {
-    Duration::from_secs(30)
-};
+const TUNEIN_TIMEOUT: Limit = Limit::new(Duration::from_millis(2500), Duration::from_secs(30));
 
 /// How long a link may take.
-const TRY_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(1)
-} else {
-    Duration::from_secs(10)
-};
+const TRY_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(10));
 /// How long a whole search may take. Lookups keep the order of the commands, so a search
 /// holds back every later one.
-const SEARCH_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(5)
-} else {
-    Duration::from_secs(60)
-};
+const SEARCH_TIMEOUT: Limit = Limit::new(Duration::from_secs(5), Duration::from_secs(60));
 /// An answer of a directory is a few KB, a bigger one is not an answer.
 const MAX_ANSWER: usize = 256 * 1024;
 
@@ -111,7 +95,10 @@ impl Tries {
         if self.links.contains(&link) {
             return None;
         }
-        match deadline.run(TRY_TIMEOUT, find(&link, Some(listed))).await {
+        match deadline
+            .run(TRY_TIMEOUT.get(), find(&link, Some(listed)))
+            .await
+        {
             Ok(track) => Some(track),
             Err(err) => {
                 debug!(
@@ -141,8 +128,8 @@ pub(super) async fn search_in(
     phrase: &str,
 ) -> Result<TrackRef, RadioError> {
     let client = client()?;
-    let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT);
-    let tunein_deadline = Deadline(deadline.0.min(Instant::now() + TUNEIN_TIMEOUT));
+    let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
+    let tunein_deadline = Deadline(deadline.0.min(Instant::now() + TUNEIN_TIMEOUT.get()));
     let mut tries = Tries::default();
     let tunein = TuneIn {
         client,
@@ -160,7 +147,7 @@ pub(super) async fn search_in(
     }
     let asked = deadline
         .run(
-            ASK_TIMEOUT,
+            ASK_TIMEOUT.get(),
             listings(client, directories.radio_browser, phrase),
         )
         .await;
