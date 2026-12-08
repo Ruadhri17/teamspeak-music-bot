@@ -77,6 +77,19 @@ fn is_unreachable(err: &tsclientlib::Error) -> bool {
     matches!(err, tsclientlib::Error::ConnectFailed { .. })
 }
 
+/// Why the server could not be reached, for the log. A name that gave no address shows
+/// as an empty list in tsclientlib's own message.
+fn unreachable_reason(err: &tsclientlib::Error) -> String {
+    match err {
+        tsclientlib::Error::ConnectFailed { address, errors } if errors.is_empty() => {
+            format!(
+                "{address:?} gave no address to connect to, check teamspeak.address and the DNS"
+            )
+        }
+        _ => err.to_string(),
+    }
+}
+
 /// What the client sends right now. Set by the player, read every tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioControl {
@@ -343,8 +356,9 @@ impl Client {
         let wait = retry_wait(self.retries);
         self.retries = self.retries.saturating_add(1);
         warn!(
-            "cannot reach the TeamSpeak server, trying again in {} s: {err}",
-            wait.as_secs()
+            "cannot reach the TeamSpeak server, trying again in {} s: {}",
+            wait.as_secs(),
+            unreachable_reason(err)
         );
         self.retry_at = Some(Instant::now() + wait);
         self.home = None;

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use tsclientlib::{Error, TsError, resolver};
 
-use crate::teamspeak::{is_unreachable, retry_wait};
+use crate::teamspeak::{is_unreachable, retry_wait, unreachable_reason};
 
 #[test]
 fn the_wait_doubles_up_to_two_minutes() {
@@ -38,4 +38,21 @@ fn a_refusal_by_the_server_is_not_tried_again() {
         TsError::ServerInvalidPassword
     )));
     assert!(!is_unreachable(&Error::ConnectionGone));
+}
+
+#[test]
+fn a_name_that_gives_no_address_says_so() {
+    let failed = Error::ConnectFailed {
+        address: "ts.example.com".to_owned(),
+        errors: Vec::new(),
+    };
+    assert_eq!(
+        unreachable_reason(&failed),
+        "\"ts.example.com\" gave no address to connect to, check teamspeak.address and the DNS"
+    );
+    let tried = Error::ConnectFailed {
+        address: "ts.example.com".to_owned(),
+        errors: vec![Error::ConnectionGone],
+    };
+    assert_eq!(unreachable_reason(&tried), tried.to_string());
 }
