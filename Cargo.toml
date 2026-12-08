@@ -1,6 +1,6 @@
 [package]
 name = "teamspeak-music-bot"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 # The oldest Rust that builds the bot with its locked dependencies (VecDeque::pop_front_if),
 # CI checks it.
