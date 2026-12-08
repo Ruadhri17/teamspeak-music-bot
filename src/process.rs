@@ -301,7 +301,7 @@ impl Drop for TermOnDrop {
 mod tests {
     use std::{
         fs,
-        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
+        os::unix::process::ExitStatusExt,
         path::{Path, PathBuf},
         process::{Command, Stdio},
     };
@@ -326,12 +326,7 @@ while :; do sleep 0.05; done"#;
     impl Script {
         fn new(body: &str) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("script");
-            let source = dir.path().join("script.src");
-            fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
-            let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
-            assert!(copied.success());
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let path = crate::test_util::script(dir.path(), "script", body);
             Self { dir, path }
         }
 

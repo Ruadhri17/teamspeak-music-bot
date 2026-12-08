@@ -3,7 +3,6 @@ use std::{
     num::NonZeroUsize,
     os::unix::fs::PermissionsExt,
     path::PathBuf,
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -174,19 +173,7 @@ async fn a_new_sound_is_ready_after_a_reload() {
 }
 
 fn program(h: &Harness, name: &str, body: &str) -> PathBuf {
-    let source = h.dir.path().join(format!("{name}.src"));
-    let script = h.dir.path().join(name);
-    fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
-    assert!(
-        Command::new("cp")
-            .arg(&source)
-            .arg(&script)
-            .status()
-            .unwrap()
-            .success()
-    );
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    script
+    crate::test_util::script(h.dir.path(), name, body)
 }
 
 fn file(h: &Harness) -> String {

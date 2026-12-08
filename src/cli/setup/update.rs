@@ -271,16 +271,8 @@ mod tests {
 
     use super::*;
 
-    /// Written by `cp`, not by this process: a test running a program at the same time
-    /// would inherit an open write handle and running the script would fail with ETXTBSY.
     fn binary(dir: &TempDir, body: &str) -> PathBuf {
-        let source = dir.path().join("tsmusic.src");
-        let path = dir.path().join("tsmusic");
-        fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
-        let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
-        assert!(copied.success());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        crate::test_util::script(dir.path(), "tsmusic", body)
     }
 
     fn release(tag: &str) -> anyhow::Result<Candidate> {

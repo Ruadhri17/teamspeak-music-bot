@@ -190,22 +190,14 @@ pub fn program_versions(programs: &[Program]) -> anyhow::Result<Vec<(&'static st
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+    use std::path::PathBuf;
 
     use tempfile::TempDir;
 
     use super::*;
 
-    /// Written by `cp`, not by this process: a test running a program at the same time
-    /// would inherit an open write handle and running the script would fail with ETXTBSY.
     fn script(dir: &TempDir, name: &str, body: &str) -> PathBuf {
-        let path = dir.path().join(name);
-        let source = dir.path().join(format!("{name}.src"));
-        fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
-        let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
-        assert!(copied.success());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        crate::test_util::script(dir.path(), name, body)
     }
 
     fn program<'a>(name: &'static str, path: &'a Path) -> Program<'a> {
