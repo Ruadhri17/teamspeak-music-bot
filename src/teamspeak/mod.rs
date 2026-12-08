@@ -70,7 +70,7 @@ fn retry_wait(retries: u32) -> Duration {
 
 /// The server did not answer at any of its addresses, or its name did not resolve. A
 /// refusal by the server comes as `ConnectTs` instead, tsclientlib stops at it.
-fn unreachable(err: &tsclientlib::Error) -> bool {
+fn is_unreachable(err: &tsclientlib::Error) -> bool {
     matches!(
         err,
         tsclientlib::Error::ConnectFailed { .. } | tsclientlib::Error::ResolveAddress(_)
@@ -204,7 +204,8 @@ pub struct Client {
     retry_at: Option<Instant>,
     /// Attempts since the bot was last on the server, for the wait before the next one.
     retries: u32,
-    /// tsclientlib reconnects: it joins the channel the bot was in, not the home one.
+    /// tsclientlib reconnects: it joins the channel the bot was in, not the home one. It
+    /// keeps every move of the bot in its options, so `connect_again` leaves this set too.
     rejoining: bool,
     shutdown: CancellationToken,
 }
@@ -295,7 +296,7 @@ impl Client {
                 item = async { self.connection.events().next().await },
                     if self.retry_at.is_none() => match item {
                     Some(Ok(item)) => self.handle_item(item),
-                    Some(Err(source)) if unreachable(&source) => self.retry_later(&source),
+                    Some(Err(source)) if is_unreachable(&source) => self.retry_later(&source),
                     Some(Err(source)) => return Err(TeamspeakError::Connection(source.into())),
                     // Only `shutdown` ends the bot normally, an error lets systemd restart it.
                     None => return Err(TeamspeakError::Closed(self.left.take().unwrap_or_else(
@@ -351,7 +352,8 @@ impl Client {
         self.sent.clear();
     }
 
-    /// A new connection with the options of the last one, its identity and nickname too.
+    /// A new connection with the options of the last one, its identity, nickname and last
+    /// channel too.
     fn connect_again(&mut self) -> TeamspeakResult<()> {
         self.retry_at = None;
         self.connection = self
@@ -507,14 +509,12 @@ impl Client {
         home::resolve(self.applied.teamspeak.home_channel.as_ref(), &channels).map(ChannelId)
     }
 
+    /// Names the home channel in the log, by its name when the bot knows it.
     fn log_home(&self, home: ChannelId) {
-        let name = self.connection.get_state().ok().and_then(|state| {
-            state
-                .channels
-                .get(&home)
-                .map(|channel| channel.name.clone())
-        });
-        info!("home channel: {} ({})", name.unwrap_or_default(), home.0);
+        let state = self.connection.get_state().ok();
+        let channel = state.and_then(|state| state.channels.get(&home));
+        let name = channel.map_or("", |channel| channel.name.as_str());
+        info!("home channel: {name} ({})", home.0);
     }
 
     /// A reloaded config: tells the server and the encoder what changed for them.
