@@ -107,9 +107,11 @@ fn wait_for(child: &mut Child, end: Instant) -> io::Result<ExitStatus> {
             return Ok(status);
         }
         if Instant::now() >= end {
-            // Best effort, the program may have ended meanwhile, the timeout is the news.
-            let _ = child.kill();
-            let _ = child.wait();
+            // `kill` is fine with a program that ended meanwhile. When it fails (a setuid
+            // program), `wait` would block for as long as the program hangs, so it is left.
+            if child.kill().is_ok() {
+                let _ = child.wait();
+            }
             return Err(timed_out());
         }
         thread::sleep(Duration::from_millis(20));
