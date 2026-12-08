@@ -62,6 +62,11 @@ impl Player {
     /// may still have frames in the buffer.
     pub fn resume(&mut self) -> Result<(), PlayerError> {
         self.control.send_modify(|control| control.paused = false);
+        // An event sound is not something to resume, like idle with nothing waiting.
+        let only_a_sound = self.state.playing(Kind::Sound).is_some();
+        if only_a_sound && self.queue.is_empty() && self.tails.is_empty() {
+            return Err(PlayerError::QueueEmpty);
+        }
         self.state = match mem::take(&mut self.state) {
             State::Paused(playback) => State::Playing(playback),
             State::Idle if self.queue.is_empty() && self.tails.is_empty() => {
