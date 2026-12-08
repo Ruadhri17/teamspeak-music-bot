@@ -13,7 +13,7 @@ use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use tracing::debug;
 use url::Url;
 
-use super::{ASK_TIMEOUT, BoxError, Deadline, MAX_ANSWER, MAX_TRIES, Tries, or_default};
+use super::{ASK_TIMEOUT, BoxError, Deadline, Limit, MAX_ANSWER, MAX_TRIES, Tries, or_default};
 use crate::sources::{
     TrackRef,
     radio::{
@@ -28,11 +28,7 @@ const MAX_STATIONS: usize = 5;
 
 /// How long TuneIn may take to describe a station. Without it the station's own page is
 /// used, so it must not hold a station that plays.
-const DESCRIBE_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_millis(300)
-} else {
-    Duration::from_secs(3)
-};
+const DESCRIBE_TIMEOUT: Limit = Limit::new(Duration::from_millis(300), Duration::from_secs(3));
 /// Where TuneIn keeps the recording it gives for a station its apps cannot play: a file,
 /// not the station.
 const PLACEHOLDER_HOST: &str = "cdn-cms.tunein.com";
@@ -174,7 +170,7 @@ impl TuneIn<'_> {
         )?;
         let found: Found = self
             .deadline
-            .run(ASK_TIMEOUT, read_json(self.client, &url, MAX_ANSWER))
+            .run(ASK_TIMEOUT.get(), read_json(self.client, &url, MAX_ANSWER))
             .await?;
         let stations = found
             .groups
@@ -191,8 +187,8 @@ impl TuneIn<'_> {
             }
             let id = [("id", station.guide_id.as_str())];
             let (tunes, description) = tokio::join!(
-                self.ask::<Tune>("Tune.ashx", &id, ASK_TIMEOUT),
-                self.ask::<Description>("Describe.ashx", &id, DESCRIBE_TIMEOUT),
+                self.ask::<Tune>("Tune.ashx", &id, ASK_TIMEOUT.get()),
+                self.ask::<Description>("Describe.ashx", &id, DESCRIBE_TIMEOUT.get()),
             );
             let tunes = match tunes {
                 Ok(tunes) => tunes,

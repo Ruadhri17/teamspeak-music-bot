@@ -136,6 +136,7 @@ async fn a_stopped_stream_ends_its_input_at_once() {
 #[tokio::test]
 #[ignore = "reaches a real station over the network"]
 async fn real_station_plays_with_its_song() {
+    crate::sources::radio::use_real_timeouts();
     let track = found("https://somafm.com/groovesalad.pls").await.unwrap();
     assert!(!track.title.is_empty());
     let (reader, now) = open_track(&track, &Stopper::new());

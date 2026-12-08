@@ -22,25 +22,17 @@ use tokio::time::{Instant, timeout, timeout_at};
 use tracing::{debug, error};
 use url::{Host, Url};
 
-use super::{BoxError, RadioError, chain, sources};
+use super::{BoxError, Limit, RadioError, chain, sources};
 
 /// How long a connection may take, TLS included.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the answer to a request may take, connecting included, and the head of an
 /// old Shoutcast answer with it.
-const ANSWER_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(1)
-} else {
-    Duration::from_secs(15)
-};
+const ANSWER_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(15));
 
 /// How long a stream may send nothing before it counts as dropped. A stream sends all
 /// the time, a few seconds of silence are still bytes.
-const READ_TIMEOUT: Duration = if cfg!(test) {
-    Duration::from_secs(1)
-} else {
-    Duration::from_secs(20)
-};
+const READ_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(20));
 const MAX_REDIRECTS: usize = 5;
 /// The status line and headers of an old Shoutcast answer are a few hundred bytes.
 const MAX_ICY_HEAD: usize = 16 * 1024;
@@ -363,7 +355,7 @@ pub(super) async fn get(client: &Client, url: &Url, metadata: bool) -> Result<An
         if metadata {
             request = request.header("Icy-MetaData", "1");
         }
-        let deadline = Instant::now() + ANSWER_TIMEOUT;
+        let deadline = Instant::now() + ANSWER_TIMEOUT.get();
         let response = timeout_at(deadline, request.send())
             .await
             .map_err(|_| RadioError::Timeout)?
@@ -423,7 +415,7 @@ pub(super) async fn read_json<T: DeserializeOwned>(
 
 /// The next chunk of an answer, `None` at its end.
 async fn next_chunk(response: &mut Response) -> Result<Option<Vec<u8>>, RadioError> {
-    let chunk = timeout(READ_TIMEOUT, response.chunk())
+    let chunk = timeout(READ_TIMEOUT.get(), response.chunk())
         .await
         .map_err(|_| RadioError::Stalled)?
         .map_err(|err| RadioError::Dropped(err.without_url()))?;

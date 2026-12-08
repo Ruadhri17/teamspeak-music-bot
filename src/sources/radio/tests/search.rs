@@ -8,6 +8,7 @@ use crate::sources::{
     radio::{
         RadioError, resolve,
         search::{Directories, search_in},
+        use_real_timeouts,
     },
 };
 
@@ -237,6 +238,7 @@ async fn a_listed_station_on_a_private_address_is_refused() {
 #[tokio::test]
 #[ignore = "reaches Radio Browser and a real station over the network"]
 async fn real_search_finds_a_station_by_its_name() {
+    use_real_timeouts();
     let directories = Directories {
         tunein_search: "http://127.0.0.1:1",
         tunein: "http://127.0.0.1:1",
@@ -598,6 +600,7 @@ async fn a_whole_search_ends_in_time() {
 #[tokio::test]
 #[ignore = "reaches TuneIn and a real station over the network"]
 async fn real_tunein_finds_a_station_by_its_name() {
+    use_real_timeouts();
     let directories = Directories {
         tunein_search: "https://api.tunein.com",
         tunein: "https://opml.radiotime.com",
