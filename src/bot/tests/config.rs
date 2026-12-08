@@ -1,6 +1,10 @@
 use std::{
-    fs, num::NonZeroUsize, os::unix::fs::PermissionsExt, path::PathBuf, process::Command,
-    time::Duration,
+    fs,
+    num::NonZeroUsize,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    process::Command,
+    time::{Duration, Instant},
 };
 
 use secrecy::SecretString;
@@ -477,6 +481,61 @@ async fn a_replaced_link_stops_its_lookup() {
     }
     assert!(earlier.is_finished());
     assert!(!h.bot.sounds.contains_key(&Trigger::Party));
+}
+
+const SLEEPS_ON_THE_FIRST_LINK: &str = r#"
+for arg; do target=$arg; done
+case $target in
+    *5NV6Rdv1a3I*) echo $$ > "$(dirname "$0")/pid"; exec sleep 30 ;;
+esac
+exit 1
+"#;
+
+fn alive(pid: &str) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        !stat
+            .rsplit(')')
+            .next()
+            .unwrap()
+            .trim_start()
+            .starts_with('Z')
+    })
+}
+
+#[tokio::test]
+async fn a_replaced_link_stops_its_yt_dlp_at_once() {
+    crate::sources::use_real_timeouts();
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let mut h = Harness::with_yt_dlp_and(SLEEPS_ON_THE_FIRST_LINK, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let pid_file = running(&h).paths.yt_dlp_path.with_file_name("pid");
+    let started = Instant::now();
+    let pid = loop {
+        match fs::read_to_string(&pid_file) {
+            Ok(pid) if pid.ends_with('\n') => break pid.trim().to_owned(),
+            _ if started.elapsed() > Duration::from_secs(10) => panic!("yt-dlp did not start"),
+            _ => tokio::time::sleep(Duration::from_millis(10)).await,
+        }
+    };
+    assert!(alive(&pid));
+    let other = Url::parse("https://www.youtube.com/watch?v=dQw4w9WgXcQ").unwrap();
+    write(&h, |config| {
+        config.events.on_party.sound = Some(Sound::Link(other))
+    });
+    reload(&mut h).await;
+    let joined = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+            h.bot.sound_found(joined);
+        }
+    })
+    .await;
+    assert!(joined.is_ok(), "the earlier lookup still runs");
+    let stopped = Instant::now();
+    while alive(&pid) && stopped.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!alive(&pid));
 }
 
 #[tokio::test]

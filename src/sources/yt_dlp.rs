@@ -79,7 +79,7 @@ thread_local! {
 
 /// Runs started on this thread from now on wait as long as the bot.
 #[cfg(test)]
-pub(super) fn use_real_timeouts() {
+pub(crate) fn use_real_timeouts() {
     TEST_START_TIMEOUT.set(START_TIMEOUT);
     TEST_SILENCE.set(LOOKUP_TIMEOUT);
 }
