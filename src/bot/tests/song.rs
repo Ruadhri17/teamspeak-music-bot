@@ -415,3 +415,30 @@ async fn a_song_added_after_a_panicked_paused_track_waits_for_resume() {
     assert_eq!(h.send("!resume"), None);
     assert_eq!(h.playing(), Some("b"));
 }
+
+#[tokio::test]
+async fn next_after_the_next_song_finished_while_paused_goes_on_with_the_queue() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    assert_eq!(h.playing(), Some("b"));
+    h.send("!pause");
+    h.finish_current();
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.playing(), Some("c"));
+    assert!(h.queued().is_empty());
+    assert!(!h.control().paused);
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn a_jump_after_the_next_song_finished_while_paused_goes_on_with_the_queue() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    h.finish_current();
+    h.send("!pause");
+    h.finish_current();
+    assert_eq!(h.send("!queue jump 1"), None);
+    assert_eq!(h.playing(), Some("c"));
+    assert!(h.queued().is_empty());
+}
