@@ -262,3 +262,65 @@ fn check_config(binary: &Path) -> anyhow::Result<bool> {
         String::from_utf8_lossy(&output.stderr).trim()
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    /// Written by `cp`, not by this process: a test running a program at the same time
+    /// would inherit an open write handle and running the script would fail with ETXTBSY.
+    fn binary(dir: &TempDir, body: &str) -> PathBuf {
+        let source = dir.path().join("tsmusic.src");
+        let path = dir.path().join("tsmusic");
+        fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
+        let copied = Command::new("cp").arg(&source).arg(&path).status().unwrap();
+        assert!(copied.success());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn release(tag: &str) -> anyhow::Result<Candidate> {
+        Ok(Candidate::release(tag.to_owned()).unwrap())
+    }
+
+    fn main(version: &str) -> anyhow::Result<Candidate> {
+        Ok(Candidate::main_build(Version::parse(version).unwrap()))
+    }
+
+    #[test]
+    fn a_new_version_that_refuses_the_config_stops_the_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = check_config(&binary(&dir, "echo 'unknown key' >&2; exit 1")).unwrap_err();
+        assert!(err.to_string().contains("unknown key"), "{err}");
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!check_config(&binary(&dir, &format!("exit {USAGE_ERROR}"))).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_config(&binary(&dir, "exit 0")).unwrap());
+    }
+
+    #[test]
+    fn a_download_of_another_version_is_refused() {
+        let expected = Version::parse("0.6.0").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_version(&binary(&dir, "echo tsmusic 0.5.0"), &expected).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        assert!(check_version(&binary(&dir, "echo tsmusic 0.6.0; exit 1"), &expected).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        check_version(&binary(&dir, "echo tsmusic 0.6.0"), &expected).unwrap();
+    }
+
+    #[test]
+    fn the_newer_of_main_and_the_release_wins() {
+        let newer_release = newer(main("0.6.1-main.3"), release("v0.7.0")).unwrap();
+        assert_eq!(newer_release.tag, "v0.7.0");
+        let newer_main = newer(main("0.7.1-main.1"), release("v0.7.0")).unwrap();
+        assert!(newer_main.is_main_build());
+        let only_main = newer(main("0.6.1-main.3"), Err(anyhow::anyhow!("offline"))).unwrap();
+        assert!(only_main.is_main_build());
+        assert!(newer(Err(anyhow::anyhow!("a")), Err(anyhow::anyhow!("b"))).is_err());
+    }
+}
