@@ -225,7 +225,7 @@ To only skip the current song use `!next`; to only stop it use `!pause`.
 
 ### `!summon`
 
-Send `!summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it refuses, unless you are an admin. Sent in the channel chat it does nothing: you are already in the bot's channel.
+Send `!summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it refuses, unless you are an admin. If the server does not let it into your channel (a password, a full channel), it says `I cannot join your channel`. Sent in the channel chat it does nothing: you are already in the bot's channel.
 
 ### `!volume [0-100]`
 

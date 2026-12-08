@@ -32,7 +32,27 @@ pub enum TeamspeakRequest {
 }
 
 /// A command sent to the server, its result comes later as `StreamItem::MessageResult`.
-pub type Sent = (MessageHandle, &'static str);
+pub struct Sent {
+    pub handle: MessageHandle,
+    /// Names the command in the log.
+    pub label: &'static str,
+    /// Who is told what when the server refuses it, for a command asked for on the chat.
+    pub refused: Option<(ReplyTo, &'static str)>,
+}
+
+impl Sent {
+    pub fn new(handle: MessageHandle, label: &'static str) -> Self {
+        Self {
+            handle,
+            label,
+            refused: None,
+        }
+    }
+}
+
+/// The reply to `!summon` when the server does not let the bot into the sender's channel:
+/// a password, a full channel or too little join power.
+pub const SUMMON_REFUSED: &str = "I cannot join your channel";
 
 /// `home` is `None` until the client knows its home channel after connecting.
 /// `Err` only when the command cannot leave the client, e.g. while tsclientlib reconnects.
@@ -61,7 +81,7 @@ fn send_message(connection: &mut Connection, to: ReplyTo, text: &str) -> Teamspe
         .send_message(to.into(), text)
         .send_with_result(connection)
         .map_err(request_error)?;
-    Ok((handle, "a chat message"))
+    Ok(Sent::new(handle, "a chat message"))
 }
 
 fn summon(
@@ -98,7 +118,10 @@ fn summon(
                 .client_move(ChannelId(channel))
                 .send_with_result(connection)
                 .map_err(request_error)?;
-            Ok(Some((handle, "moving to the sender's channel")))
+            Ok(Some(Sent {
+                refused: Some((reply_to, SUMMON_REFUSED)),
+                ..Sent::new(handle, "moving to the sender's channel")
+            }))
         }
         Summon::Busy => {
             let name = state
@@ -151,7 +174,7 @@ fn move_bot(
         .client_move(target)
         .send_with_result(connection)
         .map_err(request_error)?;
-    Ok(Some((handle, "moving the bot")))
+    Ok(Some(Sent::new(handle, "moving the bot")))
 }
 
 /// An empty text clears the description. Needs `b_client_modify_own_description`.
@@ -169,7 +192,7 @@ fn set_description(connection: &mut Connection, text: &str) -> TeamspeakResult<O
         .set_description(text)
         .send_with_result(connection)
         .map_err(request_error)?;
-    Ok(Some((handle, "setting the description")))
+    Ok(Some(Sent::new(handle, "setting the description")))
 }
 
 /// The bot can only rename itself, so this goes through the connection, not a client.
@@ -188,7 +211,7 @@ fn set_nickname(connection: &mut Connection, name: &str) -> TeamspeakResult<Opti
         .set_name(name)
         .send_with_result(connection)
         .map_err(request_error)?;
-    Ok(Some((handle, "changing the nickname")))
+    Ok(Some(Sent::new(handle, "changing the nickname")))
 }
 
 fn state(connection: &Connection) -> TeamspeakResult<&tsclientlib::data::Connection> {
