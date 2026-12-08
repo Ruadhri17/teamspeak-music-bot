@@ -1,8 +1,8 @@
-use std::{fs, time::Duration};
+use std::{fs, path::Path, time::Duration};
 
 use super::harness::{Harness, on_channel};
 use crate::{
-    config::{Destination, Event, EventVolume, Sound, Volume},
+    config::{Config, Destination, Event, EventVolume, Sound, Volume},
     events::{Action, Trigger},
     teamspeak::{CurrentChannel, ReplyTo, TeamspeakRequest},
     template::Template,
@@ -26,7 +26,11 @@ fn describe(text: &str) -> TeamspeakRequest {
 }
 
 fn with_sounds() -> Harness {
-    Harness::with_config_in(|config, dir| {
+    Harness::with_config_in(sounds)
+}
+
+fn sounds(config: &mut Config, dir: &Path) {
+    {
         let goodbye = Event {
             delay: Duration::from_secs(60),
             message: text("bye"),
@@ -41,7 +45,7 @@ fn with_sounds() -> Harness {
             description: text("hello"),
             ..Event::default()
         };
-    })
+    }
 }
 
 fn alone() -> Action {
@@ -840,4 +844,59 @@ async fn the_artist_and_the_track_are_escaped_only_in_a_message() {
             describe("[i]z: [b]y[/b]")
         ]
     );
+}
+
+const SLOW_YT_DLP: &str = r#"
+for arg; do target=$arg; done
+phrase=${target#ytsearch1:}
+sleep 0.3
+case $phrase in
+    fail*) echo "ERROR: [youtube] something went wrong" >&2; exit 1 ;;
+esac
+printf '{"_type": "video", "id": "aaaaaaaaaaa", "title": "%s"}' "$phrase"
+"#;
+
+fn with_slow_lookups() -> Harness {
+    Harness::with_yt_dlp_in(SLOW_YT_DLP, sounds)
+}
+
+#[tokio::test]
+async fn a_song_asked_for_during_the_goodbye_keeps_the_bot_however_slow_its_lookup() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play song"), None);
+    h.sound_heard();
+    assert!(h.teamspeak_requests().is_empty());
+    h.settle().await;
+    assert_eq!(h.playing(), Some("song"));
+    assert!(h.teamspeak_requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_goodbye_that_waited_for_a_lookup_that_found_nothing_goes_home() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    assert!(h.teamspeak_requests().is_empty());
+    h.settle().await;
+    assert_eq!(
+        h.teamspeak_requests(),
+        [say("YouTube lookup failed"), GO_HOME]
+    );
+}
+
+#[tokio::test]
+async fn queue_clear_during_a_goodbye_waiting_for_a_lookup_goes_home_at_once() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play song"), None);
+    h.sound_heard();
+    assert_eq!(h.send("!queue clear"), None);
+    assert_eq!(h.teamspeak_requests(), [GO_HOME]);
+    h.settle().await;
+    assert!(h.is_idle());
 }
