@@ -2,9 +2,12 @@
 //! the cookie file. Checked at the start of `run`, by `yt-check`, by `setup` and by a reload.
 
 use std::{
-    io,
+    io::{self, Read},
     path::Path,
-    process::{Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
 };
 
 use anyhow::Context;
@@ -58,20 +61,66 @@ pub fn check_cookies(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// How long a program may take to print its version. One that hangs would hold the start,
+/// `yt-check` or `setup`.
+const PROBE_TIMEOUT: Duration = if cfg!(test) {
+    Duration::from_secs(2)
+} else {
+    Duration::from_secs(10)
+};
+
 /// The version `path` prints for `flag`, from the first line of its output. `Ok(Err)`
-/// when it runs but fails, `Err` when it cannot be started.
+/// when it runs but fails, `Err` when it cannot be started or does not answer in time
+/// (`TimedOut`, it is killed then).
 pub fn probe(path: &Path, flag: &str) -> io::Result<Result<String, ExitStatus>> {
-    let output = Command::new(path)
+    let mut child = Command::new(path)
         .arg(flag)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output()?;
-    if !output.status.success() {
-        return Ok(Err(output.status));
+        .spawn()?;
+    let end = Instant::now() + PROBE_TIMEOUT;
+    let mut out = child.stdout.take().expect("stdout is piped");
+    // Read on its own thread, a program that prints a lot would otherwise block on a full
+    // pipe. The thread is left behind when a child of the program keeps the pipe open.
+    let (sender, output) = mpsc::channel();
+    thread::spawn(move || {
+        let mut text = Vec::new();
+        let _ = sender.send(out.read_to_end(&mut text).map(|_| text));
+    });
+    let status = wait_for(&mut child, end)?;
+    if !status.success() {
+        return Ok(Err(status));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    let output = output
+        .recv_timeout(end.saturating_duration_since(Instant::now()))
+        .map_err(|_| timed_out())??;
+    let stdout = String::from_utf8_lossy(&output);
     let first_line = stdout.lines().next().unwrap_or_default();
     Ok(Ok(version_number(first_line).to_owned()))
+}
+
+/// The status of `child`, killed when it has not ended by `end`.
+fn wait_for(child: &mut Child, end: Instant) -> io::Result<ExitStatus> {
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if Instant::now() >= end {
+            // Best effort, the program may have ended meanwhile, the timeout is the news.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(timed_out());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn timed_out() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("no answer in {}s", PROBE_TIMEOUT.as_secs()),
+    )
 }
 
 /// The version in the first line of `--version`: the word after `version` when it has a
@@ -121,6 +170,10 @@ pub fn program_versions(programs: &[Program]) -> anyhow::Result<Vec<(&'static st
             Ok(Err(status)) => missing.push(format!(
                 "{} exited with {status} ({})",
                 program.name, program.origin
+            )),
+            Err(err) if err.kind() == io::ErrorKind::TimedOut => missing.push(format!(
+                "{} did not answer {}: {err} ({})",
+                program.name, program.version_flag, program.origin
             )),
             Err(err) => missing.push(format!(
                 "{} cannot be started: {err} ({})",
@@ -244,5 +297,30 @@ mod tests {
         assert!(err.contains("absent cannot be started"), "{err}");
         assert!(err.contains("(absent_path)"), "{err}");
         assert!(!err.contains("ok "), "{err}");
+    }
+
+    #[test]
+    fn a_program_whose_child_keeps_its_output_open_is_not_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let forking = script(&dir, "forking", "echo 1.0; sleep 30 &");
+        let started = Instant::now();
+        let err = probe(&forking, "--version").unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    }
+
+    #[test]
+    fn a_program_that_hangs_is_killed_and_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let hanging = script(&dir, "hanging", "exec sleep 30");
+        let started = Instant::now();
+        let err = program_versions(&[program("hanging", &hanging)])
+            .unwrap_err()
+            .to_string();
+        assert!(started.elapsed() < Duration::from_secs(10), "{err}");
+        assert!(
+            err.contains("hanging did not answer --version: no answer in 2s (hanging_path)"),
+            "{err}"
+        );
     }
 }
