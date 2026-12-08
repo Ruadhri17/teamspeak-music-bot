@@ -2,7 +2,7 @@
 
 use reqwest::Client;
 use serde::Deserialize;
-use tracing::debug;
+use tracing::{debug, warn};
 use url::Url;
 
 use super::{BoxError, MAX_ANSWER, or_default};
@@ -72,9 +72,12 @@ pub(super) async fn listings(
     )?;
     match read_json(client, &url, MAX_ANSWER).await {
         // Several servers answer under one name, a broken one is often gone a moment later.
-        Err(err) if is_server_error(err.as_ref()) => {
-            debug!("Radio Browser failed ({err}), asking once more");
-            read_json(client, &url, MAX_ANSWER).await
+        Err(first) if is_server_error(first.as_ref()) => {
+            debug!("Radio Browser failed ({first}), asking once more");
+            // The second error is the one logged with the search, this one would be lost.
+            read_json(client, &url, MAX_ANSWER)
+                .await
+                .inspect_err(|_| warn!("Radio Browser failed twice, first with {first}"))
         }
         answer => answer,
     }
