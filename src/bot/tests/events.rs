@@ -30,22 +30,20 @@ fn with_sounds() -> Harness {
 }
 
 fn sounds(config: &mut Config, dir: &Path) {
-    {
-        let goodbye = Event {
-            delay: Duration::from_secs(60),
-            message: text("bye"),
-            sound: Some(Sound::File(dir.join("bye.wav"))),
-            move_to: Some(Destination::Home),
-            ..Event::default()
-        };
-        config.events.on_alone = goodbye.clone();
-        config.events.on_idle = goodbye;
-        config.events.on_party = Event {
-            sound: Some(Sound::File(dir.join("hi.wav"))),
-            description: text("hello"),
-            ..Event::default()
-        };
-    }
+    let goodbye = Event {
+        delay: Duration::from_secs(60),
+        message: text("bye"),
+        sound: Some(Sound::File(dir.join("bye.wav"))),
+        move_to: Some(Destination::Home),
+        ..Event::default()
+    };
+    config.events.on_alone = goodbye.clone();
+    config.events.on_idle = goodbye;
+    config.events.on_party = Event {
+        sound: Some(Sound::File(dir.join("hi.wav"))),
+        description: text("hello"),
+        ..Event::default()
+    };
 }
 
 fn alone() -> Action {
