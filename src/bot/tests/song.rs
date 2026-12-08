@@ -378,6 +378,7 @@ async fn a_track_whose_audio_thread_panicked_is_not_heard_any_more() {
     let mut h = Harness::new();
     h.add(&["a.mp3", "b.mp3"]).await;
     h.end_audio(Err(AudioError::Panicked)).await;
+    assert_eq!(h.outbox(), on_channel("could not play a: playback failed"));
     assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
 }
 
