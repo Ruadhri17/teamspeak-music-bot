@@ -55,7 +55,7 @@ pub struct Bot {
     /// The event whose sound plays now, its remaining actions wait for the end.
     waiting: Option<Trigger>,
     /// A goodbye whose sound is over while songs asked for meanwhile are still looked up.
-    /// Its rest (the move home) waits for them, see `Bot::hold_goodbye`.
+    /// Its rest (the move home) waits for them, see `Bot::rest_or_hold`.
     held_goodbye: Option<Trigger>,
     /// The songs in the queue wait for the sound of a welcome or `on_connect` and start
     /// when it is over, also when a move cuts it short. A goodbye clears it: after a

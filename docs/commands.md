@@ -27,6 +27,7 @@ Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The 
 
   Before leaving, it may play a **goodbye** sound, which ends a paused song. While the goodbye plays:
   - adding or resuming a song, `!queue jump`, or `!next` with songs in the queue cancels the return, the bot stays;
+  - a song asked for during the goodbye keeps the bot also when finding it takes longer than the sound: the bot waits for it, and leaves when nothing is found;
   - `!next` with an empty queue or `!queue clear` skips the goodbye, the bot leaves at once;
   - dragging the bot to another channel cancels the return.
 
