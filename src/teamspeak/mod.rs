@@ -204,6 +204,8 @@ pub struct Client {
     retry_at: Option<Instant>,
     /// Attempts since the bot was last on the server, for the wait before the next one.
     retries: u32,
+    /// tsclientlib reconnects: it joins the channel the bot was in, not the home one.
+    rejoining: bool,
     shutdown: CancellationToken,
 }
 
@@ -267,6 +269,7 @@ impl Client {
             left: None,
             retry_at: None,
             retries: 0,
+            rejoining: false,
             shutdown,
         })
     }
@@ -378,6 +381,7 @@ impl Client {
             // tsclientlib reconnects on its own, the setup runs again after that.
             StreamItem::DisconnectedTemporarily(reason) => {
                 warn!("disconnected from the server ({reason:?}), reconnecting");
+                self.rejoining = true;
                 self.home = None;
                 // After the reconnect the channel is sent again, even if it is the same.
                 self.last_channel = None;
@@ -419,6 +423,7 @@ impl Client {
     /// Runs once the channel list is complete: finds the home channel, subscribes to all
     /// channels and sets the description.
     fn on_connected(&mut self) {
+        let rejoined = std::mem::take(&mut self.rejoining);
         let Ok(state) = self.connection.get_state() else {
             return;
         };
@@ -429,7 +434,7 @@ impl Client {
         let Some(home) = self.find_home() else {
             return;
         };
-        if current.is_some_and(|channel| channel != home) {
+        if !rejoined && current.is_some_and(|channel| channel != home) {
             // The server puts the bot in the default channel when it cannot join the configured one.
             warn!(
                 "the bot is not in teamspeak.home_channel, check its password and join permissions"
