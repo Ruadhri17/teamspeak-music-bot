@@ -18,7 +18,8 @@ nickname = "MusicBot"               # [live]
 description = "Exemplary description"   # [live]
 identity_file = "identity.toml"     # [restart] relative to paths.state_dir
 # Bot's home channel: ID or name/path ("Parent/Channel").
-# Not set = server's default channel.
+# Not set = server's default channel. Not on the server = the channel the bot joined,
+# a reload that names a missing channel keeps the old home and logs a warning.
 # home_channel = 22                 # [live]
 
 [audio]

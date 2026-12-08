@@ -468,23 +468,35 @@ impl Client {
     /// The home channel of the running config on the server, or the current channel when
     /// it is not there. `None` while the bot is not in the state yet.
     fn find_home(&self) -> Option<ChannelId> {
-        let state = self.connection.get_state().ok()?;
-        let channels = channel_infos(state);
-        let home = match home::resolve(self.applied.teamspeak.home_channel.as_ref(), &channels) {
-            Some(id) => ChannelId(id),
+        let home = match self.configured_home() {
+            Some(home) => home,
             None => {
                 warn!(
                     "teamspeak.home_channel not found on the server, the current channel is home"
                 );
+                let state = self.connection.get_state().ok()?;
                 state.clients.get(&state.own_client)?.channel
             }
         };
-        let name = state
-            .channels
-            .get(&home)
-            .map_or("", |channel| channel.name.as_str());
-        info!("home channel: {name} ({})", home.0);
+        self.log_home(home);
         Some(home)
+    }
+
+    /// The home channel of the running config, when it is on the server.
+    fn configured_home(&self) -> Option<ChannelId> {
+        let state = self.connection.get_state().ok()?;
+        let channels = channel_infos(state);
+        home::resolve(self.applied.teamspeak.home_channel.as_ref(), &channels).map(ChannelId)
+    }
+
+    fn log_home(&self, home: ChannelId) {
+        let name = self.connection.get_state().ok().and_then(|state| {
+            state
+                .channels
+                .get(&home)
+                .map(|channel| channel.name.clone())
+        });
+        info!("home channel: {} ({})", name.unwrap_or_default(), home.0);
     }
 
     /// A reloaded config: tells the server and the encoder what changed for them.
@@ -501,9 +513,20 @@ impl Client {
             if now.description != was.description {
                 self.execute(TeamspeakRequest::SetDescription(now.description.clone()));
             }
+            // A reloaded home that is not on the server (a typo, a deleted channel) keeps the
+            // old one: the current channel could be any channel the bot was summoned to, and
+            // it would never go back home from there.
             if now.home_channel != was.home_channel {
-                self.home = self.find_home();
-                self.report_channel();
+                match self.configured_home() {
+                    Some(home) => {
+                        self.log_home(home);
+                        self.home = Some(home);
+                        self.report_channel();
+                    }
+                    None => warn!(
+                        "teamspeak.home_channel not found on the server, the home stays where it was"
+                    ),
+                }
             }
         }
         let (was, now) = (&old.audio, &new.audio);
