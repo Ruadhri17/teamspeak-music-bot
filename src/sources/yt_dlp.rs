@@ -332,9 +332,8 @@ impl YtDlp {
     }
 }
 
-/// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
-/// The error output without the warnings of a run created `with_warnings`: two or more
-/// a track, they would hide the error in the log.
+/// The error output without the warnings of a run created `with_warnings`: a track gets
+/// two or more, they would hide the error in the log.
 fn without_warnings(stderr: &str) -> String {
     stderr
         .lines()
@@ -343,6 +342,7 @@ fn without_warnings(stderr: &str) -> String {
         .join("\n")
 }
 
+/// The error output of `yt-dlp` as it may go to the log, without the proxy's password.
 fn redact(proxy: Option<&Proxy>, stderr: &str) -> String {
     match proxy {
         Some(proxy) => proxy.redact(stderr),
