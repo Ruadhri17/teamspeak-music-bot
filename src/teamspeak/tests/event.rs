@@ -1,0 +1,69 @@
+use tsclientlib::{ClientId, Invoker, MessageTarget, events::Event};
+
+use crate::{
+    permissions::Role,
+    teamspeak::{Author, ReplyTo, TeamspeakEvent, event::translate},
+};
+
+const BOT: ClientId = ClientId(7);
+
+fn message(target: MessageTarget, from: u16, text: &str) -> Event {
+    Event::Message {
+        target,
+        invoker: Invoker {
+            name: format!("user{from}"),
+            id: ClientId(from),
+            uid: None,
+        },
+        message: text.to_owned(),
+    }
+}
+
+fn author(invoker: &Invoker) -> Author {
+    Author {
+        id: invoker.id.0,
+        name: invoker.name.clone(),
+        role: Role::User,
+        in_bot_channel: true,
+    }
+}
+
+fn reply_to(target: MessageTarget, from: u16) -> Option<ReplyTo> {
+    match translate(&message(target, from, "!ping"), BOT, author)? {
+        TeamspeakEvent::Message { reply_to, .. } => Some(reply_to),
+    }
+}
+
+#[test]
+fn the_bot_ignores_its_own_messages() {
+    for target in [MessageTarget::Channel, MessageTarget::Client(BOT)] {
+        assert_eq!(reply_to(target, BOT.0), None);
+    }
+}
+
+#[test]
+fn server_chat_is_ignored() {
+    assert_eq!(reply_to(MessageTarget::Server, 3), None);
+}
+
+#[test]
+fn channel_chat_is_answered_on_the_channel() {
+    assert_eq!(reply_to(MessageTarget::Channel, 3), Some(ReplyTo::Channel));
+}
+
+#[test]
+fn private_messages_and_pokes_are_answered_in_private() {
+    for target in [MessageTarget::Client(BOT), MessageTarget::Poke(BOT)] {
+        assert_eq!(reply_to(target, 3), Some(ReplyTo::Client(3)));
+    }
+}
+
+#[test]
+fn a_message_keeps_its_text_and_author() {
+    let event = translate(&message(MessageTarget::Channel, 3, "!play x"), BOT, author);
+    let Some(TeamspeakEvent::Message { author, text, .. }) = event else {
+        panic!("{event:?}");
+    };
+    assert_eq!(text, "!play x");
+    assert_eq!((author.id, author.name.as_str()), (3, "user3"));
+}
