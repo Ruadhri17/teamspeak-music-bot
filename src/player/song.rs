@@ -57,21 +57,20 @@ impl Player {
         };
     }
 
-    /// Resumes a paused track, or starts the queue when idle.
+    /// Resumes a paused track, or starts the queue when idle. `QueueEmpty` when nothing
+    /// waits, idle or with only an event sound playing, which is not something to resume.
     /// Unpauses the client even when idle, a track that finished while paused
     /// may still have frames in the buffer.
     pub fn resume(&mut self) -> Result<(), PlayerError> {
         self.control.send_modify(|control| control.paused = false);
-        // An event sound is not something to resume, like idle with nothing waiting.
-        let only_a_sound = self.state.playing(Kind::Sound).is_some();
-        if only_a_sound && self.queue.is_empty() && self.tails.is_empty() {
+        let nothing_waits = self.queue.is_empty() && self.tails.is_empty();
+        let idle_or_sound =
+            matches!(self.state, State::Idle) || self.state.playing(Kind::Sound).is_some();
+        if nothing_waits && idle_or_sound {
             return Err(PlayerError::QueueEmpty);
         }
         self.state = match mem::take(&mut self.state) {
             State::Paused(playback) => State::Playing(playback),
-            State::Idle if self.queue.is_empty() && self.tails.is_empty() => {
-                return Err(PlayerError::QueueEmpty);
-            }
             // The end of a track that finished while paused plays on.
             State::Idle if self.queue.is_empty() => State::Idle,
             State::Idle => {
@@ -112,10 +111,6 @@ impl Player {
             State::Paused(playback) => State::Playing(playback),
             other => other,
         };
-        if self.tails.is_empty() && matches!(self.state, State::Idle) {
-            self.play_next();
-            return;
-        }
         if self.track_heard() {
             self.notices.push(Notice::SongStarted);
         }
