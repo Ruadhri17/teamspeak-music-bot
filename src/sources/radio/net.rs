@@ -28,11 +28,17 @@ use super::{BoxError, Limit, RadioError, chain, sources};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the answer to a request may take, connecting included, and the head of an
 /// old Shoutcast answer with it.
-const ANSWER_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(15));
+const ANSWER_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(1),
+    real: Duration::from_secs(15),
+};
 
 /// How long a stream may send nothing before it counts as dropped. A stream sends all
 /// the time, a few seconds of silence are still bytes.
-const READ_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(20));
+const READ_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(1),
+    real: Duration::from_secs(20),
+};
 const MAX_REDIRECTS: usize = 5;
 /// The status line and headers of an old Shoutcast answer are a few hundred bytes.
 const MAX_ICY_HEAD: usize = 16 * 1024;

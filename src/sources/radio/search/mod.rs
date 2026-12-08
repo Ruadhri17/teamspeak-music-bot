@@ -46,15 +46,27 @@ const DIRECTORIES: Directories<'static> = if cfg!(test) {
 const MAX_TRIES: usize = 3;
 
 /// How long a request to a directory may take. Its answers are small.
-const ASK_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(15));
+const ASK_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(1),
+    real: Duration::from_secs(15),
+};
 /// How long TuneIn may take of a search, the rest is left for Radio Browser.
-const TUNEIN_TIMEOUT: Limit = Limit::new(Duration::from_millis(2500), Duration::from_secs(30));
+const TUNEIN_TIMEOUT: Limit = Limit {
+    test: Duration::from_millis(2500),
+    real: Duration::from_secs(30),
+};
 
 /// How long a link may take.
-const TRY_TIMEOUT: Limit = Limit::new(Duration::from_secs(1), Duration::from_secs(10));
+const TRY_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(1),
+    real: Duration::from_secs(10),
+};
 /// How long a whole search may take. Lookups keep the order of the commands, so a search
 /// holds back every later one.
-const SEARCH_TIMEOUT: Limit = Limit::new(Duration::from_secs(5), Duration::from_secs(60));
+const SEARCH_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(5),
+    real: Duration::from_secs(60),
+};
 /// An answer of a directory is a few KB, a bigger one is not an answer.
 const MAX_ANSWER: usize = 256 * 1024;
 

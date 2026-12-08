@@ -54,7 +54,7 @@ thread_local! {
 /// Radios reached from this thread from now on wait as long as the bot. For the tests
 /// that reach real servers, the others keep the short limits so a stalled server is quick.
 #[cfg(test)]
-pub(crate) fn use_real_timeouts() {
+fn use_real_timeouts() {
     REAL_LIMITS.set(true);
 }
 
@@ -66,10 +66,6 @@ struct Limit {
 }
 
 impl Limit {
-    const fn new(test: Duration, real: Duration) -> Self {
-        Limit { test, real }
-    }
-
     fn get(self) -> Duration {
         if cfg!(test) && !real_limits() {
             self.test
@@ -79,20 +75,20 @@ impl Limit {
     }
 }
 
-#[cfg(test)]
 fn real_limits() -> bool {
-    REAL_LIMITS.get()
-}
-
-#[cfg(not(test))]
-fn real_limits() -> bool {
+    #[cfg(test)]
+    return REAL_LIMITS.get();
+    #[cfg(not(test))]
     true
 }
 
 /// How long a whole lookup may take, playlist and redirects included. Results of the
 /// lookups keep the order of the commands, a lookup that never ends would hold back
 /// every later one.
-const LOOKUP_TIMEOUT: Limit = Limit::new(Duration::from_secs(3), Duration::from_secs(30));
+const LOOKUP_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(3),
+    real: Duration::from_secs(30),
+};
 
 /// Messages go to the chat, so they never contain a link or server output.
 /// Details stay in `source()` for the log.
