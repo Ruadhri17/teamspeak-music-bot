@@ -1,0 +1,232 @@
+//! `youtube` source: videos, playlists, YouTube Music albums and searches, through
+//! `yt-dlp` (see `yt_dlp`), with the preferred clients, cookies and the proxy.
+//!
+//! - `link`: what a link points to, a video or a playlist
+//! - `search`: albums and playlists found by a phrase
+//! - `output`: the JSON of `yt-dlp` read into tracks
+//! - `stream`: the audio of a video
+
+mod link;
+mod output;
+mod search;
+mod stream;
+#[cfg(test)]
+mod tests;
+
+use std::{num::NonZeroUsize, path::Path, process::ExitStatus};
+
+use tracing::warn;
+
+use super::yt_dlp::{LOOKUP, RunError, YtDlp};
+use crate::{
+    config::YoutubeConfig,
+    sources::{Found, QueryType, SearchKind, cookies::CookieCopy},
+};
+use link::{InvalidId, LinkError, YoutubeLink, parse_link};
+use output::{Live, parse};
+use search::{ListSearch, search_list};
+
+pub use link::{HOSTS, VideoId};
+pub use stream::{open, open_with};
+
+/// Messages go to the chat, so they never contain `yt-dlp` output or paths.
+/// Details stay in `source()` and `stderr` for the log.
+#[derive(Debug, thiserror::Error)]
+pub enum YoutubeError {
+    #[error(transparent)]
+    Link(#[from] LinkError),
+    #[error(transparent)]
+    InvalidId(#[from] InvalidId),
+    #[error("yt-dlp could not be started")]
+    Spawn(#[source] std::io::Error),
+    #[error("YouTube did not answer in time")]
+    Timeout,
+    #[error("YouTube lookup failed")]
+    Failed { status: ExitStatus, stderr: String },
+    #[error("YouTube lookup failed")]
+    Json(#[source] serde_json::Error),
+    #[error("nothing found on YouTube")]
+    NoResults,
+    /// Needs a signed-in account with a confirmed age, no client helps without one.
+    #[error("this video is age-restricted")]
+    AgeRestricted,
+    /// `yt-dlp` hands live streams to ffmpeg, which takes only an `http://` proxy.
+    #[error("live streams cannot play through the proxy")]
+    LiveThroughProxy,
+    /// A scheduled live stream or premiere, it has no audio until it starts.
+    #[error("this stream or premiere has not started yet")]
+    Upcoming,
+}
+
+/// Finds the track, the album or the playlist, first with `player_clients`, then with the
+/// `yt-dlp` defaults if that fails. A playlist or an album gives at most
+/// `max_playlist_len` tracks. `kind` matters only for a phrase, a link says what it is.
+pub async fn resolve(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    query: &QueryType,
+    kind: SearchKind,
+    max_playlist_len: NonZeroUsize,
+) -> Result<Found, YoutubeError> {
+    let lookup = |clients| resolve_with(yt_dlp, config, query, kind, max_playlist_len, clients);
+    match lookup(Clients::Preferred).await {
+        Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
+            warn!("yt-dlp lookup failed with the preferred clients, retrying with its defaults");
+            lookup(Clients::Default).await
+        }
+        result => result,
+    }
+}
+
+/// One lookup with the given clients, no retry. For `yt-check`, which tests each path on its own.
+/// An album or a playlist phrase takes two `yt-dlp` runs: the search, then the list it found.
+pub async fn resolve_with(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    query: &QueryType,
+    kind: SearchKind,
+    max_playlist_len: NonZeroUsize,
+    clients: Clients,
+) -> Result<Found, YoutubeError> {
+    let (target, limit) = match (query, kind) {
+        (QueryType::Link(url), _) => match parse_link(url)? {
+            YoutubeLink::Video(video_id) => (video_id.url(), None),
+            YoutubeLink::Playlist(playlist_id) => (playlist_id.url(), Some(max_playlist_len)),
+        },
+        (QueryType::Phrase(phrase), SearchKind::Track) => (format!("ytsearch1:{phrase}"), None),
+        (QueryType::Phrase(phrase), SearchKind::Album) => {
+            let found = search_list(yt_dlp, config, phrase, ListSearch::Album, clients).await?;
+            (found, Some(max_playlist_len))
+        }
+        (QueryType::Phrase(phrase), SearchKind::Playlist) => {
+            let found = search_list(yt_dlp, config, phrase, ListSearch::Playlist, clients).await?;
+            (found, Some(max_playlist_len))
+        }
+    };
+    let json = lookup(yt_dlp, config, &target, limit, clients).await?;
+    let live = match &config.proxy {
+        Some(proxy) if !proxy.reaches_ffmpeg() => Live::Refused,
+        _ => Live::Allowed,
+    };
+    let mut found = parse(&json, live)?;
+    // Only a list has a limit, and it keeps its playlist even with one video.
+    if limit.is_none() {
+        found.playlist = None;
+        found.tracks.truncate(1);
+    }
+    Ok(found)
+}
+
+/// One `yt-dlp` run that prints JSON about `target`, a playlist cut to `limit` entries.
+async fn lookup(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    target: &str,
+    limit: Option<NonZeroUsize>,
+    clients: Clients,
+) -> Result<Vec<u8>, YoutubeError> {
+    let mut run = yt_dlp_command(yt_dlp, config, clients);
+    // Private and deleted videos are left out of playlists instead of listed under a placeholder.
+    run.command
+        .args(["--flat-playlist", "--dump-single-json"])
+        .args(["--compat-options", "no-youtube-unavailable-videos"]);
+    if let Some(limit) = limit {
+        run.command
+            .arg("--playlist-items")
+            .arg(format!("1:{limit}"));
+    }
+    Ok(run.output(&[target], LOOKUP, recognised).await?)
+}
+
+impl From<RunError<Self>> for YoutubeError {
+    fn from(err: RunError<Self>) -> Self {
+        match err {
+            RunError::Spawn(err) => Self::Spawn(err),
+            RunError::Timeout { .. } => Self::Timeout,
+            RunError::Known(err) => err,
+            RunError::Failed { status, stderr, .. } => Self::Failed { status, stderr },
+        }
+    }
+}
+
+/// A reason in the error output of a lookup that the chat can be told as it is.
+fn recognised(stderr: &str) -> Option<YoutubeError> {
+    if is_age_restricted(stderr) {
+        Some(YoutubeError::AgeRestricted)
+    } else if is_upcoming(stderr) {
+        Some(YoutubeError::Upcoming)
+    } else {
+        None
+    }
+}
+
+/// The reasons YouTube gives for a single video that has not started, `yt-dlp` passes
+/// them on as an error. The entries of a playlist say it in `live_status` instead.
+fn is_upcoming(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    [
+        "live event will begin",
+        "premieres in",
+        "premiere will begin",
+    ]
+    .iter()
+    .any(|reason| stderr.contains(reason))
+}
+
+/// The reasons `yt-dlp` gives for an age gate, the same ones it looks for itself (`_is_agegated`).
+fn is_age_restricted(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    ["confirm your age", "age-restricted", "age-verification"]
+        .iter()
+        .any(|reason| stderr.contains(reason))
+}
+
+/// Which YouTube clients a `yt-dlp` run may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clients {
+    /// `player_clients` from the config, or the defaults when that is empty.
+    Preferred,
+    /// Whatever `yt-dlp` chooses, it follows YouTube changes with each release.
+    Default,
+}
+
+/// A YouTube run of `yt-dlp`: the preferred clients, the cookies and the proxy.
+/// Callers add their own options, see `YtDlp`.
+fn yt_dlp_command(yt_dlp: &Path, config: &YoutubeConfig, clients: Clients) -> YtDlp {
+    let mut run = YtDlp::new(yt_dlp);
+    let preferred = clients == Clients::Preferred && !config.player_clients.is_empty();
+    if preferred {
+        run.command.arg("--extractor-args").arg(format!(
+            "youtube:player_client={}",
+            config.player_clients.join(",")
+        ));
+    }
+    // The preferred clients (`visionos`) do not take cookies, so the account is used only
+    // when the `yt-dlp` defaults are.
+    run.cookies = config
+        .cookies_file
+        .as_deref()
+        .filter(|_| !preferred)
+        .and_then(|path| match CookieCopy::new(path) {
+            Ok(cookies) => Some(cookies),
+            Err(err) => {
+                warn!(
+                    "{:#}, yt-dlp runs without cookies",
+                    anyhow::Error::from(err)
+                );
+                None
+            }
+        });
+    if let Some(cookies) = &run.cookies {
+        run.command.arg("--cookies").arg(cookies.path());
+    }
+    if let Some(proxy) = &config.proxy {
+        run.through(proxy);
+        if !proxy.reaches_ffmpeg() {
+            // The lookup refuses live streams already, this stops a stream that went live
+            // since then before anything connects.
+            run.command.args(["--match-filters", "!is_live"]);
+        }
+    }
+    run
+}
