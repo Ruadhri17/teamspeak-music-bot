@@ -1,3 +1,4 @@
+mod channel;
 mod control;
 mod frames;
 mod home;
