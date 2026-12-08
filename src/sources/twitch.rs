@@ -11,7 +11,7 @@
 use std::{io, ops::RangeInclusive, path::Path, process::ExitStatus};
 
 use serde::Deserialize;
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 use super::yt_dlp::{self, LOOKUP, PRINTING, RunError, StreamSpec, YtDlp, length};
@@ -240,10 +240,7 @@ pub(super) fn parse_info(output: &[u8], target: Target) -> Result<TrackRef, Twit
         .split(|&byte| byte == b'\n')
         .find(|line| !line.iter().all(u8::is_ascii_whitespace))
         .unwrap_or_default();
-    let info: Info = serde_json::from_slice(line).map_err(|err| {
-        warn!("unexpected yt-dlp output for {}: {err}", target.url());
-        TwitchError::Json(err)
-    })?;
+    let info: Info = serde_json::from_slice(line).map_err(TwitchError::Json)?;
     let given = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
     let uploader = given(info.uploader);
     let (title, artist, duration) = match &target {

@@ -199,19 +199,26 @@ pub fn parse_query(query: &str) -> QueryType {
 /// to the log here, nothing else would show it. Not for radio errors: their causes may
 /// hold the address of a stream, the radio logs its own.
 fn told(err: &dyn std::error::Error) -> String {
-    if let Some(cause) = err.source() {
-        match cause.downcast_ref::<serde_json::Error>() {
-            // Only where it broke: the message of a JSON error may quote a value of the output.
-            Some(json) => warn!(
-                "{err}: unexpected yt-dlp output ({:?} error at line {} column {})",
-                json.classify(),
-                json.line(),
-                json.column()
-            ),
-            None => warn!("{err}: {cause}"),
-        }
+    if let Some(line) = logged_cause(err) {
+        warn!("{line}");
     }
     err.to_string()
+}
+
+/// The log line of `err` with its cause. Of a JSON error only where it broke: its message
+/// may quote a value of the output. An error the bot made up itself has no place in it.
+fn logged_cause(err: &dyn std::error::Error) -> Option<String> {
+    let cause = err.source()?;
+    Some(match cause.downcast_ref::<serde_json::Error>() {
+        Some(json) if json.line() == 0 => format!("{err}: unexpected yt-dlp output"),
+        Some(json) => format!(
+            "{err}: unexpected yt-dlp output ({:?} error at line {} column {})",
+            json.classify(),
+            json.line(),
+            json.column()
+        ),
+        None => format!("{err}: {cause}"),
+    })
 }
 
 /// The folder of the local source. `None` in the config means the source is disabled,
