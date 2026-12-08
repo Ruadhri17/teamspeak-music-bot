@@ -33,6 +33,7 @@ pub enum TeamspeakRequest {
 
 /// A command sent to the server, its result comes later as `StreamItem::MessageResult`.
 pub struct Sent {
+    /// Matches the result to the command.
     pub handle: MessageHandle,
     /// Names the command in the log.
     pub label: &'static str,
@@ -41,6 +42,7 @@ pub struct Sent {
 }
 
 impl Sent {
+    /// A command whose refusal is only logged.
     pub fn new(handle: MessageHandle, label: &'static str) -> Self {
         Self {
             handle,
@@ -52,7 +54,7 @@ impl Sent {
 
 /// The reply to `!summon` when the server does not let the bot into the sender's channel:
 /// a password, a full channel or too little join power.
-pub const SUMMON_REFUSED: &str = "I cannot join your channel";
+const SUMMON_REFUSED: &str = "I cannot join your channel";
 
 /// `home` is `None` until the client knows its home channel after connecting.
 /// `Err` only when the command cannot leave the client, e.g. while tsclientlib reconnects.

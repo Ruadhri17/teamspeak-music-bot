@@ -72,7 +72,7 @@ pub(super) async fn listings(
     )?;
     match read_json(client, &url, MAX_ANSWER).await {
         // Several servers answer under one name, a broken one is often gone a moment later.
-        Err(err) if server_failed(err.as_ref()) => {
+        Err(err) if is_server_error(err.as_ref()) => {
             debug!("Radio Browser failed ({err}), asking once more");
             read_json(client, &url, MAX_ANSWER).await
         }
@@ -81,7 +81,7 @@ pub(super) async fn listings(
 }
 
 /// An error of the server itself, a 5xx status.
-fn server_failed(err: &(dyn std::error::Error + 'static)) -> bool {
+fn is_server_error(err: &(dyn std::error::Error + 'static)) -> bool {
     matches!(
         err.downcast_ref::<RadioError>(),
         Some(RadioError::Status(500..=599))

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use tsclientlib::{Error, TsError};
 
-use crate::teamspeak::{retry_wait, unreachable};
+use crate::teamspeak::{is_unreachable, retry_wait};
 
 #[test]
 fn the_wait_doubles_up_to_two_minutes() {
@@ -17,13 +17,13 @@ fn a_server_that_does_not_answer_is_tried_again() {
         address: "ts.example.com:9987".to_owned(),
         errors: Vec::new(),
     };
-    assert!(unreachable(&failed));
+    assert!(is_unreachable(&failed));
 }
 
 #[test]
 fn a_refusal_by_the_server_is_not_tried_again() {
-    assert!(!unreachable(&Error::ConnectTs(
+    assert!(!is_unreachable(&Error::ConnectTs(
         TsError::ServerInvalidPassword
     )));
-    assert!(!unreachable(&Error::ConnectionGone));
+    assert!(!is_unreachable(&Error::ConnectionGone));
 }
