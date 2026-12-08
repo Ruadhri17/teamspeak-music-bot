@@ -2,10 +2,12 @@
 
 use reqwest::Client;
 use serde::Deserialize;
+use tracing::debug;
 use url::Url;
 
 use super::{BoxError, MAX_ANSWER, or_default};
 use crate::sources::radio::{
+    RadioError,
     net::{is_web, read_json},
     station::Listed,
 };
@@ -68,5 +70,20 @@ pub(super) async fn listings(
             ("reverse", "true"),
         ],
     )?;
-    read_json(client, &url, MAX_ANSWER).await
+    match read_json(client, &url, MAX_ANSWER).await {
+        // Several servers answer under one name, a broken one is often gone a moment later.
+        Err(err) if server_failed(err.as_ref()) => {
+            debug!("Radio Browser failed ({err}), asking once more");
+            read_json(client, &url, MAX_ANSWER).await
+        }
+        answer => answer,
+    }
+}
+
+/// An error of the server itself, a 5xx status.
+fn server_failed(err: &(dyn std::error::Error + 'static)) -> bool {
+    matches!(
+        err.downcast_ref::<RadioError>(),
+        Some(RadioError::Status(500..=599))
+    )
 }

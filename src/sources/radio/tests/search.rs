@@ -148,6 +148,34 @@ async fn a_search_without_a_playable_station_finds_none() {
 }
 
 #[tokio::test]
+async fn a_radio_browser_server_error_is_asked_once_more() {
+    let stations = serve(&[("/live", reply(STREAM, b"").stalling())]).await;
+    let body = json!([{"name": "Listed FM", "url": stations.url("/live")}]);
+    let unavailable = || reply("HTTP/1.1 503 Service Unavailable\nContent-Length: 0", b"");
+    let api = serve(&[
+        (SEARCH, unavailable()),
+        (SEARCH, reply(JSON, body.to_string().as_bytes())),
+    ])
+    .await;
+    let track = rb_search(&api, "test fm").await.unwrap();
+    assert_eq!(track.title, "Listed FM");
+    assert_eq!(api.requests().len(), 2);
+    let api = serve(&[(SEARCH, unavailable()), (SEARCH, unavailable())]).await;
+    assert!(matches!(
+        rb_search(&api, "test fm").await,
+        Err(RadioError::Search(_))
+    ));
+    assert_eq!(api.requests().len(), 2);
+    let api = serve(&[(
+        SEARCH,
+        reply("HTTP/1.1 404 Not Found\nContent-Length: 0", b""),
+    )])
+    .await;
+    assert!(rb_search(&api, "test fm").await.is_err());
+    assert_eq!(api.requests().len(), 1);
+}
+
+#[tokio::test]
 async fn a_search_that_fails_is_not_available() {
     let huge = format!("[{}]", " ".repeat(300 * 1024));
     let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
