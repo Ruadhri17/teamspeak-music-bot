@@ -26,19 +26,17 @@ use crate::{
 #[derive(Clone, Default)]
 pub struct FakeLauncher {
     kept: Arc<Mutex<Option<Vec<AudioInput>>>>,
+    on_done: Arc<Mutex<Vec<OnDone>>>,
 }
 
+type OnDone = Box<dyn FnOnce(PlayResult) + Send>;
+
 impl Launcher for FakeLauncher {
-    fn launch(
-        &mut self,
-        input: AudioInput,
-        _stream: u64,
-        _stop: Stopper,
-        _on_done: Box<dyn FnOnce(PlayResult) + Send>,
-    ) {
+    fn launch(&mut self, input: AudioInput, _stream: u64, _stop: Stopper, on_done: OnDone) {
         if let Some(kept) = self.kept.lock().unwrap().as_mut() {
             kept.push(input);
         }
+        self.on_done.lock().unwrap().push(on_done);
     }
 }
 
@@ -281,6 +279,14 @@ impl Harness {
             failure: None,
             end_frame: true,
         });
+        self.bot.end_turn();
+    }
+
+    pub async fn end_audio(&mut self, result: PlayResult) {
+        let on_done = self.launcher.on_done.lock().unwrap().pop().unwrap();
+        std::thread::spawn(move || on_done(result)).join().unwrap();
+        let ended = self.bot.player.ended().await;
+        self.bot.finished(ended);
         self.bot.end_turn();
     }
 

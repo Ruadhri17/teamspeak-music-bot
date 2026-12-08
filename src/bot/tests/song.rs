@@ -1,7 +1,7 @@
-use std::fs;
+use std::{fs, io};
 
 use super::harness::{Harness, on_channel, reply};
-use crate::player::Ended;
+use crate::{audio::AudioError, player::Ended};
 
 #[tokio::test]
 async fn add_when_idle_starts_playing() {
@@ -351,6 +351,34 @@ async fn a_track_whose_thread_panicked_is_dropped_and_the_next_starts() {
     assert_eq!(h.playing(), Some("b"));
     assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
     assert!(h.control().min_stream_id > a.0);
+}
+
+#[tokio::test]
+async fn a_track_whose_audio_ended_is_heard_to_its_end() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    h.end_audio(Ok(())).await;
+    assert_eq!(h.playing(), Some("b"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
+    assert!(h.outbox().is_empty());
+}
+
+#[tokio::test]
+async fn a_track_whose_audio_failed_is_told_and_heard_to_its_end() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    let broken = io::Error::new(io::ErrorKind::BrokenPipe, "ffmpeg is gone");
+    h.end_audio(Err(AudioError::Output(broken))).await;
+    assert_eq!(h.outbox(), on_channel("could not play a: playback failed"));
+    assert_eq!(h.send("!current"), reply("a (local file, 0:00)"));
+}
+
+#[tokio::test]
+async fn a_track_whose_audio_thread_panicked_is_not_heard_any_more() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    h.end_audio(Err(AudioError::Panicked)).await;
+    assert_eq!(h.send("!current"), reply("b (local file, 0:00)"));
 }
 
 #[tokio::test]
