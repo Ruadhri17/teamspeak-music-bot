@@ -37,8 +37,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use tsclientlib::{
-    ChannelId, ClientType, CommandError, Connection, DisconnectOptions, InMessage, Invoker,
-    MessageHandle, OutCommandExt, Reason, StreamItem, data,
+    ChannelId, ClientId, ClientType, CommandError, Connection, DisconnectOptions, InMessage,
+    Invoker, MessageHandle, OutCommandExt, Reason, StreamItem, data,
     events::{Event, PropertyId},
 };
 use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
@@ -762,8 +762,13 @@ fn author(state: &data::Connection, config: &PermissionsConfig, invoker: &Invoke
         id: invoker.id.0,
         name: invoker.name.clone(),
         role: permissions::role(config, &groups),
-        in_bot_channel: client.is_some_and(|client| Some(client.channel) == bot_channel),
+        in_bot_channel: in_bot_channel(client.map(|client| client.channel), bot_channel),
     }
+}
+
+/// An author the bot cannot see, or a bot not in a channel yet, is not in its channel.
+fn in_bot_channel(author: Option<ChannelId>, bot: Option<ChannelId>) -> bool {
+    author.is_some_and(|channel| Some(channel) == bot)
 }
 
 /// Group names in `[permissions]` match only groups the bot can see. Checked at the first
@@ -804,20 +809,28 @@ fn warn_unseen_group_names(state: &data::Connection, config: &PermissionsConfig)
 /// `None` while the bot itself is not in the state yet.
 fn current_channel(state: &data::Connection, home: ChannelId) -> Option<CurrentChannel> {
     let channel = state.clients.get(&state.own_client)?.channel;
-    let others = state
+    let clients = state
         .clients
         .values()
-        .filter(|client| {
-            client.id != state.own_client
-                && client.channel == channel
-                && matches!(client.client_type, ClientType::Normal)
-        })
-        .count();
+        .map(|client| (client.id, client.channel, client.client_type));
     Some(CurrentChannel {
         id: channel.0,
         at_home: channel == home,
-        others,
+        others: others(state.own_client, channel, clients),
     })
+}
+
+/// The people in `channel` besides the bot `own`. ServerQuery clients are not people, a
+/// channel with only them counts as empty.
+fn others(
+    own: ClientId,
+    channel: ChannelId,
+    clients: impl IntoIterator<Item = (ClientId, ChannelId, ClientType)>,
+) -> usize {
+    clients
+        .into_iter()
+        .filter(|&(id, at, kind)| id != own && at == channel && kind == ClientType::Normal)
+        .count()
 }
 
 /// Every channel on the server, for finding one from the config by ID or path.
