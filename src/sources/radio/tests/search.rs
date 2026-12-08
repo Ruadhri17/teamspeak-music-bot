@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::{Reply, STREAM, Server, TEST_PORTS, page, reply, serve};
+use super::{Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
 use crate::sources::{
     Location, QueryType, SearchKind, TrackRef,
     radio::{
@@ -179,14 +179,14 @@ async fn a_radio_browser_server_error_is_asked_once_more() {
 #[tokio::test]
 async fn a_search_that_fails_is_not_available() {
     let huge = format!("[{}]", " ".repeat(300 * 1024));
-    let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let closed = tokio::net::TcpSocket::new_v4().unwrap();
+    closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let port = closed.local_addr().unwrap().port();
-    drop(closed);
     TEST_PORTS.lock().unwrap().push(port);
     let err = rb_search_at(&format!("http://127.0.0.1:{port}"), "test fm")
         .await
         .unwrap_err();
-    TEST_PORTS.lock().unwrap().retain(|&open| open != port);
+    forget_port(port);
     let RadioError::Search(cause) = err else {
         panic!("{err:?}");
     };

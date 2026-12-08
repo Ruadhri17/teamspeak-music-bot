@@ -194,7 +194,14 @@ pub(crate) struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        TEST_PORTS.lock().unwrap().retain(|&port| port != self.port);
+        forget_port(self.port);
+    }
+}
+
+pub(crate) fn forget_port(port: u16) {
+    let mut ports = TEST_PORTS.lock().unwrap();
+    if let Some(at) = ports.iter().position(|&open| open == port) {
+        ports.swap_remove(at);
     }
 }
 
