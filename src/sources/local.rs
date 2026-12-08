@@ -18,6 +18,10 @@ pub enum LocalError {
 
     #[error("cannot open the file")]
     Io(#[source] io::Error),
+
+    /// `sources.local.music_dir` is gone or cannot be read, e.g. a disk that is not mounted.
+    #[error("the music directory is not available")]
+    NoMusicDir(#[source] io::Error),
 }
 
 impl From<io::Error> for LocalError {
@@ -66,7 +70,7 @@ fn inside(music_dir: &Path, path: &Path) -> Result<(PathBuf, PathBuf), LocalErro
 
     // Both sides are canonical (symlinks and relative parts resolved),
     // so the prefix check below is reliable.
-    let music_dir = music_dir.canonicalize()?;
+    let music_dir = music_dir.canonicalize().map_err(LocalError::NoMusicDir)?;
     // Any error here is `NotFound`, e.g. a subdirectory without access would otherwise
     // answer differently from a missing one.
     let full = music_dir

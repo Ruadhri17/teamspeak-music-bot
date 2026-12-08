@@ -30,6 +30,7 @@ use std::{
 };
 
 use soundcloud::{TrackId, TrackPage};
+use tracing::warn;
 use url::Url;
 use youtube::VideoId;
 
@@ -190,6 +191,26 @@ pub fn parse_query(query: &str) -> QueryType {
     }
 }
 
+/// The message of `err` for the chat. Its cause (why `yt-dlp` did not start, what the JSON
+/// lacked, why the music directory cannot be read) is left out of the message, so it goes
+/// to the log here, nothing else would show it. Not for radio errors: their causes may
+/// hold the address of a stream, the radio logs its own.
+fn told(err: &dyn std::error::Error) -> String {
+    if let Some(cause) = err.source() {
+        match cause.downcast_ref::<serde_json::Error>() {
+            // Only where it broke: the message of a JSON error may quote a value of the output.
+            Some(json) => warn!(
+                "{err}: unexpected yt-dlp output ({:?} error at line {} column {})",
+                json.classify(),
+                json.line(),
+                json.column()
+            ),
+            None => warn!("{err}: {cause}"),
+        }
+    }
+    err.to_string()
+}
+
 /// The folder of the local source. `None` in the config means the source is disabled,
 /// the error is safe to show on the chat.
 pub fn music_dir(sources: &SourcesConfig) -> Result<&Path, String> {
@@ -256,14 +277,14 @@ pub async fn resolve(
         SourceKind::Youtube => {
             youtube::resolve(yt_dlp, &sources.youtube, query, kind, max_playlist_len)
                 .await
-                .map_err(|err| err.to_string())
+                .map_err(|err| told(&err))
         }
         SourceKind::Soundcloud => soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
             .await
-            .map_err(|err| err.to_string()),
+            .map_err(|err| told(&err)),
         SourceKind::Twitch => twitch::resolve(yt_dlp, query)
             .await
-            .map_err(|err| err.to_string()),
+            .map_err(|err| told(&err)),
         SourceKind::Radio => radio::resolve(query, kind)
             .await
             .map_err(|err| err.to_string()),
@@ -273,8 +294,7 @@ pub async fn resolve(
                 Err("the local source has no albums or playlists yet".to_string())
             }
             QueryType::Phrase(path) => {
-                let track =
-                    local::resolve(music_dir(sources)?, path).map_err(|err| err.to_string())?;
+                let track = local::resolve(music_dir(sources)?, path).map_err(|err| told(&err))?;
                 Ok(Found::track(track))
             }
             QueryType::Link(_) => Err("the local source takes a path, not a link".to_string()),
@@ -305,18 +325,14 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Open
     let sources = &config.sources;
     let yt_dlp = &config.paths.yt_dlp_path;
     let input = match location {
-        Location::Local(path) => {
-            local::open(music_dir(sources)?, path).map_err(|err| err.to_string())
-        }
+        Location::Local(path) => local::open(music_dir(sources)?, path).map_err(|err| told(&err)),
         Location::Youtube(id) => {
-            youtube::open(yt_dlp, &sources.youtube, id, stop).map_err(|err| err.to_string())
+            youtube::open(yt_dlp, &sources.youtube, id, stop).map_err(|err| told(&err))
         }
         Location::Soundcloud { id, .. } => {
-            soundcloud::open(yt_dlp, *id, stop).map_err(|err| err.to_string())
+            soundcloud::open(yt_dlp, *id, stop).map_err(|err| told(&err))
         }
-        Location::Twitch(target) => {
-            twitch::open(yt_dlp, target, stop).map_err(|err| err.to_string())
-        }
+        Location::Twitch(target) => twitch::open(yt_dlp, target, stop).map_err(|err| told(&err)),
         Location::File(path) => File::open(path)
             .map(AudioInput::File)
             .map_err(|err| format!("cannot open {}: {err}", path.display())),
