@@ -3,13 +3,12 @@ mod local;
 mod query;
 mod soundcloud;
 mod twitch;
-mod youtube;
 
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 use tempfile::TempDir;
 
-fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
+pub(super) fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("yt-dlp");
     let source = dir.path().join("yt-dlp.src");
@@ -24,11 +23,11 @@ fn fake_yt_dlp(script: &str) -> (TempDir, PathBuf) {
     (dir, path)
 }
 
-fn logged(body: &str) -> String {
+pub(super) fn logged(body: &str) -> String {
     format!(r#"d="$(dirname "$0")"; echo "$*" >> "$d/runs"; run=$(wc -l < "$d/runs"); {body}"#)
 }
 
-fn runs(dir: &TempDir) -> Vec<String> {
+pub(super) fn runs(dir: &TempDir) -> Vec<String> {
     fs::read_to_string(dir.path().join("runs"))
         .unwrap()
         .lines()
