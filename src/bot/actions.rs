@@ -170,7 +170,10 @@ impl Bot {
         };
         // Only a goodbye ends a track, a welcome or `on_connect` keeps it and its pause.
         if !trigger.is_leaving() && !self.player.is_idle() {
-            debug!("{} sound skipped, a track is paused", trigger.name());
+            debug!(
+                "{} sound skipped, a track is playing or paused",
+                trigger.name()
+            );
             return false;
         }
         let sound = sound.clone();
