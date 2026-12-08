@@ -1,4 +1,4 @@
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
 
 use secrecy::SecretString;
 use url::Url;
@@ -168,6 +168,24 @@ async fn a_new_sound_is_ready_after_a_reload() {
 
 fn file(h: &Harness) -> String {
     fs::read_to_string(h.dir.path().join("config.toml")).unwrap()
+}
+
+#[tokio::test]
+async fn a_set_of_a_key_the_bot_does_not_use_yet_says_so() {
+    let mut h = Harness::new();
+    assert_eq!(
+        set(&mut h, "audio.pause_release_after 1m").await,
+        "audio.pause_release_after set, not used yet: audio.pause_release_after"
+    );
+    assert_eq!(
+        running(&h).audio.pause_release_after,
+        Duration::from_secs(60)
+    );
+    assert!(
+        file(&h).contains("pause_release_after = \"1m\""),
+        "{}",
+        file(&h)
+    );
 }
 
 #[tokio::test]

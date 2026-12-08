@@ -145,8 +145,13 @@ impl Bot {
             config,
             live,
             restart,
+            unused,
         } = keys::reload(&self.config(), new).map_err(|err| err.to_string())?;
-        let changes = Changes { live, restart };
+        let changes = Changes {
+            live,
+            restart,
+            unused,
+        };
         if !changes.is_empty() {
             self.apply_config(config);
         }
@@ -216,11 +221,12 @@ pub(super) struct Reload {
 struct Changes {
     live: Vec<String>,
     restart: Vec<String>,
+    unused: Vec<String>,
 }
 
 impl Changes {
     fn is_empty(&self) -> bool {
-        self.live.is_empty() && self.restart.is_empty()
+        self.live.is_empty() && self.restart.is_empty() && self.unused.is_empty()
     }
 
     /// The answer: what a reload, or a set of `key`, changed. Keys that need a restart are
@@ -243,6 +249,9 @@ impl Changes {
                 "after a restart"
             };
             parts.push(format!("{when}: {}", self.restart.join(", ")));
+        }
+        if !self.unused.is_empty() {
+            parts.push(format!("not used yet: {}", self.unused.join(", ")));
         }
         if let Some(reason) = unsaved {
             parts.push(format!(
