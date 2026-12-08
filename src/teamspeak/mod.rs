@@ -199,7 +199,7 @@ pub struct Client {
     /// connection ends.
     left: Option<String>,
     /// Commands waiting for the server's answer, with a label for the log.
-    sent: HashMap<MessageHandle, &'static str>,
+    sent: HashMap<MessageHandle, request::Sent>,
     /// When to connect again after the server could not be reached, see `retry_later`.
     retry_at: Option<Instant>,
     /// Attempts since the bot was last on the server, for the wait before the next one.
@@ -389,21 +389,30 @@ impl Client {
     }
 
     fn track(&mut self, sent: Option<request::Sent>) {
-        if let Some((handle, label)) = sent {
-            self.sent.insert(handle, label);
+        if let Some(sent) = sent {
+            self.sent.insert(sent.handle, sent);
         }
     }
 
-    /// A refusal usually means the server permissions of the bot need fixing.
+    /// A refusal usually means the server permissions of the bot need fixing. Who asked for
+    /// the command on the chat is told too.
     fn command_done(&mut self, handle: MessageHandle, result: Result<(), CommandError>) {
-        let label = self.sent.remove(&handle).unwrap_or("a command");
-        if let Err(err) = result {
-            match err.missing_permission {
-                Some(permission) => {
-                    warn!("the server refused {label}: {err}, missing permission {permission:?}")
-                }
-                None => warn!("the server refused {label}: {err}"),
+        let sent = self.sent.remove(&handle);
+        let Err(err) = result else {
+            return;
+        };
+        let label = sent.as_ref().map_or("a command", |sent| sent.label);
+        match err.missing_permission {
+            Some(permission) => {
+                warn!("the server refused {label}: {err}, missing permission {permission:?}")
             }
+            None => warn!("the server refused {label}: {err}"),
+        }
+        if let Some((to, text)) = sent.and_then(|sent| sent.refused) {
+            self.execute(TeamspeakRequest::SendMessage {
+                to,
+                text: text.to_owned(),
+            });
         }
     }
 
@@ -450,7 +459,10 @@ impl Client {
         // needs the sender's channel. tsclientlib subscribes new channels on its own after this.
         let subscribe = state.server.set_subscribed(true);
         match subscribe.send_with_result(&mut self.connection) {
-            Ok(handle) => self.track(Some((handle, "subscribing to all channels"))),
+            Ok(handle) => self.track(Some(request::Sent::new(
+                handle,
+                "subscribing to all channels",
+            ))),
             Err(err) => warn!("could not subscribe to all channels: {err}"),
         }
 
