@@ -450,11 +450,20 @@ impl Client {
         let Some(home) = self.find_home() else {
             return;
         };
-        if !rejoined && current.is_some_and(|channel| channel != home) {
-            // The server puts the bot in the default channel when it cannot join the configured one.
-            warn!(
-                "the bot is not in teamspeak.home_channel, check its password and join permissions"
-            );
+        let (wanted, which) = if rejoined {
+            let path = self.connection.get_options().get_channel();
+            (
+                path.and_then(home::rejoined).map(ChannelId),
+                "the channel it was in before the reconnect",
+            )
+        } else {
+            (Some(home), "teamspeak.home_channel")
+        };
+        // The server puts the bot in the default channel when it cannot join the one asked for.
+        if let Some(wanted) = wanted
+            && current.is_some_and(|channel| channel != wanted)
+        {
+            warn!("the bot is not in {which}, check its password and join permissions");
         }
         self.home = Some(home);
 

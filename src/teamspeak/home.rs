@@ -24,6 +24,12 @@ pub fn resolve(configured: Option<&ChannelRef>, channels: &[ChannelInfo]) -> Opt
     }
 }
 
+/// The channel tsclientlib joins after a reconnect. It keeps every move of the bot as
+/// `/<id>`, a channel path from the config before the first move is not read.
+pub fn rejoined(path: &str) -> Option<u64> {
+    path.strip_prefix('/')?.parse().ok()
+}
+
 /// `Parent/Channel`, each part matched exactly from the top level down.
 fn find_path(path: &str, channels: &[ChannelInfo]) -> Option<u64> {
     path.split('/').try_fold(0, |parent, name| {
