@@ -278,8 +278,9 @@ impl Bot {
         self.run_rest(trigger);
     }
 
-    /// The lookups a goodbye waited for are over: songs that came keep the bot, otherwise
-    /// it leaves now. `!queue clear` ends the wait too.
+    /// The lookups a goodbye waited for are over and none of them brought songs, those
+    /// end the wait at once, see `end_goodbye`. The bot leaves now, songs queued before the
+    /// goodbye do not keep it. `!queue clear` ends the wait too.
     pub(super) fn release_goodbye(&mut self) {
         if !self.pending.is_empty() {
             return;
@@ -287,35 +288,33 @@ impl Bot {
         let Some(trigger) = self.held_goodbye.take() else {
             return;
         };
-        if self.player.queue_is_empty() && !self.player.is_playing() {
-            self.run_rest(trigger);
-        } else {
-            debug!("songs came during {}, the bot stays", trigger.name());
-            self.player.start_queue();
-            self.report();
-        }
+        self.run_rest(trigger);
     }
 
-    /// Music wanted during a goodbye (`!play`, `!resume`) ends it: the bot stays,
-    /// the rest is dropped and the queue starts. Without tracks to play the goodbye goes
-    /// on, or the bot would stay away from home with nothing to do.
+    /// Music wanted during a goodbye (`!play`, `!resume`, `!next`, `!queue jump`) ends it:
+    /// the bot stays, the rest is dropped and the queue starts. Without tracks to play the
+    /// goodbye goes on, or the bot would stay away from home with nothing to do.
+    /// A goodbye whose sound is over and waits for lookups ends the same way.
     /// A welcome is not ended, the music waits for it.
     pub(super) fn end_goodbye(&mut self) {
-        let music = !self.player.queue_is_empty() || self.player.is_playing();
-        if !music {
-            return;
-        }
         if self.waiting.is_some_and(Trigger::is_leaving) && !self.player.queue_is_empty() {
             debug!("music during a goodbye, the bot stays");
             self.player.stop_sound();
             self.player.start_queue();
             // After the queue started, so `sound_interrupted` sees the music and drops the rest.
             self.report();
-        } else if let Some(trigger) = self.held_goodbye.take() {
+        } else if self.has_music()
+            && let Some(trigger) = self.held_goodbye.take()
+        {
             debug!("songs came during {}, the bot stays", trigger.name());
             self.player.start_queue();
             self.report();
         }
+    }
+
+    /// Something plays or waits in the queue.
+    fn has_music(&self) -> bool {
+        !self.player.queue_is_empty() || self.player.is_playing()
     }
 }
 

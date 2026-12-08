@@ -939,3 +939,46 @@ async fn queue_clear_during_a_goodbye_waiting_for_a_lookup_goes_home_at_once() {
     h.settle().await;
     assert!(h.is_idle());
 }
+
+#[tokio::test]
+async fn songs_queued_before_the_goodbye_do_not_keep_the_bot_after_a_failed_lookup() {
+    let mut h = with_slow_lookups();
+    h.add(&["one", "two"]).await;
+    h.run(&[alone()]);
+    assert_eq!(h.queued(), ["two"]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    h.settle().await;
+    assert_eq!(
+        h.teamspeak_requests(),
+        [say("YouTube lookup failed"), GO_HOME]
+    );
+}
+
+#[tokio::test]
+async fn next_during_a_goodbye_waiting_for_a_lookup_keeps_the_bot() {
+    let mut h = with_slow_lookups();
+    h.add(&["one", "two"]).await;
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.playing(), Some("two"));
+    h.track_heard();
+    h.settle().await;
+    assert_eq!(h.teamspeak_requests(), [say("YouTube lookup failed")]);
+}
+
+#[tokio::test]
+async fn a_move_during_a_goodbye_waiting_for_a_lookup_drops_the_goodbye() {
+    let mut h = with_slow_lookups();
+    h.run(&[alone()]);
+    h.teamspeak_requests();
+    assert_eq!(h.send("!play fail"), None);
+    h.sound_heard();
+    h.run(&[Action::Moved { home: false }]);
+    h.settle().await;
+    assert_eq!(h.teamspeak_requests(), [say("YouTube lookup failed")]);
+}
