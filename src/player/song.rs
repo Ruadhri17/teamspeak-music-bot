@@ -20,9 +20,9 @@ use crate::{
 };
 
 impl Player {
-    /// Queues the tracks until the queue is full. A track starts when nothing plays,
-    /// a paused track stays paused.
-    pub fn enqueue(&mut self, tracks: Vec<TrackRef>) -> Enqueued {
+    /// Queues the tracks until the queue is full. With `start` a track starts when nothing
+    /// plays, a paused track stays paused.
+    pub fn enqueue(&mut self, tracks: Vec<TrackRef>, start: bool) -> Enqueued {
         let mut added = 0;
         for track in tracks {
             if let Err(full) = self.queue.push(track, self.ahead().count()) {
@@ -34,7 +34,7 @@ impl Player {
             added += 1;
             // Started one by one, so the first track leaves the queue before the next ones
             // are counted against its limit. A pause holds, the new track waits for `resume`.
-            if self.can_start() {
+            if start && self.can_start() {
                 self.play_next();
             }
         }

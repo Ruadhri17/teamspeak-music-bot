@@ -179,7 +179,10 @@ impl Bot {
         if queued.full.is_some() {
             return;
         }
-        let Enqueued { added, full } = self.player.enqueue(tracks);
+        // While a goodbye waits for lookups nothing starts by itself, the bot is on its way
+        // out. The first tracks of a command end the wait below and start the queue.
+        let start = self.held_goodbye.is_none();
+        let Enqueued { added, full } = self.player.enqueue(tracks, start);
         queued.added += added;
         queued.full = full;
         if queued.playlist.is_none() {

@@ -14,6 +14,7 @@ use crate::{
     config::{Destination, Event, Sound},
     events::{Action, Trigger},
     sources::Found,
+    teamspeak::TeamspeakRequest,
 };
 
 const SCRIPT: &str = r#"
@@ -254,4 +255,28 @@ async fn a_later_part_does_not_end_a_goodbye() {
     release(&h, "go");
     h.settle().await;
     assert_eq!(h.sound(), Some("bye.wav"));
+}
+
+#[tokio::test]
+async fn a_later_part_does_not_start_while_a_goodbye_waits() {
+    let mut h = Harness::with_yt_dlp_in(SCRIPT, |config, dir| {
+        config.events.on_alone = Event {
+            delay: Duration::from_secs(60),
+            sound: Some(Sound::File(dir.join("bye.wav"))),
+            move_to: Some(Destination::Home),
+            ..Event::default()
+        };
+    });
+    assert_eq!(h.send(SET), None);
+    h.next_part().await;
+    h.run(&[Action::Run(Trigger::Alone)]);
+    h.sound_heard();
+    assert!(h.teamspeak_requests().is_empty());
+    release(&h, "go");
+    h.settle().await;
+    assert_eq!(h.playing(), None);
+    assert!(
+        h.teamspeak_requests()
+            .contains(&TeamspeakRequest::Move(Destination::Home))
+    );
 }
