@@ -162,7 +162,11 @@ impl YtDlp {
     /// them out, they would only fill the log.
     pub(super) fn with_warnings(path: &Path) -> Self {
         let mut command = std::process::Command::new(path);
-        process::lower_priority(&mut command);
+        // The fake `yt-dlp` of the tests must answer within short limits, on a busy machine
+        // the lowest priority starved it past them. `process` tests the lowering itself.
+        if !cfg!(test) {
+            process::lower_priority(&mut command);
+        }
         command.arg("--ignore-config");
         Self {
             command,
