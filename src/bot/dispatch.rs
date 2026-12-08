@@ -70,6 +70,7 @@ impl Bot {
             Command::Next => {
                 self.player.next();
                 self.report();
+                self.end_goodbye();
                 None
             }
             Command::Current => Some(self.current()),
@@ -95,6 +96,7 @@ impl Bot {
             Command::QueueJump { position } => {
                 let result = self.player.jump(position);
                 self.report();
+                self.end_goodbye();
                 result.err().map(|err| err.to_string())
             }
             Command::QueueClear => {
