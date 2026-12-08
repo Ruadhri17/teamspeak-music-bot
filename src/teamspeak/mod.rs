@@ -32,7 +32,7 @@ use tokio::{
         mpsc::{self, error::TrySendError},
         watch,
     },
-    time::{Instant, MissedTickBehavior},
+    time::{self, Instant, MissedTickBehavior},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -56,6 +56,26 @@ use crate::{
 
 /// How late a tick may be before the 20 ms grid starts over instead of making up for it.
 const RESYNC_AFTER: Duration = Duration::from_millis(200);
+/// The first wait before connecting again to a server that could not be reached, see
+/// `Client::retry_later`. It doubles with each attempt, up to `RETRY_WAIT_MAX`.
+const RETRY_WAIT_MIN: Duration = Duration::from_secs(10);
+const RETRY_WAIT_MAX: Duration = Duration::from_secs(120);
+
+/// The wait before attempt `retries + 1`.
+fn retry_wait(retries: u32) -> Duration {
+    RETRY_WAIT_MIN
+        .saturating_mul(2_u32.saturating_pow(retries))
+        .min(RETRY_WAIT_MAX)
+}
+
+/// The server did not answer at any of its addresses, or its name did not resolve. A
+/// refusal by the server comes as `ConnectTs` instead, tsclientlib stops at it.
+fn unreachable(err: &tsclientlib::Error) -> bool {
+    matches!(
+        err,
+        tsclientlib::Error::ConnectFailed { .. } | tsclientlib::Error::ResolveAddress(_)
+    )
+}
 
 /// What the client sends right now. Set by the player, read every tick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +200,10 @@ pub struct Client {
     left: Option<String>,
     /// Commands waiting for the server's answer, with a label for the log.
     sent: HashMap<MessageHandle, &'static str>,
+    /// When to connect again after the server could not be reached, see `retry_later`.
+    retry_at: Option<Instant>,
+    /// Attempts since the bot was last on the server, for the wait before the next one.
+    retries: u32,
     shutdown: CancellationToken,
 }
 
@@ -241,6 +265,8 @@ impl Client {
             warned_group_names: false,
             sent: HashMap::new(),
             left: None,
+            retry_at: None,
+            retries: 0,
             shutdown,
         })
     }
@@ -262,14 +288,19 @@ impl Client {
         loop {
             tokio::select! {
                 // The `async` block keeps the temporary stream alive while `next()` waits.
-                item = async { self.connection.events().next().await } => match item {
+                // A connection that could not reach the server is done, it is not polled.
+                item = async { self.connection.events().next().await },
+                    if self.retry_at.is_none() => match item {
                     Some(Ok(item)) => self.handle_item(item),
+                    Some(Err(source)) if unreachable(&source) => self.retry_later(&source),
                     Some(Err(source)) => return Err(TeamspeakError::Connection(source.into())),
                     // Only `shutdown` ends the bot normally, an error lets systemd restart it.
                     None => return Err(TeamspeakError::Closed(self.left.take().unwrap_or_else(
                         || "no reason given".to_owned(),
                     ))),
                 },
+                () = async { time::sleep_until(self.retry_at.unwrap_or_else(Instant::now)).await },
+                    if self.retry_at.is_some() => self.connect_again()?,
                 // Only logged, a broken connection is reported by the `events()` branch.
                 Some(request) = self.requests.recv() => self.execute(request),
                 // `Err` only once the bot is gone, during shutdown.
@@ -300,6 +331,35 @@ impl Client {
         self.disconnect().await
     }
 
+    /// The server could not be reached: no answer, or its name did not resolve. Tried
+    /// again here, with a longer wait each time: a restart by systemd would count against
+    /// its start limit, which gives up within minutes while the server or the network may
+    /// be down for longer. A refusal by the server (a ban, a wrong password) ends the bot.
+    fn retry_later(&mut self, err: &tsclientlib::Error) {
+        let wait = retry_wait(self.retries);
+        self.retries = self.retries.saturating_add(1);
+        warn!(
+            "cannot reach the TeamSpeak server, trying again in {} s: {err}",
+            wait.as_secs()
+        );
+        self.retry_at = Some(Instant::now() + wait);
+        self.home = None;
+        self.last_channel = None;
+        self.sent.clear();
+    }
+
+    /// A new connection with the options of the last one, its identity and nickname too.
+    fn connect_again(&mut self) -> TeamspeakResult<()> {
+        self.retry_at = None;
+        self.connection = self
+            .connection
+            .get_options()
+            .clone()
+            .connect()
+            .map_err(|source| TeamspeakError::Connect(source.into()))?;
+        Ok(())
+    }
+
     fn handle_item(&mut self, item: StreamItem) {
         match item {
             StreamItem::BookEvents(events) => {
@@ -308,6 +368,7 @@ impl Client {
             }
             // The channel tree is complete only after this, earlier book events have a part of it.
             StreamItem::MessageEvent(InMessage::ChannelListFinished(_)) => {
+                self.retries = 0;
                 self.on_connected();
                 self.report_channel();
                 self.report_connected();
@@ -603,6 +664,10 @@ impl Client {
 
     /// Disconnects cleanly, so the server does not wait for a timeout.
     async fn disconnect(mut self) -> TeamspeakResult<()> {
+        // Not on the server, and the connection is done.
+        if self.retry_at.is_some() {
+            return Ok(());
+        }
         let mut options = DisconnectOptions::new();
         if let Some(message) = &self.applied.events.on_disconnect.message {
             // tsclientlib sends the message only together with a reason.
