@@ -1,4 +1,7 @@
-use std::{fs, os::unix::fs::PermissionsExt, process::Command, time::Duration};
+use std::{
+    fs, num::NonZeroUsize, os::unix::fs::PermissionsExt, path::PathBuf, process::Command,
+    time::Duration,
+};
 
 use secrecy::SecretString;
 use url::Url;
@@ -164,6 +167,22 @@ async fn a_new_sound_is_ready_after_a_reload() {
         reply("config reloaded, applied: events.on_party.sound")
     );
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
+}
+
+fn program(h: &Harness, name: &str, body: &str) -> PathBuf {
+    let source = h.dir.path().join(format!("{name}.src"));
+    let script = h.dir.path().join(name);
+    fs::write(&source, format!("#!/bin/sh\n{body}\n")).unwrap();
+    assert!(
+        Command::new("cp")
+            .arg(&source)
+            .arg(&script)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    script
 }
 
 fn file(h: &Harness) -> String {
@@ -434,18 +453,7 @@ async fn lookup_starts_again_with_a_new_yt_dlp(link: &str) {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
     let party = h.bot.sound_tasks[&Trigger::Party].id();
-    let source = h.dir.path().join("other.src");
-    let script = h.dir.path().join("other-yt-dlp");
-    fs::write(&source, "#!/bin/sh\nexit 0\n").unwrap();
-    assert!(
-        Command::new("cp")
-            .arg(&source)
-            .arg(&script)
-            .status()
-            .unwrap()
-            .success()
-    );
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = program(&h, "other-yt-dlp", "exit 0");
     write(&h, |config| config.paths.yt_dlp_path = script);
     reload(&mut h).await;
     assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), party);
@@ -475,18 +483,7 @@ async fn a_replaced_link_stops_its_lookup() {
 async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
     let mut h = Harness::new();
     let before = running(&h);
-    let source = h.dir.path().join("hangs.src");
-    let script = h.dir.path().join("hangs");
-    fs::write(&source, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    assert!(
-        Command::new("cp")
-            .arg(&source)
-            .arg(&script)
-            .status()
-            .unwrap()
-            .success()
-    );
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let script = program(&h, "hangs", "exec sleep 30");
     write(&h, |config| config.paths.yt_dlp_path = script);
     assert_eq!(admin(&mut h, "!config reload"), None);
     assert_eq!(h.send("!ping"), reply("pong"));
@@ -494,6 +491,29 @@ async fn a_program_that_hangs_neither_blocks_the_bot_nor_is_taken() {
     let answer = h.outbox().remove(0).1;
     assert!(answer.contains("did not answer"), "{answer}");
     assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_program_that_fails_is_not_taken() {
+    let mut h = Harness::new();
+    let before = running(&h);
+    let script = program(&h, "fails", "exit 3");
+    write(&h, |config| config.paths.yt_dlp_path = script);
+    let answer = reload(&mut h).await;
+    assert!(answer.contains("exited with exit status: 3"), "{answer}");
+    assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_reloaded_queue_limit_applies_to_the_next_play() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    write(&h, |config| config.queue.max_len = NonZeroUsize::new(1));
+    assert_eq!(
+        reload(&mut h).await,
+        "config reloaded, applied: queue.max_len"
+    );
+    assert_eq!(h.send("!play c.mp3"), reply("the queue is full (1 songs)"));
 }
 
 #[tokio::test]

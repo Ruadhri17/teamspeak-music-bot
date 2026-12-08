@@ -208,6 +208,15 @@ async fn moving_the_bot_drops_the_rest() {
 }
 
 #[tokio::test]
+async fn moving_the_bot_elsewhere_keeps_the_music_playing() {
+    let mut h = with_sounds();
+    h.add(&["a.mp3", "b.mp3"]).await;
+    h.run(&[Action::Moved { home: false }]);
+    assert_eq!(h.playing(), Some("a"));
+    assert_eq!(h.queued(), ["b"]);
+}
+
+#[tokio::test]
 async fn a_late_end_of_a_stopped_sound_changes_nothing() {
     let mut h = with_sounds();
     h.run(&[alone()]);
@@ -480,6 +489,20 @@ async fn song_start_waits_until_the_song_is_heard() {
 }
 
 #[tokio::test]
+async fn song_start_runs_for_a_song_skipped_to_during_the_end_of_the_last() {
+    let mut h = song_start(Event {
+        message: text("Now playing: {song}"),
+        ..Event::default()
+    });
+    h.add(&["a.mp3", "b.mp3"]).await;
+    assert_eq!(h.outbox(), on_channel("Now playing: a"));
+    h.finish_current();
+    assert!(h.outbox().is_empty());
+    assert_eq!(h.send("!next"), None);
+    assert_eq!(h.outbox(), on_channel("Now playing: b"));
+}
+
+#[tokio::test]
 async fn the_song_in_a_message_is_escaped() {
     let mut h = song_start(Event {
         message: text("[b]{song}[/b]"),
@@ -505,6 +528,22 @@ async fn a_long_nickname_is_cut() {
             "Music Bot | a very long title…".into()
         )]
     );
+}
+
+#[tokio::test]
+async fn a_nickname_is_cut_to_what_the_server_takes() {
+    let mut h = song_start(Event {
+        nickname: text("{default} | {song}"),
+        ..Event::default()
+    });
+    let name = "averylongtitleofasongthatgoeson";
+    fs::write(h.dir.path().join(format!("{name}.mp3")), b"audio").unwrap();
+    h.add(&[&format!("{name}.mp3")]).await;
+    let [TeamspeakRequest::SetNickname(nickname)] = &h.teamspeak_requests()[..] else {
+        panic!("no nickname");
+    };
+    assert_eq!(nickname, "Music Bot | averylongtitleofa…");
+    assert_eq!(nickname.chars().count(), 30);
 }
 
 #[tokio::test]
