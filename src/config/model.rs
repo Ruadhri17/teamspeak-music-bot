@@ -377,7 +377,8 @@ pub enum SourceKind {
     Youtube,
     Soundcloud,
     Local,
-    /// Only for links, it has no search: never a default source or a `--source`.
+    /// Only for links, it has no search: never a default source, `--source twitch` says
+    /// so.
     #[serde(skip)]
     Twitch,
     /// Links, and `--source radio` to find a station by its name. Never a default source:
