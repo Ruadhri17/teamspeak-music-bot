@@ -149,9 +149,18 @@ impl ConfigLocation {
     /// Writes `text`, from `set`, over the file atomically with mode `0640`. A config that
     /// is a symlink stays one, the file it points to is written.
     pub fn save(&self, text: &str) -> Result<(), FileError> {
-        // A missing or dangling file is written where it is named, an error that matters
-        // comes back from the write.
-        let target = fs::canonicalize(&self.file_path).unwrap_or_else(|_| self.file_path.clone());
+        // A missing or dangling file is written where it is named. Any other error would
+        // put a plain file in place of a symlink, so it is returned.
+        let target = match fs::canonicalize(&self.file_path) {
+            Ok(target) => target,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => self.file_path.clone(),
+            Err(source) => {
+                return Err(FileError::Write {
+                    path: self.file_path.clone(),
+                    source,
+                });
+            }
+        };
         write_atomic(&target, text, CONFIG_MODE)
     }
 

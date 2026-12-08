@@ -6,9 +6,12 @@ use std::{
 
 use tempfile::TempDir;
 
-use crate::config::{
-    Config, ConfigError, Sound,
-    location::{ConfigLocation, SetError, TEMPLATE},
+use crate::{
+    config::{
+        Config, ConfigError, Sound,
+        location::{ConfigLocation, SetError, TEMPLATE},
+    },
+    secrets::file::FileError,
 };
 
 fn setup() -> (TempDir, ConfigLocation) {
@@ -502,4 +505,16 @@ fn save_writes_through_a_symlink_and_keeps_it() {
     let link = fs::symlink_metadata(location.file_path()).unwrap();
     assert!(link.file_type().is_symlink());
     assert_eq!(fs::read_to_string(&real).unwrap(), edited);
+}
+
+#[test]
+fn save_does_not_replace_a_symlink_it_cannot_follow() {
+    let (dir, location) = setup();
+    let other = dir.path().join("other.toml");
+    std::os::unix::fs::symlink(location.file_path(), &other).unwrap();
+    std::os::unix::fs::symlink(&other, location.file_path()).unwrap();
+    let err = location.save("[queue]\n").unwrap_err();
+    assert!(matches!(err, FileError::Write { .. }), "{err:?}");
+    let link = fs::symlink_metadata(location.file_path()).unwrap();
+    assert!(link.file_type().is_symlink());
 }
