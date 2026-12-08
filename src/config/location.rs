@@ -146,9 +146,13 @@ impl ConfigLocation {
             .into())
     }
 
-    /// Writes `text`, from `set`, over the file atomically with mode `0640`.
+    /// Writes `text`, from `set`, over the file atomically with mode `0640`. A config that
+    /// is a symlink stays one, the file it points to is written.
     pub fn save(&self, text: &str) -> Result<(), FileError> {
-        write_atomic(&self.file_path, text, CONFIG_MODE)
+        // A missing or dangling file is written where it is named, an error that matters
+        // comes back from the write.
+        let target = fs::canonicalize(&self.file_path).unwrap_or_else(|_| self.file_path.clone());
+        write_atomic(&target, text, CONFIG_MODE)
     }
 
     fn read(&self) -> ConfigResult<String> {
