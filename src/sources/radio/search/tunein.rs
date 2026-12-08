@@ -28,7 +28,10 @@ const MAX_STATIONS: usize = 5;
 
 /// How long TuneIn may take to describe a station. Without it the station's own page is
 /// used, so it must not hold a station that plays.
-const DESCRIBE_TIMEOUT: Limit = Limit::new(Duration::from_millis(300), Duration::from_secs(3));
+const DESCRIBE_TIMEOUT: Limit = Limit {
+    test: Duration::from_millis(300),
+    real: Duration::from_secs(3),
+};
 /// Where TuneIn keeps the recording it gives for a station its apps cannot play: a file,
 /// not the station.
 const PLACEHOLDER_HOST: &str = "cdn-cms.tunein.com";

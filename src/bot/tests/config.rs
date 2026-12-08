@@ -504,7 +504,7 @@ fn alive(pid: &str) -> bool {
 
 #[tokio::test]
 async fn a_replaced_link_stops_its_yt_dlp_at_once() {
-    crate::sources::use_real_timeouts();
+    crate::sources::use_real_yt_dlp_timeouts();
     let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
     let mut h = Harness::with_yt_dlp_and(SLEEPS_ON_THE_FIRST_LINK, |config| {
         config.events.on_party.sound = Some(Sound::Link(link));

@@ -22,7 +22,7 @@ pub mod youtube;
 mod yt_dlp;
 
 #[cfg(test)]
-pub(crate) use yt_dlp::use_real_timeouts;
+pub(crate) use yt_dlp::use_real_timeouts as use_real_yt_dlp_timeouts;
 
 use std::{
     borrow::Cow,
