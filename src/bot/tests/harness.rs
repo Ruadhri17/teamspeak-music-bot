@@ -1,7 +1,6 @@
 use std::{
     fs,
     num::NonZeroUsize,
-    os::unix::fs::PermissionsExt,
     path::Path,
     sync::{Arc, Mutex},
 };
@@ -75,16 +74,7 @@ impl Harness {
 
     pub fn with_yt_dlp_in(script: &str, edit: impl FnOnce(&mut Config, &Path)) -> Self {
         let scripts = tempfile::tempdir().unwrap();
-        let path = scripts.path().join("yt-dlp");
-        let source = scripts.path().join("yt-dlp.src");
-        fs::write(&source, format!("#!/bin/sh\n{script}\n")).unwrap();
-        let copied = std::process::Command::new("cp")
-            .arg(&source)
-            .arg(&path)
-            .status()
-            .unwrap();
-        assert!(copied.success());
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        let path = crate::test_util::script(scripts.path(), "yt-dlp", script);
 
         let mut harness = Self::with_config_in(|config, dir| {
             config.sources.default = SourceKind::Youtube;

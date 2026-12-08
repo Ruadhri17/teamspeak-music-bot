@@ -18,6 +18,8 @@ mod secrets;
 mod sources;
 mod teamspeak;
 mod template;
+#[cfg(test)]
+mod test_util;
 
 use std::{sync::Arc, time::Duration};
 
