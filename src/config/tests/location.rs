@@ -490,3 +490,16 @@ fn save_writes_the_file_for_the_group_to_read() {
     assert_eq!(mode & 0o777, 0o640);
     assert_eq!(location.load().unwrap().queue.show_page_size.get(), 5);
 }
+
+#[test]
+fn save_writes_through_a_symlink_and_keeps_it() {
+    let (dir, location) = setup();
+    let real = dir.path().join("real.toml");
+    fs::write(&real, "[queue]\nshow_page_size = 15\n").unwrap();
+    std::os::unix::fs::symlink(&real, location.file_path()).unwrap();
+    let (edited, _) = location.set("queue.show_page_size", "5").unwrap();
+    location.save(&edited).unwrap();
+    let link = fs::symlink_metadata(location.file_path()).unwrap();
+    assert!(link.file_type().is_symlink());
+    assert_eq!(fs::read_to_string(&real).unwrap(), edited);
+}
