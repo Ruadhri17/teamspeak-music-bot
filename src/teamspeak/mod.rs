@@ -206,6 +206,9 @@ pub struct Client {
     applied: Arc<Config>,
     /// Known once connected, forgotten on a reconnect.
     home: Option<ChannelId>,
+    /// The last home, kept across reconnects for a configured home that is not on the
+    /// server, see `find_home`.
+    last_home: Option<ChannelId>,
     /// The warning about group names that cannot work was logged.
     warned_group_names: bool,
     /// Why the server removed the bot, e.g. `kicked by Admin`, for the error when the
@@ -278,6 +281,7 @@ impl Client {
             applied,
             config: running,
             home: None,
+            last_home: None,
             warned_group_names: false,
             sent: HashMap::new(),
             left: None,
@@ -466,6 +470,7 @@ impl Client {
             warn!("the bot is not in {which}, check its password and join permissions");
         }
         self.home = Some(home);
+        self.last_home = Some(home);
 
         // Shows whether the server group meant for the bot was kept after a restart.
         if let Some(bot) = bot {
@@ -508,17 +513,31 @@ impl Client {
         }
     }
 
-    /// The home channel of the running config on the server, or the current channel when
-    /// it is not there. `None` while the bot is not in the state yet.
+    /// The home channel of the running config on the server. When it is not there, the last
+    /// home while it still is (a reloaded typo must not move it at the next reconnect), else
+    /// the current channel. `None` while the bot is not in the state yet.
     fn find_home(&self) -> Option<ChannelId> {
         let home = match self.configured_home() {
             Some(home) => home,
             None => {
-                warn!(
-                    "teamspeak.home_channel not found on the server, the current channel is home"
-                );
                 let state = self.connection.get_state().ok()?;
-                state.clients.get(&state.own_client)?.channel
+                match self
+                    .last_home
+                    .filter(|last| state.channels.contains_key(last))
+                {
+                    Some(last) => {
+                        warn!(
+                            "teamspeak.home_channel not found on the server, the home stays where it was"
+                        );
+                        last
+                    }
+                    None => {
+                        warn!(
+                            "teamspeak.home_channel not found on the server, the current channel is home"
+                        );
+                        state.clients.get(&state.own_client)?.channel
+                    }
+                }
             }
         };
         self.log_home(home);
@@ -562,6 +581,7 @@ impl Client {
                     Some(home) => {
                         self.log_home(home);
                         self.home = Some(home);
+                        self.last_home = Some(home);
                         self.report_channel();
                     }
                     None => warn!(
