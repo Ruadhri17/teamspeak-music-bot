@@ -38,7 +38,8 @@ pub struct Options {
     #[arg(long, short)]
     pub yes: bool,
 
-    /// Download yt-dlp and deno again and restart a running service.
+    /// Download yt-dlp and deno again, update ffmpeg with the package manager and restart
+    /// a running service.
     #[arg(long)]
     pub update: bool,
 

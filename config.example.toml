@@ -71,18 +71,18 @@ pause_release_after = "5m"          # [unused] release the stream after being pa
 delay = "10m"                       # [live] must be more than 0
 # set_volume = "{default}"          # [live] the next people start from the default volume
 # message = "Nothing is playing, going back home"      # [live]
-# sound = "/home/tsmusic/channel-music/goodbye.wav"   # [live]
+# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live]
 move_to = "home"                    # [live]
 
 [events.on_alone]                   # bot alone in its channel for `delay`, away from home
 delay = "1m"                        # [live] must be more than 0
 # set_volume = "{default}"          # [live]
-# sound = "/home/tsmusic/channel-music/goodbye.wav"   # [live]
+# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live]
 move_to = "home"                    # [live]
 
 [events.on_party]                   # someone is in the bot's channel and nothing plays (not at home)
 # set_volume = 70                   # [live] the welcome and the music after it
-# sound = "/home/tsmusic/channel-music/welcome.wav"   # [live] played before the queue
+# sound = "/srv/tsmusic/sounds/welcome.wav"   # [live] played before the queue
 # description = "Playing music, drag me to your channel when I am home"   # [live]
 
 [events.on_song_start]              # a song from the queue started, every action except sound
@@ -121,7 +121,7 @@ player_clients = ["visionos"]       # [live]
 [sources.local]
 # Folder with local files. Paths outside it are blocked.
 # Not set = local source disabled.
-# music_dir = "/home/tsmusic/music" # [live]
+# music_dir = "/srv/music" # [live]
 
 [paths]
 state_dir = "state"                 # [restart] identity, Tidal session. On the VPS: /var/lib/tsmusic

@@ -19,7 +19,7 @@ Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The 
 - **Anyone** can take the bot from its home channel to their own channel:
   - **drag it** to your channel (recommended; requires the matching server permissions), or
   - send it `!summon` in a **private message** and it will join your channel.
-- While the bot is in someone else's channel, it is **busy**: people outside that channel cannot move it or control it. Only admins can.
+- While the bot is in someone else's channel, it is **busy**: people outside that channel cannot summon it or control it. Only admins can. Who may drag it is up to the server permissions, see below.
 - When the bot joins a channel with people in it, it may play a **welcome** sound, depending on its setup. Songs you add meanwhile start right after it; a paused song is not interrupted.
 - The bot leaves on its own and returns to its home channel when:
   - nothing has been playing for **10 minutes** (a paused song counts as nothing playing), or
@@ -82,9 +82,9 @@ Commands from other channels are rejected with a short message. `!help`, `!ping`
 Examples:
 
 ```text
-!play https://tidal.com/browse/track/12345678
-!play https://tidal.com/browse/album/12345678
-!play https://tidal.com/browse/playlist/0a1b2c3d-...
+!play https://www.youtube.com/watch?v=<id>
+!play https://www.youtube.com/playlist?list=<id>
+!play https://www.twitch.tv/<channel>
 !play get lucky
 !play daft punk get lucky
 !play --album random access memories

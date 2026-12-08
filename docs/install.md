@@ -50,7 +50,7 @@ Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- 
 | Option | What it does |
 | --- | --- |
 | `--yes` | Takes the defaults without asking: installs what is missing and sets up the service. |
-| `--update` | Downloads yt-dlp and deno again and restarts a running service. With the script it also installs the latest bot, see [Updating](#updating). |
+| `--update` | Downloads yt-dlp and deno again, updates ffmpeg with the package manager and restarts a running service. With the script it also installs the latest bot, see [Updating](#updating). |
 | `--dry-run` | Changes nothing, only shows the commands setup would run. |
 | `--tools-only` | Installs the programs and skips the service, e.g. when you run the bot yourself. |
 
@@ -62,7 +62,7 @@ Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- 
 sudo tsmusic update
 ```
 
-It finds the latest release and does nothing when the bot is up to date. Otherwise it downloads the bot for this machine, checks its SHA-256 sum and lets the new version check `/etc/tsmusic/config.toml`. If a setting was renamed or removed, the update stops with the line or the setting to fix and the running bot is left as it is. Then the new version runs its own setup: it installs itself, downloads yt-dlp and deno again, rewrites the unit and restarts the service. At the end the update checks that the service is running.
+It finds the latest release and does nothing when the bot is up to date. Otherwise it downloads the bot for this machine, checks its SHA-256 sum and lets the new version check `/etc/tsmusic/config.toml`. If a setting was renamed or removed, the update stops with the line or the setting to fix and the running bot is left as it is. Then the new version runs its own setup: it installs itself, downloads yt-dlp and deno again, updates ffmpeg with the package manager, rewrites the unit and restarts the service. At the end the update checks that the service is running.
 
 | Option | What it does |
 | --- | --- |
@@ -95,6 +95,6 @@ Download `tsmusic-<architecture>-unknown-linux-gnu` and `SHA256SUMS` from the re
 ## Notes
 
 - If `tsmusic yt-check` fails with `Sign in to confirm you're not a bot`, YouTube blocks the server. Send yt-dlp through a proxy or give the bot the cookies of a YouTube account, see [YouTube on a server](youtube.md).
-- The service may write only to `/var/lib/tsmusic`. It cannot read home directories, so keep `sources.local.music_dir` elsewhere, e.g. in `/srv/music`.
+- The service may write only to `/var/lib/tsmusic` and to `/etc/tsmusic`, for `!config set`. It cannot read home directories, so keep `sources.local.music_dir` elsewhere, e.g. in `/srv/music`.
 - When the TeamSpeak server cannot be reached, for example after a reboot that starts the bot first or while the network is down, the bot keeps trying and waits up to 2 minutes between attempts. When the server refuses it (a ban, a wrong password), systemd starts it again a few times and then gives up, see `journalctl -u tsmusic`.
 - Running setup again is safe. It installs what you select and rewrites the unit, but keeps the config and the secrets. Change the unit with `sudo systemctl edit tsmusic`, setup overwrites the file itself.
