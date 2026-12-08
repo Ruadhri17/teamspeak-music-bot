@@ -473,7 +473,8 @@ impl Client {
 
         // The same requests as an event's `description` and `nickname`, so they behave alike.
         // After a reconnect they set the values of the running config again: tsclientlib
-        // reconnects with the nickname the bot started with.
+        // reconnects with the last nickname, which an event may have changed, and the
+        // server renames a bot whose nickname is taken meanwhile.
         let description = self.applied.teamspeak.description.clone();
         self.execute(TeamspeakRequest::SetDescription(description));
         if renamed {
