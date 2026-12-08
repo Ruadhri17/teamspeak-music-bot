@@ -109,8 +109,15 @@ impl Player {
         };
         if self.tails.is_empty() && matches!(self.state, State::Idle) {
             self.play_next();
-        } else if self.track_heard() {
+            return;
+        }
+        if self.track_heard() {
             self.notices.push(Notice::SongStarted);
+        }
+        // A track that finished during a pause waits in the tails, the queue goes on
+        // behind it like after any other end.
+        if matches!(self.state, State::Idle) {
+            self.play_next();
         }
     }
 
