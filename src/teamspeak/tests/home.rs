@@ -1,6 +1,6 @@
 use crate::{
     config::ChannelRef,
-    teamspeak::home::{ChannelInfo, Summon, resolve, summon},
+    teamspeak::home::{ChannelInfo, Summon, rejoined, resolve, summon},
 };
 
 fn channel(id: u64, parent: u64, name: &'static str) -> ChannelInfo<'static> {
@@ -88,4 +88,11 @@ fn admin_takes_the_bot_from_any_channel() {
 #[test]
 fn admin_in_the_bot_channel_does_nothing() {
     assert_eq!(summon(2, 1, 2, true), Summon::Stay);
+}
+
+#[test]
+fn a_reconnect_rejoins_the_last_channel_by_its_id() {
+    assert_eq!(rejoined("/12"), Some(12));
+    assert_eq!(rejoined("Music/Room"), None);
+    assert_eq!(rejoined("/Music"), None);
 }
