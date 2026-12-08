@@ -200,6 +200,8 @@ impl Bot {
         self.pending.clear();
         self.player.clear();
         self.report();
+        // A goodbye that waited for the lookups leaves now, like one cut short by a clear.
+        self.release_goodbye();
     }
 }
 

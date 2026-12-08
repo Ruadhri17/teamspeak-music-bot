@@ -157,6 +157,7 @@ impl Bot {
                 self.say(entry.reply_to, text);
             }
         }
+        self.release_goodbye();
     }
 
     /// Queues the tracks of one part of a lookup.

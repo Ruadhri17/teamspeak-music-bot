@@ -114,6 +114,7 @@ impl Bot {
                 Action::Moved { home } => {
                     // The actions of an event belong to the channel it fired in.
                     self.waiting = None;
+                    self.held_goodbye = None;
                     self.player.stop_sound();
                     self.report();
                     // Home always means a fresh start, whoever moved the bot.
@@ -246,7 +247,7 @@ impl Bot {
         let Some(trigger) = self.waiting.take() else {
             return;
         };
-        self.run_rest(trigger);
+        self.rest_or_hold(trigger);
     }
 
     /// The sound was stopped before its end. Music that started ends a goodbye, otherwise
@@ -259,7 +260,37 @@ impl Bot {
             debug!("{} interrupted by music, the bot stays", trigger.name());
             return;
         }
+        self.rest_or_hold(trigger);
+    }
+
+    /// The rest of an event after its sound. A goodbye waits while songs are looked up,
+    /// they may have been asked for during it: a lookup slower than the sound would
+    /// otherwise find the bot gone home, where the queue is cleared and the lookup with it.
+    fn rest_or_hold(&mut self, trigger: Trigger) {
+        if trigger.is_leaving() && !self.pending.is_empty() {
+            debug!("{} waits for the songs being looked up", trigger.name());
+            self.held_goodbye = Some(trigger);
+            return;
+        }
         self.run_rest(trigger);
+    }
+
+    /// The lookups a goodbye waited for are over: songs that came keep the bot, otherwise
+    /// it leaves now. `!queue clear` ends the wait too.
+    pub(super) fn release_goodbye(&mut self) {
+        if !self.pending.is_empty() {
+            return;
+        }
+        let Some(trigger) = self.held_goodbye.take() else {
+            return;
+        };
+        if self.player.queue_is_empty() && !self.player.is_playing() {
+            self.run_rest(trigger);
+        } else {
+            debug!("songs came during {}, the bot stays", trigger.name());
+            self.player.start_queue();
+            self.report();
+        }
     }
 
     /// Music wanted during a goodbye (`!play`, `!resume`) ends it: the bot stays,
@@ -267,11 +298,19 @@ impl Bot {
     /// on, or the bot would stay away from home with nothing to do.
     /// A welcome is not ended, the music waits for it.
     pub(super) fn end_goodbye(&mut self) {
+        let music = !self.player.queue_is_empty() || self.player.is_playing();
+        if !music {
+            return;
+        }
         if self.waiting.is_some_and(Trigger::is_leaving) && !self.player.queue_is_empty() {
             debug!("music during a goodbye, the bot stays");
             self.player.stop_sound();
             self.player.start_queue();
             // After the queue started, so `sound_interrupted` sees the music and drops the rest.
+            self.report();
+        } else if let Some(trigger) = self.held_goodbye.take() {
+            debug!("songs came during {}, the bot stays", trigger.name());
+            self.player.start_queue();
             self.report();
         }
     }

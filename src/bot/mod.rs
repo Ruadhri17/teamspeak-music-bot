@@ -54,6 +54,9 @@ pub struct Bot {
     sound_tasks: HashMap<Trigger, AbortHandle>,
     /// The event whose sound plays now, its remaining actions wait for the end.
     waiting: Option<Trigger>,
+    /// A goodbye whose sound is over while songs asked for meanwhile are still looked up.
+    /// Its rest (the move home) waits for them, see `Bot::hold_goodbye`.
+    held_goodbye: Option<Trigger>,
     /// The songs in the queue wait for the sound of a welcome or `on_connect` and start
     /// when it is over, also when a move cuts it short. A goodbye clears it: after a
     /// goodbye nothing starts by itself, the bot is on its way out.
@@ -133,6 +136,7 @@ impl Bot {
             sound_lookups: JoinSet::new(),
             sound_tasks: HashMap::new(),
             waiting: None,
+            held_goodbye: None,
             queue_waits_for_welcome: false,
             lookups: JoinSet::new(),
             pending: VecDeque::new(),
