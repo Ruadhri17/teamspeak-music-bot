@@ -68,13 +68,13 @@ fn retry_wait(retries: u32) -> Duration {
         .min(RETRY_WAIT_MAX)
 }
 
-/// The server did not answer at any of its addresses, or its name did not resolve. A
-/// refusal by the server comes as `ConnectTs` instead, tsclientlib stops at it.
+/// The server did not answer at any of its addresses, or its name gave none. Every failed
+/// step of the name lookup ends as an empty `ConnectFailed` in tsclientlib, only an
+/// address that cannot be read (a wrong port, an invalid IP) comes as `ResolveAddress`,
+/// and that never gets better. A refusal by the server comes as `ConnectTs`, tsclientlib
+/// stops at it.
 fn is_unreachable(err: &tsclientlib::Error) -> bool {
-    matches!(
-        err,
-        tsclientlib::Error::ConnectFailed { .. } | tsclientlib::Error::ResolveAddress(_)
-    )
+    matches!(err, tsclientlib::Error::ConnectFailed { .. })
 }
 
 /// What the client sends right now. Set by the player, read every tick.

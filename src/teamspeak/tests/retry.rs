@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use tsclientlib::{Error, TsError};
+use tsclientlib::{Error, TsError, resolver};
 
 use crate::teamspeak::{is_unreachable, retry_wait};
 
@@ -18,6 +18,18 @@ fn a_server_that_does_not_answer_is_tried_again() {
         errors: Vec::new(),
     };
     assert!(is_unreachable(&failed));
+}
+
+#[test]
+fn an_address_that_cannot_be_read_is_not_tried_again() {
+    let port = "x".parse::<u16>().unwrap_err();
+    for err in [
+        resolver::Error::InvalidPort(port),
+        resolver::Error::InvalidIpAddress,
+        resolver::Error::InvalidNickname,
+    ] {
+        assert!(!is_unreachable(&Error::ResolveAddress(Box::new(err))));
+    }
 }
 
 #[test]
