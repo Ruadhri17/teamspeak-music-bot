@@ -5,6 +5,7 @@ use crate::{
     audio::{AudioError, AudioInput, Decoder},
     player::{Ended, chat_reason},
     sources::{radio::RadioError, twitch::TwitchError, youtube::YoutubeError},
+    teamspeak::ReplyTo,
 };
 
 #[tokio::test]
@@ -131,6 +132,43 @@ async fn jump_to_an_unopenable_song_reports_it_and_plays_the_next() {
     assert_eq!(
         h.outbox(),
         on_channel("could not play b: no such file in the music directory")
+    );
+    assert_eq!(h.playing(), Some("c"));
+}
+
+#[tokio::test]
+async fn songs_that_fail_for_one_reason_are_told_in_one_message() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "b.mp3", "b.mp3", "c.mp3", "b.mp3"])
+        .await;
+    fs::remove_file(h.dir.path().join("b.mp3")).unwrap();
+    fs::remove_file(h.dir.path().join("c.mp3")).unwrap();
+    h.finish_current();
+    assert_eq!(
+        h.outbox(),
+        on_channel("could not play 5 songs: no such file in the music directory")
+    );
+    assert!(h.queued().is_empty());
+}
+
+#[tokio::test]
+async fn songs_that_fail_for_different_reasons_are_told_by_reason() {
+    let mut h = Harness::new();
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    fs::remove_file(h.dir.path().join("b.mp3")).unwrap();
+    h.fail_current("playback failed");
+    assert_eq!(
+        h.outbox(),
+        [
+            (
+                ReplyTo::Channel,
+                "could not play a: playback failed".to_owned()
+            ),
+            (
+                ReplyTo::Channel,
+                "could not play b: no such file in the music directory".to_owned()
+            ),
+        ]
     );
     assert_eq!(h.playing(), Some("c"));
 }
