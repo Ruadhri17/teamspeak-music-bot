@@ -135,6 +135,43 @@ async fn a_set_without_a_count_is_read_until_a_part_lists_nothing() {
 }
 
 #[tokio::test]
+async fn a_set_without_a_count_ends_at_a_part_that_lists_nothing() {
+    let unknown = r#"{"kind": "set", "title": "Mix", "count": null}"#.to_owned();
+    let mut first = numbered(1..=10, 180.0);
+    first.push(unknown.clone());
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("11:60", &printing(&unknown)),
+        ("1:10", &printing(&lines(&first))),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert!(found.unwrap().tracks.is_empty());
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].tracks, numbered_tracks(1..=10, 180.0));
+    assert_eq!(runs(&dir), [set_part("1:10"), set_part("11:60")]);
+}
+
+#[tokio::test]
+async fn a_set_that_ends_with_its_first_part_is_read_once() {
+    let (dir, path) = fake_yt_dlp(&answering(&[("1:10", &part(1..=10, 180.0, 10))]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert_eq!(found.unwrap().tracks, numbered_tracks(1..=10, 180.0));
+    assert!(parts.is_empty());
+    assert_eq!(runs(&dir), [set_part("1:10")]);
+}
+
+#[tokio::test]
+async fn a_part_that_lists_no_track_does_not_end_a_set_with_a_count() {
+    let (dir, path) = fake_yt_dlp(&answering(&[
+        ("1:10", &failing_after(&set_line("Mix", 12))),
+        ("11:60", &part(11..=12, 180.0, 12)),
+    ]));
+    let (found, parts) = resolve_in_parts(&path, 100).await;
+    assert_eq!(found.unwrap().tracks, numbered_tracks(11..=12, 180.0));
+    assert!(parts.is_empty());
+    assert_eq!(runs(&dir), [set_part("1:10"), set_part("11:60")]);
+}
+
+#[tokio::test]
 async fn a_set_nobody_takes_parts_of_is_read_in_one_run() {
     let (dir, path) = fake_yt_dlp(&answering(&[("1:100", &part(1..=25, 180.0, 25))]));
     let found = resolve(&path, &set_link(), SearchKind::Track, LIMIT, None)
