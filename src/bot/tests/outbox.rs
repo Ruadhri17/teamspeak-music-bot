@@ -172,3 +172,28 @@ async fn songs_that_fail_for_different_reasons_are_told_by_reason() {
     );
     assert_eq!(h.playing(), Some("c"));
 }
+
+#[tokio::test]
+async fn a_music_directory_that_is_gone_is_told_once() {
+    let mut h = Harness::with_config_in(|config, dir| {
+        config.sources.local.music_dir = Some(dir.join("music"));
+    });
+    let music = h.dir.path().join("music");
+    fs::create_dir(&music).unwrap();
+    for name in ["a.mp3", "b.mp3", "c.mp3"] {
+        fs::write(music.join(name), b"audio").unwrap();
+    }
+    h.add(&["a.mp3", "b.mp3", "c.mp3"]).await;
+    fs::remove_dir_all(&music).unwrap();
+    h.finish_current();
+    assert_eq!(
+        h.outbox(),
+        on_channel("could not play 2 songs: the music directory is not available")
+    );
+    assert_eq!(h.send("!play a.mp3"), None);
+    h.settle().await;
+    assert_eq!(
+        h.outbox(),
+        on_channel("the music directory is not available")
+    );
+}

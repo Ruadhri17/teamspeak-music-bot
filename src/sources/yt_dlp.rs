@@ -232,7 +232,7 @@ impl YtDlp {
             Collected::Stopped { mut stdout, stderr } => {
                 let stderr = redact(proxy.as_ref(), String::from_utf8_lossy(&stderr).trim());
                 let errors = without_warnings(&stderr);
-                debug!("yt-dlp lookup took too long, its errors so far: {errors}");
+                warn!("yt-dlp lookup took too long, its errors so far: {errors}");
                 keep_whole_lines(&mut stdout);
                 return Err(RunError::Timeout { stdout });
             }
