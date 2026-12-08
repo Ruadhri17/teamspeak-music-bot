@@ -172,7 +172,7 @@ async fn resume_with_an_empty_queue_keeps_the_goodbye() {
     let mut h = with_sounds();
     h.run(&[alone()]);
     h.teamspeak_requests();
-    h.send("!resume");
+    assert_eq!(h.send("!resume").as_deref(), Some("the queue is empty"));
     assert_eq!(h.sound(), Some("bye.wav"));
     h.sound_heard();
     assert_eq!(h.teamspeak_requests(), [GO_HOME]);
