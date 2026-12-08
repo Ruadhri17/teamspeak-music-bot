@@ -1,5 +1,6 @@
 mod cookies;
 mod local;
+mod logged;
 mod query;
 mod twitch;
 
