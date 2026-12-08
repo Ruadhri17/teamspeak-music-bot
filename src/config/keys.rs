@@ -18,6 +18,9 @@ pub enum Apply {
     Live,
     /// After a restart of the bot, a reload keeps the running value.
     Restart,
+    /// Never, the bot does not use the key yet. Taken like a live key so a later version
+    /// finds the value set.
+    Unused,
 }
 
 /// Who may change a key.
@@ -42,6 +45,14 @@ const fn live(name: &'static str) -> Key {
     Key {
         name,
         apply: Apply::Live,
+        change: Change::Chat,
+    }
+}
+
+const fn unused(name: &'static str) -> Key {
+    Key {
+        name,
+        apply: Apply::Unused,
         change: Change::Chat,
     }
 }
@@ -76,7 +87,7 @@ pub const KEYS: &[Key] = &[
     restart("audio.max_buffer"),
     live("audio.default_volume"),
     live("audio.max_volume"),
-    live("audio.pause_release_after"),
+    unused("audio.pause_release_after"),
     live("events.on_disconnect.message"),
     live("events.*.delay"),
     live("events.*.set_volume"),
@@ -92,7 +103,7 @@ pub const KEYS: &[Key] = &[
     live("sources.default"),
     live("sources.max_playlist_len"),
     restart("sources.max_parallel_lookups"),
-    live("sources.tidal.quality"),
+    unused("sources.tidal.quality"),
     live("sources.youtube.player_clients"),
     live("sources.youtube.cookies_file").file_only(),
     live("sources.local.music_dir").file_only(),
@@ -150,6 +161,8 @@ pub struct Reload {
     pub live: Vec<String>,
     /// Changed in the file, applied after a restart, sorted.
     pub restart: Vec<String>,
+    /// Changed and taken, but not used by the bot yet, sorted.
+    pub unused: Vec<String>,
 }
 
 /// `new`, read from the file, with the keys that need a restart taken from `old`, and the
@@ -162,6 +175,7 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
     // Sets, a key with several changed parts is named once, and in order.
     let mut live = BTreeSet::new();
     let mut restart = BTreeSet::new();
+    let mut unused = BTreeSet::new();
     let names = old_values.keys().chain(new_values.keys());
     for name in names {
         if old_values.get(name) == new_values.get(name) {
@@ -175,6 +189,7 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
         match apply {
             Apply::Live => live.insert(key),
             Apply::Restart => restart.insert(key),
+            Apply::Unused => unused.insert(key),
         };
     }
     let mut config: Config = if restart.is_empty() {
@@ -191,6 +206,7 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
         config,
         live: live.into_iter().collect(),
         restart: restart.into_iter().collect(),
+        unused: unused.into_iter().collect(),
     })
 }
 

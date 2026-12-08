@@ -109,6 +109,8 @@ fn template_tags() -> Vec<(String, Apply)> {
             Apply::Live
         } else if rest.contains("# [restart]") {
             Apply::Restart
+        } else if rest.contains("# [unused]") {
+            Apply::Unused
         } else {
             continue;
         };

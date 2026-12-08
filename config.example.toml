@@ -7,7 +7,7 @@
 # [restart] = a reload keeps the running value, it takes effect after a restart
 # `!config set` (admins) changes a key in this file and applies it like a reload. It
 # keeps the comments. Paths to files and programs are changed only here.
-# (not implemented yet) = accepted and checked, but the bot does not use it yet
+# [unused]  = accepted and checked, but the bot does not use it yet
 # Durations are written as text: "30s", "1m", "10m", "1h 30m".
 # Secrets do NOT belong in this file: keep them in secrets.toml.
 
@@ -29,7 +29,7 @@ start_buffer = "3s"                 # [restart] gathered before the bot starts s
 max_buffer = "15s"                  # [restart] upper limit of the frame buffer, at most 60s. The next song opens this long before the end of the current one: opening a YouTube song takes about 10s, a shorter buffer leaves a gap
 default_volume = 50                 # [live] 0-100, volume after start (logarithmic scale, 50 is about -21 dB)
 max_volume = 100                    # [live] 0-100, highest value allowed for `!volume`
-pause_release_after = "5m"          # [live] release the stream after being paused this long (not implemented yet)
+pause_release_after = "5m"          # [unused] release the stream after being paused this long, not implemented yet
 
 # Events. Each one except on_disconnect may do any of these, every action is optional
 # and an event without actions does nothing:
@@ -105,7 +105,7 @@ max_playlist_len = 500              # [live] most songs one playlist link adds, 
 max_parallel_lookups = 2            # [restart] lookups of !play running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
 
 [sources.tidal]
-quality = "high"                    # [live] low | high | lossless (not implemented yet, Tidal is not available)
+quality = "high"                    # [unused] low | high | lossless, Tidal is not available yet
 
 [sources.youtube]
 # YouTube clients tried first, faster than the yt-dlp defaults.
