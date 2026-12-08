@@ -17,6 +17,7 @@ mod settings;
 
 use std::{
     collections::{HashMap, VecDeque},
+    mem,
     sync::Arc,
 };
 
@@ -285,12 +286,14 @@ impl Bot {
             if notices.is_empty() {
                 return;
             }
+            let mut failed = Vec::new();
             for notice in notices {
+                // Failures are told before what came after them, the order stays.
+                if !matches!(notice, Notice::CouldNotPlay { .. }) {
+                    self.tell_failed(mem::take(&mut failed));
+                }
                 match notice {
-                    Notice::CouldNotPlay { title, reason } => {
-                        let text = format!("could not play {}: {reason}", chat::escape(&title));
-                        self.say(ReplyTo::Channel, text);
-                    }
+                    Notice::CouldNotPlay { title, reason } => failed.push((title, reason)),
                     Notice::SongStarted => {
                         // The song plays already: a timer due now must not see the
                         // silence before it, or `on_idle` would end it at once.
@@ -303,6 +306,28 @@ impl Bot {
                     Notice::SoundInterrupted => self.sound_interrupted(),
                 }
             }
+            self.tell_failed(failed);
+        }
+    }
+
+    /// Songs that could not play, one message per reason: a source that fails for every
+    /// song (a music directory that is gone, a `yt-dlp` that does not start) would
+    /// otherwise send one message per song of the queue. The reasons are fixed texts, so
+    /// there are only a few.
+    fn tell_failed(&mut self, failed: Vec<(String, String)>) {
+        let mut by_reason: Vec<(String, Vec<String>)> = Vec::new();
+        for (title, reason) in failed {
+            match by_reason.iter_mut().find(|(known, _)| *known == reason) {
+                Some((_, titles)) => titles.push(title),
+                None => by_reason.push((reason, vec![title])),
+            }
+        }
+        for (reason, titles) in by_reason {
+            let text = match titles.as_slice() {
+                [title] => format!("could not play {}: {reason}", chat::escape(title)),
+                _ => format!("could not play {} songs: {reason}", titles.len()),
+            };
+            self.say(ReplyTo::Channel, text);
         }
     }
 }

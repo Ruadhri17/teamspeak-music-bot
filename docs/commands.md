@@ -174,7 +174,7 @@ After adding:
 - After a playlist the bot says how many songs it added, e.g. `added 37 songs from Chill Evening`, or `added 500 of 731 songs from ...` when part of the playlist was over the limit.
 - Searching and adding happen in the background, so you can keep using commands in the meantime. Songs keep the order of your commands, even when a later search finishes first.
 - If the queue fills up in the middle of a playlist, the bot adds what fits and tells you how many songs that was.
-- If a track is unavailable, the bot says so and moves on to the next one.
+- If a track is unavailable, the bot says so and moves on to the next one. Several tracks that fail at once for the same reason, like a music directory that is gone, are told in one message: `could not play 12 songs: <reason>`.
 - The queue has no length limit by default (the bot administrator may set one). When the queue is full, `!play` is refused right away.
 
 ### `!pause`
