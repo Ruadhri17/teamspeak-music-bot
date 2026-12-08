@@ -21,6 +21,9 @@ pub mod twitch;
 pub mod youtube;
 mod yt_dlp;
 
+#[cfg(test)]
+pub(crate) use yt_dlp::use_real_timeouts;
+
 use std::{
     borrow::Cow,
     fs::File,
