@@ -84,6 +84,21 @@ fn a_track_without_a_stream_is_refused() {
 }
 
 #[test]
+fn a_track_the_warnings_call_drm_protected_is_doubtful() {
+    let set = lines(&[
+        track_line("1", "One", 200.0),
+        track_line("2", "Two", 200.0),
+        set_line("Label EP", 2),
+    ]);
+    let warnings = "WARNING: [soundcloud] 2: This video is DRM protected";
+    assert_eq!(
+        parse_set(set.as_bytes(), warnings).unwrap().doubtful(),
+        ["https://api.soundcloud.com/tracks/2"]
+    );
+    assert!(parse_set(set.as_bytes(), "").unwrap().doubtful().is_empty());
+}
+
+#[test]
 fn only_tracks_of_the_length_of_a_preview_are_doubtful() {
     let set = lines(&[
         track_line("1", "One", 120.5),
