@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Only the latest release gets security fixes. Update with `install.sh --update` (see [docs/install.md](docs/install.md)) before you report, the problem may be fixed already.
+Only the latest release gets security fixes. Update with `sudo tsmusic update` (see [docs/install.md](docs/install.md#updating)) before you report, the problem may be fixed already.
 
 ## Reporting a vulnerability
 

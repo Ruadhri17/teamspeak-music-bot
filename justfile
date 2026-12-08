@@ -3,7 +3,7 @@
 compose := "docker compose -f dev/docker-compose.yml"
 # Keep in step with the deny job in .github/workflows/ci.yml.
 deny_version := "0.22.1"
-# Keep in step with the licenses job in .github/workflows/release.yml.
+# Keep in step with the licenses job in .github/workflows/build.yml.
 about_version := "0.9.3"
 
 # List all tasks
