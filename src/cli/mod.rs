@@ -3,7 +3,8 @@
 //!
 //! - `mod.rs`: `Cli`, `Command` and `check-config`
 //! - `yt_check`: `tsmusic yt-check`
-//! - `setup`: `tsmusic setup`, installing the bot as a service, and `tsmusic update`
+//! - `setup`: `tsmusic setup`, installing the bot as a service, `tsmusic update` and
+//!   `tsmusic secrets edit`
 //!
 //! `run` starts the bot itself and stays in `main.rs`.
 
@@ -63,15 +64,29 @@ pub enum Command {
 
     /// Update the service to the latest release, with its programs. Run as root.
     Update(setup::update::Options),
+
+    /// The secrets encrypted with systemd credentials by `tsmusic setup`. Run as root.
+    #[command(subcommand)]
+    Secrets(SecretsCommand),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SecretsCommand {
+    /// Decrypt the secrets into the editor, check them, encrypt them again and restart a
+    /// running service.
+    Edit,
 }
 
 impl Cli {
     /// `--config`, refused by the commands that work on the service of `tsmusic setup`.
     pub fn config_file(&self) -> anyhow::Result<PathBuf> {
         match (&self.command, &self.config) {
-            (Command::Setup(_) | Command::Update(_), Some(_)) => anyhow::bail!(
-                "setup and update work on {DEFAULT_FILE}, --config is for running the bot by hand"
-            ),
+            (Command::Setup(_) | Command::Update(_) | Command::Secrets(_), Some(_)) => {
+                anyhow::bail!(
+                    "setup, update and secrets work on {DEFAULT_FILE}, --config is for running \
+                     the bot by hand"
+                )
+            }
             (_, Some(path)) => Ok(path.clone()),
             (_, None) => Ok(PathBuf::from(DEFAULT_FILE)),
         }
@@ -110,12 +125,13 @@ mod tests {
     }
 
     #[test]
-    fn setup_and_update_refuse_another_config() {
-        for command in ["setup", "update"] {
-            let cli = Cli::parse_from(["tsmusic", command, "--config", "config.toml"]);
+    fn the_commands_of_the_service_refuse_another_config() {
+        for command in [&["setup"][..], &["update"], &["secrets", "edit"]] {
+            let cli = Cli::parse_from([&["tsmusic", "-c", "config.toml"], command].concat());
             let err = cli.config_file().unwrap_err().to_string();
             assert!(err.contains("/etc/tsmusic/config.toml"), "{err}");
-            assert!(Cli::parse_from(["tsmusic", command]).config_file().is_ok());
+            let cli = Cli::parse_from([&["tsmusic"], command].concat());
+            assert!(cli.config_file().is_ok());
         }
     }
 

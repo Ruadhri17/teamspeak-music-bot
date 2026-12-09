@@ -19,12 +19,15 @@ use std::{
 
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
-use tracing::info;
+use tracing::{info, warn};
 
 use file::FileError;
 
 /// Name of the credential in `LoadCredentialEncrypted=secrets:...`.
-const CREDENTIAL_NAME: &str = "secrets";
+pub const CREDENTIAL_NAME: &str = "secrets";
+
+/// The extension of the encrypted secrets next to where the plain file would be.
+pub const ENCRYPTED_EXTENSION: &str = "cred";
 
 /// Never contains secret values, `toml` errors are not kept since they quote the file.
 #[derive(Debug, thiserror::Error)]
@@ -34,6 +37,26 @@ pub enum SecretsError {
 
     #[error("cannot read the systemd credential {path}")]
     Credential {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error(
+        "{} is encrypted for the systemd service and only the service reads it, \
+         start the bot with `systemctl start tsmusic`",
+        .0.display()
+    )]
+    Encrypted(PathBuf),
+
+    #[error(
+        "{} is encrypted, but the service does not get it, `sudo tsmusic setup` hands it over",
+        .0.display()
+    )]
+    NotHandedOver(PathBuf),
+
+    #[error("cannot check whether {path} exists")]
+    Check {
         path: PathBuf,
         #[source]
         source: std::io::Error,
@@ -92,27 +115,57 @@ pub struct YoutubeSecrets {
 
 impl Secrets {
     /// Reads `$CREDENTIALS_DIRECTORY/secrets` under systemd, otherwise `path`,
-    /// which must be private to the bot's user. A missing `path` gives empty secrets.
+    /// which must be private to the bot's user. A missing `path` gives empty secrets, unless
+    /// the encrypted `.cred` lies next to it.
     pub fn load(path: &Path) -> Result<Self, SecretsError> {
         let credentials = std::env::var_os("CREDENTIALS_DIRECTORY").map(PathBuf::from);
-        Self::load_from(credentials.as_deref(), path)
+        // systemd sets it for every service, also one without the credential.
+        let under_systemd = std::env::var_os("INVOCATION_ID").is_some();
+        Self::load_from(credentials.as_deref(), under_systemd, path)
     }
 
-    /// `load` with the credentials directory passed in, so tests do not touch the environment.
-    fn load_from(credentials: Option<&Path>, path: &Path) -> Result<Self, SecretsError> {
+    /// `load` with the environment passed in, so tests do not touch it.
+    fn load_from(
+        credentials: Option<&Path>,
+        under_systemd: bool,
+        path: &Path,
+    ) -> Result<Self, SecretsError> {
         if let Some(dir) = credentials {
             // systemd keeps credentials in a private read-only mount, no permission check.
-            let path = dir.join(CREDENTIAL_NAME);
-            let text = fs::read_to_string(&path).map_err(|source| SecretsError::Credential {
-                path: path.clone(),
-                source,
-            })?;
-            return Self::parse(&text, &path);
+            let credential = dir.join(CREDENTIAL_NAME);
+            let text =
+                fs::read_to_string(&credential).map_err(|source| SecretsError::Credential {
+                    path: credential.clone(),
+                    source,
+                })?;
+            if path.try_exists().unwrap_or(false) {
+                warn!(
+                    "{} is not read, the service reads the encrypted secrets, \
+                     `sudo tsmusic secrets edit` changes them",
+                    path.display()
+                );
+            }
+            return Self::parse(&text, &credential);
         }
 
         match file::read_private(path)? {
             Some(text) => Self::parse(&text, path),
             None => {
+                // Without it the bot would start without the passwords and the proxy.
+                let encrypted = path.with_extension(ENCRYPTED_EXTENSION);
+                match encrypted.try_exists() {
+                    Ok(false) => {}
+                    Ok(true) if under_systemd => {
+                        return Err(SecretsError::NotHandedOver(encrypted));
+                    }
+                    Ok(true) => return Err(SecretsError::Encrypted(encrypted)),
+                    Err(source) => {
+                        return Err(SecretsError::Check {
+                            path: encrypted,
+                            source,
+                        });
+                    }
+                }
                 info!(
                     "no secrets file at {}, running without secrets",
                     path.display()

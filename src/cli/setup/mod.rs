@@ -4,20 +4,23 @@
 //! asks whether to create the config and the secrets in `/etc/tsmusic` and fills them with
 //! the server and the passwords it asks for. Then it creates the `tsmusic` user,
 //! `/var/lib/tsmusic` and the binary in `/usr/local/bin`, and asks whether to run the bot as
-//! a systemd service. Existing config and secrets are never overwritten. `--yes` takes the
+//! a systemd service, and where systemd can, whether to encrypt the secrets with systemd
+//! credentials. Existing config and secrets are never overwritten. `--yes` takes the
 //! defaults without asking, `--dry-run` only shows the commands, `--tools-only` installs the
 //! programs and nothing else.
 //!
 //! - `mod.rs`: the questions and the order of the steps
 //! - `plan`: what to install and how, the files setup writes, without I/O
 //! - `system`: running the steps
+//! - `credentials`: the secrets encrypted with systemd credentials, `tsmusic secrets edit`
 //! - `update`: `tsmusic update`, a new release that runs its own setup
 
+pub mod credentials;
 mod plan;
 mod system;
 pub mod update;
 
-pub use plan::SERVICE;
+pub use plan::{BIN, DROP_IN_FILE, SECRETS_CRED, SERVICE};
 
 use std::{
     fmt::Display,
@@ -35,7 +38,7 @@ use crate::{
     config::{ConfigLocation, TEMPLATE},
     secrets::Secrets,
 };
-use plan::{PackageManager, Passwords, SECRETS_TEMPLATE, Tool};
+use plan::{Encryption, PackageManager, Passwords, SECRETS_TEMPLATE, SecretsFound, Tool};
 use system::Runner;
 
 /// The flags of `tsmusic setup`, as the command line takes them.
@@ -81,11 +84,22 @@ pub fn run(options: Options) -> anyhow::Result<()> {
 
 fn steps(options: Options) -> anyhow::Result<()> {
     let mut runner = Runner::new(options.dry_run);
-    if options.dry_run {
+    let _lock = if options.dry_run {
         log::info("Dry run: nothing is changed, the commands are only shown.")?;
-    } else if !system::is_root() {
+        if !system::is_root() {
+            log::warning(format!(
+                "Without root the dry run cannot look into {}, the real run may ask and do more.",
+                plan::CONFIG_DIR
+            ))?;
+        }
+        None
+    } else if system::is_root() {
+        let lock = system::lock()?;
+        system::remove_stale_secrets()?;
+        Some(lock)
+    } else {
         bail!("setup installs packages and creates a user, run it as root: sudo tsmusic setup");
-    }
+    };
 
     let manager = PackageManager::detect(system::in_path);
     let installed: Vec<(Tool, Option<String>)> = Tool::ALL
@@ -106,15 +120,14 @@ fn steps(options: Options) -> anyhow::Result<()> {
         .as_ref()
         .is_some_and(|install| install.config.is_none())
     {
-        match Path::new(plan::CONFIG_FILE).try_exists() {
-            Ok(true) => step(
+        match system::look(plan::CONFIG_FILE, options.dry_run)? {
+            Some(true) => step(
                 &mut runner,
                 format!("Checking {} with this version", plan::CONFIG_FILE),
                 |_| check_config(Path::new(plan::CONFIG_FILE)),
             )?,
-            Ok(false) => {}
-            // A dry run without root, which cannot look into the config directory.
-            Err(err) => log::warning(format!("{} is not checked: {err}", plan::CONFIG_FILE))?,
+            Some(false) => {}
+            None => log::warning(format!("{} is not checked", plan::CONFIG_FILE))?,
         }
     }
     install_tools(&mut runner, manager, &tools)?;
@@ -132,88 +145,185 @@ fn steps(options: Options) -> anyhow::Result<()> {
 struct Install {
     /// The new config, `None` when there is one already.
     config: Option<String>,
-    /// The new secrets, `None` when there are some already.
+    /// The secrets to write: new ones, or the plain ones read to encrypt them.
     secrets: Option<SecretString>,
-    /// The server was asked for, so it is set in the new config.
-    server_told: bool,
-    /// The passwords were asked for, the empty ones are not needed.
-    passwords_told: bool,
+    found: SecretsFound,
+    /// The server and the passwords were asked for, not left to edit by hand.
+    asked: bool,
     service: bool,
+    encryption: Encryption,
 }
 
-/// The files to create and the service. `None` when the admin does not want the files.
+/// The files to create, the service and the encryption. `None` when the admin does not want
+/// the files.
 fn choose_install(options: Options) -> anyhow::Result<Option<Install>> {
-    let config_new = is_missing(plan::CONFIG_FILE);
-    let secrets_new = is_missing(plan::SECRETS_FILE);
-    if (config_new || secrets_new)
-        && !options.yes
-        && !confirm(format!(
-            "Create the config and the secrets in {}?",
-            plan::CONFIG_DIR
-        ))
-        .initial_value(true)
-        .interact()?
+    let (asks, dry_run) = (!options.yes, options.dry_run);
+    let config_new = system::look(plan::CONFIG_FILE, dry_run)? == Some(false);
+    // A file a dry run cannot see counts as there, so nothing is asked about it.
+    let found = SecretsFound::new(
+        system::look(plan::SECRETS_FILE, dry_run)? != Some(false),
+        system::look(plan::SECRETS_CRED, dry_run)? == Some(true),
+        system::look(plan::DROP_IN_FILE, dry_run)? == Some(true),
+    );
+    match found {
+        SecretsFound::Encrypted {
+            ignored_plain: true,
+        } => log::warning(format!(
+            "{} is not read, the service reads the encrypted {}. Put its changes in with \
+             `sudo tsmusic secrets edit` and remove it.",
+            plan::SECRETS_FILE,
+            plan::SECRETS_CRED
+        ))?,
+        SecretsFound::Plain {
+            leftover_cred: true,
+        } => log::warning(format!(
+            "{} is left over from a setup that stopped half way, the service reads {}.",
+            plan::SECRETS_CRED,
+            plan::SECRETS_FILE
+        ))?,
+        _ => {}
+    }
+    let secrets_new = found == SecretsFound::Nothing;
+    let missing: Vec<&str> = [
+        (config_new, plan::CONFIG_FILE),
+        (secrets_new, plan::SECRETS_FILE),
+    ]
+    .into_iter()
+    .filter_map(|(missing, file)| missing.then_some(file))
+    .collect();
+    if !missing.is_empty()
+        && asks
+        && !confirm(format!("Create {}?", missing.join(" and ")))
+            .initial_value(true)
+            .interact()?
     {
         log::info("Only the programs are installed.")?;
         return Ok(None);
     }
 
-    let asks = !options.yes;
     let server = if config_new && asks {
         Some(ask_server()?)
     } else {
         None
     };
-    let config = config_new.then(|| plan::config_file(TEMPLATE, server.as_ref()));
-    if let Some(text) = &config {
-        ConfigLocation::new(plan::CONFIG_FILE.into())?
-            .parse(text)
-            .context("the answers make a config the bot refuses")?;
-    }
+    let config = config_new
+        .then(|| new_config(server.as_ref()))
+        .transpose()?;
     let passwords = if secrets_new && asks {
-        let home_channel = server.as_ref().is_some_and(|s| s.home_channel.is_some());
+        let home_channel = match &server {
+            Some(server) => server.home_channel.is_some(),
+            None => existing_home_channel(),
+        };
         ask_passwords(home_channel)?
     } else {
         Passwords::default()
     };
-    let secrets = secrets_new.then(|| plan::secrets_file(SECRETS_TEMPLATE, &passwords));
+    let mut secrets = secrets_new.then(|| plan::secrets_file(SECRETS_TEMPLATE, &passwords));
     if let Some(text) = &secrets {
-        Secrets::parse(text, Path::new(plan::SECRETS_FILE))
+        Secrets::parse(text.expose_secret(), Path::new(plan::SECRETS_FILE))
             .context("the passwords make secrets the bot refuses")?;
     }
 
-    let service = if !system::has_systemd() {
-        log::warning("systemd is not running here, the bot is installed without the service.")?;
-        false
-    } else {
+    let service = if system::has_systemd() {
         options.yes
             || confirm("Run the bot as a systemd service?")
                 .initial_value(true)
                 .interact()?
+    } else {
+        log::warning("systemd is not running here, the bot is installed without the service.")?;
+        false
     };
+    let encrypted = matches!(found, SecretsFound::Encrypted { .. });
+    let can_encrypt = system::can_encrypt();
+    if !can_encrypt {
+        if encrypted {
+            log::warning(format!(
+                "The secrets stay encrypted in {}, which only the service reads.",
+                plan::SECRETS_CRED
+            ))?;
+        } else if service {
+            log::remark(format!(
+                "There is no systemd-creds of systemd {} or newer, the secrets stay plain.",
+                plan::MIN_SYSTEMD_CREDS
+            ))?;
+        }
+    }
+    let encryption = Encryption::choose(
+        encrypted,
+        can_encrypt,
+        service,
+        options.yes,
+        |question, initial| confirm(question).initial_value(initial).interact(),
+    )?;
+    match (encryption, found) {
+        (
+            Encryption::Decrypt,
+            SecretsFound::Encrypted {
+                ignored_plain: true,
+            },
+        ) => bail!(
+            "{} is there and would be replaced by the decrypted secrets, put its changes in \
+             with `sudo tsmusic secrets edit` and remove it first",
+            plan::SECRETS_FILE
+        ),
+        (Encryption::Encrypt, SecretsFound::Plain { .. }) => {
+            secrets = Some(read_plain_to_encrypt(dry_run)?);
+        }
+        _ => {}
+    }
     Ok(Some(Install {
         config,
-        secrets: secrets.map(SecretString::from),
-        server_told: server.is_some(),
-        passwords_told: secrets_new && asks,
+        secrets,
+        found,
+        asked: asks,
         service,
+        encryption,
     }))
 }
 
-/// A file setup would create. One it cannot look at, in a dry run without root, counts as
-/// there, so nothing is asked about it.
-fn is_missing(path: &str) -> bool {
-    matches!(Path::new(path).try_exists(), Ok(false))
+/// The template with the answers, checked like the bot would.
+fn new_config(server: Option<&plan::Server>) -> anyhow::Result<String> {
+    let text = plan::config_file(TEMPLATE, server);
+    ConfigLocation::new(plan::CONFIG_FILE.into())?
+        .parse(&text)
+        .context("the answers make a config the bot refuses")?;
+    Ok(text)
+}
+
+/// The home channel of the existing config, to ask for its password. A config that does not
+/// load is told by the check of the config before anything changes.
+fn existing_home_channel() -> bool {
+    ConfigLocation::new(plan::CONFIG_FILE.into())
+        .and_then(|location| location.load())
+        .is_ok_and(|config| config.teamspeak.home_channel.is_some())
+}
+
+/// The plain secrets read once, checked and encrypted as they were read: a file changed or
+/// swapped in the meantime is never encrypted unchecked.
+fn read_plain_to_encrypt(dry_run: bool) -> anyhow::Result<SecretString> {
+    match system::read_regular(Path::new(plan::SECRETS_FILE)) {
+        Ok(text) => {
+            Secrets::parse(&text, Path::new(plan::SECRETS_FILE))
+                .context("fix the secrets before encrypting them")?;
+            Ok(SecretString::from(text))
+        }
+        Err(err) if dry_run => {
+            log::warning(format!("{} is not checked: {err:#}", plan::SECRETS_FILE))?;
+            Ok(SecretString::from(String::new()))
+        }
+        Err(err) => Err(err),
+    }
 }
 
 fn ask_server() -> io::Result<plan::Server> {
     let address: String = input("Address of the TeamSpeak server")
         .placeholder("ts.example.com, with :port when it is not 9987")
-        .validate(|text: &String| not_empty(text))
+        .validate(|text: &String| check_server(text, "MusicBot"))
         .interact()?;
+    let given = address.clone();
     let nickname: String = input("Nickname of the bot")
         .default_input("MusicBot")
-        .validate(|text: &String| not_empty(text))
+        .validate(move |text: &String| check_server(&given, text))
         .interact()?;
     let home_channel: String = input("Home channel: an ID or Parent/Channel")
         .placeholder("empty: the default channel of the server")
@@ -227,12 +337,19 @@ fn ask_server() -> io::Result<plan::Server> {
     })
 }
 
-fn not_empty(text: &str) -> Result<(), &'static str> {
-    if text.trim().is_empty() {
-        Err("this one is needed")
-    } else {
-        Ok(())
+/// An answer the bot would refuse, told while it is asked and not after all the questions.
+fn check_server(address: &str, nickname: &str) -> Result<(), String> {
+    if address.trim().is_empty() || nickname.trim().is_empty() {
+        return Err("this one is needed".to_owned());
     }
+    let server = plan::Server {
+        address: address.trim().to_owned(),
+        nickname: nickname.trim().to_owned(),
+        home_channel: None,
+    };
+    new_config(Some(&server))
+        .map(drop)
+        .map_err(|err| err.root_cause().to_string())
 }
 
 /// Empty answers are left out of the secrets.
@@ -438,27 +555,27 @@ fn set_up(runner: &mut Runner, install: &Install, update: bool) -> anyhow::Resul
             runner.write_file(config, plan::CONFIG_FILE, "0640", ("root", service))
         })?;
     }
-    if let Some(secrets) = &install.secrets {
-        // The bot refuses a secrets file that is not its own or that others can read.
-        step(
-            runner,
-            format!("Writing {}", plan::SECRETS_FILE),
-            |runner| {
-                runner.write_file(
-                    secrets.expose_secret(),
-                    plan::SECRETS_FILE,
-                    "0600",
-                    (service, service),
-                )
-            },
-        )?;
-    }
+    write_secrets(runner, install)?;
     let binary_changed = step(
         runner,
         format!("Installing the binary as {}", plan::BIN),
         system::install_binary,
     )?;
     if !install.service {
+        // Without the service the drop-in of an earlier one must not point at removed secrets.
+        if install.encryption == Encryption::Decrypt
+            && system::look(plan::DROP_IN_FILE, runner.dry_run())? == Some(true)
+        {
+            step(
+                runner,
+                format!("Removing {}", plan::DROP_IN_FILE),
+                |runner| {
+                    runner.run(&["rm", "-f", plan::DROP_IN_FILE])?;
+                    runner.run(&["systemctl", "daemon-reload"])
+                },
+            )?;
+        }
+        remove_replaced_secrets(runner, install)?;
         return Ok(false);
     }
     step(runner, format!("Writing {}", plan::UNIT_FILE), |runner| {
@@ -468,9 +585,24 @@ fn set_up(runner: &mut Runner, install: &Install, update: bool) -> anyhow::Resul
             "0644",
             ("root", "root"),
         )?;
+        if install.encryption.is_encrypted() {
+            runner.run(&["install", "-d", "-m", "0755", plan::DROP_IN_DIR])?;
+            runner.write_file(
+                &plan::drop_in_file(),
+                plan::DROP_IN_FILE,
+                "0644",
+                ("root", "root"),
+            )?;
+        } else if system::look(plan::DROP_IN_FILE, runner.dry_run())? == Some(true) {
+            runner.run(&["rm", "-f", plan::DROP_IN_FILE])?;
+        }
         runner.run(&["systemctl", "daemon-reload"])
     })?;
-    if (update || binary_changed) && !runner.dry_run() && system::service_active() {
+    remove_replaced_secrets(runner, install)?;
+    if (update || binary_changed || install.encryption.changes_files())
+        && !runner.dry_run()
+        && system::service_active()
+    {
         step(runner, "Restarting the service", |runner| {
             runner.run(&["systemctl", "restart", service])
         })?;
@@ -479,9 +611,55 @@ fn set_up(runner: &mut Runner, install: &Install, update: bool) -> anyhow::Resul
     Ok(false)
 }
 
+/// The new secrets, plain or encrypted, or the existing ones encrypted or decrypted.
+fn write_secrets(runner: &mut Runner, install: &Install) -> anyhow::Result<()> {
+    match (&install.secrets, install.encryption) {
+        (Some(secrets), Encryption::Plain) => step(
+            runner,
+            format!("Writing {}", plan::SECRETS_FILE),
+            |runner| credentials::install_plain(runner, secrets.expose_secret()),
+        ),
+        (Some(secrets), Encryption::Encrypt) => step(
+            runner,
+            format!("Encrypting the secrets into {}", plan::SECRETS_CRED),
+            |runner| {
+                let plain = credentials::write_plain(runner, secrets.expose_secret())?;
+                credentials::encrypt(runner, &plain)
+            },
+        ),
+        (None, Encryption::Decrypt) => step(
+            runner,
+            format!(
+                "Decrypting {} into {}",
+                plan::SECRETS_CRED,
+                plan::SECRETS_FILE
+            ),
+            credentials::decrypt_to_plain,
+        ),
+        (None, Encryption::Plain | Encryption::Kept) => Ok(()),
+        (Some(_), Encryption::Kept | Encryption::Decrypt) | (None, Encryption::Encrypt) => {
+            unreachable!("secrets are made or read only for a new file or for an encryption")
+        }
+    }
+}
+
+/// The file the service read before, only after it reads the other one, so it never
+/// misses both.
+fn remove_replaced_secrets(runner: &mut Runner, install: &Install) -> anyhow::Result<()> {
+    let Some(replaced) = install.encryption.replaced_secrets(install.found) else {
+        return Ok(());
+    };
+    step(runner, format!("Removing {replaced}"), |runner| {
+        runner.run(&["rm", "-f", replaced])
+    })
+}
+
 fn finish(install: Option<&Install>, restarted: bool, dry_run: bool) -> anyhow::Result<()> {
     if let Some(install) = install {
-        note("Where the bot is", plan::locations(install.service))?;
+        note(
+            "Where the bot is",
+            plan::locations(install.service, install.encryption),
+        )?;
         if !restarted {
             note("Next steps", next_steps(install))?;
         }
@@ -500,26 +678,32 @@ fn finish(install: Option<&Install>, restarted: bool, dry_run: bool) -> anyhow::
 /// What is left to do by hand, numbered.
 fn next_steps(install: &Install) -> String {
     let mut steps = Vec::new();
-    if install.config.is_some() && !install.server_told {
+    if install.config.is_some() && !install.asked {
         steps.push(format!(
             "Set the server in {}: address, nickname, home_channel",
             plan::CONFIG_FILE
         ));
     }
-    if install.secrets.is_some() && !install.passwords_told {
+    if install.found == SecretsFound::Nothing && !install.asked {
         steps.push(format!("Put the passwords in {}", plan::SECRETS_FILE));
     }
-    if install.service {
-        steps.push(format!("sudo systemctl enable --now {}", plan::SERVICE));
-        steps.push(format!(
-            "journalctl -u {} -f   shows the log",
-            plan::SERVICE
-        ));
-    } else {
-        steps.push(format!("sudo -u {0} {0} run", plan::SERVICE));
+    match (install.service, install.encryption.is_encrypted()) {
+        (true, _) => {
+            steps.push(format!("sudo systemctl enable --now {}", plan::SERVICE));
+            steps.push(format!(
+                "journalctl -u {} -f   shows the log",
+                plan::SERVICE
+            ));
+        }
+        (false, false) => steps.push(format!("sudo -u {0} {0} run", plan::SERVICE)),
+        (false, true) => steps.push(
+            "The secrets are encrypted and only the service reads them: run `sudo tsmusic \
+             setup` again and set up the service, or decrypt them there"
+                .to_owned(),
+        ),
     }
     steps
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(number, step)| format!("{}. {step}", number + 1))
         .collect::<Vec<_>>()
@@ -561,7 +745,7 @@ fn step<T>(
 }
 
 /// Escape or Ctrl-C in a prompt.
-fn is_cancel(err: &anyhow::Error) -> bool {
+pub(super) fn is_cancel(err: &anyhow::Error) -> bool {
     err.downcast_ref::<io::Error>()
         .is_some_and(|err| err.kind() == io::ErrorKind::Interrupted)
 }
@@ -582,6 +766,74 @@ mod tests {
     #[test]
     fn the_template_passes_the_check() {
         check(TEMPLATE).unwrap();
+    }
+
+    fn install(asked: bool, service: bool, encryption: Encryption) -> Install {
+        Install {
+            config: Some(String::new()),
+            secrets: Some(SecretString::from(String::new())),
+            found: SecretsFound::Nothing,
+            asked,
+            service,
+            encryption,
+        }
+    }
+
+    #[test]
+    fn next_steps_name_the_files_only_when_nothing_was_asked() {
+        let steps = next_steps(&install(false, true, Encryption::Plain));
+        assert!(
+            steps.starts_with("1. Set the server in /etc/tsmusic/config.toml"),
+            "{steps}"
+        );
+        assert!(
+            steps.contains("\n2. Put the passwords in /etc/tsmusic/secrets.toml"),
+            "{steps}"
+        );
+        assert!(
+            steps.contains("\n3. sudo systemctl enable --now tsmusic"),
+            "{steps}"
+        );
+        let steps = next_steps(&install(true, true, Encryption::Plain));
+        assert!(
+            steps.starts_with("1. sudo systemctl enable --now tsmusic"),
+            "{steps}"
+        );
+        assert!(
+            !steps.contains("config.toml") && !steps.contains("secrets.toml"),
+            "{steps}"
+        );
+    }
+
+    #[test]
+    fn without_the_service_the_steps_fit_the_secrets() {
+        let steps = next_steps(&install(true, false, Encryption::Plain));
+        assert_eq!(steps, "1. sudo -u tsmusic tsmusic run");
+        let steps = next_steps(&install(true, false, Encryption::Kept));
+        assert!(!steps.contains("tsmusic run"), "{steps}");
+        assert!(steps.contains("only the service reads them"), "{steps}");
+    }
+
+    #[test]
+    fn an_answer_the_bot_refuses_is_told_while_it_is_asked() {
+        check_server("ts.example.com", "MusicBot").unwrap();
+        let err = check_server("ts.example.com", &"x".repeat(31)).unwrap_err();
+        assert!(err.contains("teamspeak.nickname"), "{err}");
+        assert!(check_server("ts.example.com", "DJ").is_err());
+        assert_eq!(
+            check_server(" ", "MusicBot").unwrap_err(),
+            "this one is needed"
+        );
+        let server = plan::Server {
+            address: "ts.example.com".to_owned(),
+            nickname: "x".repeat(31),
+            home_channel: None,
+        };
+        let err = format!("{:#}", new_config(Some(&server)).unwrap_err());
+        assert!(
+            err.contains("the answers make a config the bot refuses"),
+            "{err}"
+        );
     }
 
     #[test]

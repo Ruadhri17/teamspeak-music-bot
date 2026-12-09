@@ -4,17 +4,28 @@
 //! so a broken path shows up even when the other one still plays.
 
 use std::{
+    ffi::{OsStr, OsString},
+    io,
     num::NonZeroUsize,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::Path,
     time::{Duration, Instant},
 };
 
+use anyhow::{Context, bail};
+use clap::ValueEnum;
+use tokio::signal::unix::{SignalKind, signal};
+
 use crate::{
     audio::{Decoder, FRAME_DURATION},
-    config::{Config, ConfigLocation, LogLevel, PathsConfig, YoutubeConfig},
+    cli::setup::{BIN, DROP_IN_FILE, SECRETS_CRED, SERVICE},
+    config::{
+        Config, ConfigError, ConfigLocation, DEFAULT_FILE, LogLevel, PathsConfig, YoutubeConfig,
+    },
     deps::{check_cookies, check_dependencies},
     logging,
     process::Stopper,
-    secrets::{Proxy, Secrets},
+    secrets::{CREDENTIAL_NAME, Proxy, Secrets, SecretsError},
     sources::{
         Location, QueryType, SearchKind, parse_query,
         youtube::{self, Clients, VideoId},
@@ -30,17 +41,42 @@ pub async fn run(
     query: &str,
     full: bool,
 ) -> anyhow::Result<()> {
-    let mut config = location.load()?;
+    let again = Again {
+        config: location.file_path(),
+        log_level,
+        query,
+        full,
+    };
+    // The bot's user may change the config and so the programs it names, root must not
+    // run them. Root runs the check again as the bot's user instead.
+    if rustix::process::geteuid().is_root() {
+        return again.as_the_bot().await;
+    }
+    let mut config = match location.load() {
+        Err(ConfigError::NoAccess { path }) => bail!(
+            "cannot read {}, run the check as root, it then runs as the bot's user:\n  {}",
+            path.display(),
+            again.command("sudo tsmusic")
+        ),
+        config => config?,
+    };
     // `warn` and up by default, so the yt-dlp errors show up between the results.
     logging::init(log_level.or(Some(LogLevel::Warn)), config.logging.level);
+    // Only the proxy is used, the passwords of TeamSpeak are not needed here.
+    let secrets = match Secrets::load(&config.paths.secrets_file) {
+        Err(SecretsError::Encrypted(_)) => bail!(
+            "the secrets are encrypted for the service, run the check as root, it then runs \
+             as the bot's user with them:\n  {}",
+            again.command("sudo tsmusic")
+        ),
+        secrets => secrets?,
+    };
     let versions = check_dependencies(&config)?;
     println!("dependencies");
     for (name, version) in versions {
         println!("  {name:<7} {version}");
     }
     check_cookies(&config)?;
-    // Only the proxy is used, the passwords of TeamSpeak are not needed here.
-    let secrets = Secrets::load(&config.paths.secrets_file)?;
     config.sources.youtube.proxy = secrets.youtube.proxy;
     println!("\nnetwork");
     let proxy = proxy_line(config.sources.youtube.proxy.as_ref(), |name| {
@@ -48,6 +84,169 @@ pub async fn run(
     });
     println!("  proxy   {proxy}");
     check(&config, query, full).await
+}
+
+/// Exit codes from this one up are systemd's own, the check did not run.
+const SYSTEMD_EXIT_CODES: i32 = 200;
+
+/// The same check once more, as the bot's user through systemd, with the secrets the
+/// service gets, also encrypted ones. Only root can ask systemd to.
+struct Again<'a> {
+    config: &'a Path,
+    log_level: Option<LogLevel>,
+    query: &'a str,
+    full: bool,
+}
+
+/// How the check run again ended, see `Again::ended`.
+#[derive(Debug, PartialEq)]
+enum Ended {
+    Passed,
+    /// The check failed and has told why, its exit code is passed on.
+    Failed(i32),
+    /// systemd did not run it, or it was killed.
+    NotRun,
+}
+
+impl Again<'_> {
+    /// Runs the check through systemd and ends with its exit code. The unit stops with
+    /// this process on Ctrl-C or SIGTERM, otherwise it would go on in the background.
+    async fn as_the_bot(&self) -> anyhow::Result<()> {
+        if std::env::current_exe().is_ok_and(|exe| exe != Path::new(BIN)) {
+            eprintln!("the check runs {BIN}, the bot the service starts");
+        }
+        let encrypted =
+            Path::new(SECRETS_CRED).try_exists()? && Path::new(DROP_IN_FILE).try_exists()?;
+        let unit = format!("tsmusic-yt-check-{}.service", std::process::id());
+        let mut interrupt = signal(SignalKind::interrupt())?;
+        let mut terminate = signal(SignalKind::terminate())?;
+        let mut child = match tokio::process::Command::new("systemd-run")
+            .args(self.systemd_run_args(&unit, encrypted))
+            .spawn()
+        {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => bail!(
+                "systemd-run is missing, run the check as the bot's user:\n  {}",
+                self.command(&format!("sudo -u {SERVICE} tsmusic"))
+            ),
+            child => child.context("cannot run systemd-run")?,
+        };
+        let status = tokio::select! {
+            status = child.wait() => status.context("cannot run systemd-run")?,
+            _ = interrupt.recv() => stop(&unit, 130).await,
+            _ = terminate.recv() => stop(&unit, 143).await,
+        };
+        match Self::ended(status.code()) {
+            Ended::Passed => Ok(()),
+            Ended::Failed(code) => std::process::exit(code),
+            Ended::NotRun => {
+                bail!("systemd did not run the check ({status}), see: journalctl -u {unit}")
+            }
+        }
+    }
+
+    fn ended(code: Option<i32>) -> Ended {
+        match code {
+            Some(0) => Ended::Passed,
+            Some(code) if (1..SYSTEMD_EXIT_CODES).contains(&code) => Ended::Failed(code),
+            _ => Ended::NotRun,
+        }
+    }
+
+    /// `--pipe` hands over the terminal, `--collect` leaves no failed unit behind. The
+    /// sandbox of the service that decides which files the bot reaches comes along.
+    fn systemd_run_args(&self, unit: &str, encrypted: bool) -> Vec<OsString> {
+        let mut args: Vec<OsString> = ["--pipe", "--wait", "--quiet", "--collect", "--unit"]
+            .map(OsString::from)
+            .into();
+        args.push(unit.into());
+        let mut properties = vec![
+            format!("User={SERVICE}"),
+            "ProtectHome=yes".to_owned(),
+            "PrivateTmp=yes".to_owned(),
+        ];
+        if encrypted {
+            properties.push(format!(
+                "LoadCredentialEncrypted={CREDENTIAL_NAME}:{SECRETS_CRED}"
+            ));
+        }
+        for property in properties {
+            args.push("-p".into());
+            args.push(property.into());
+        }
+        args.push(BIN.into());
+        // systemd expands `$NAME` in the command line, `$$` is a plain `$`.
+        args.extend(self.yt_check_args().iter().map(|arg| dollars_doubled(arg)));
+        args
+    }
+
+    /// The command to run the check by hand, `program` being how to start tsmusic.
+    fn command(&self, program: &str) -> String {
+        let mut args = self.yt_check_args();
+        if self.config == Path::new(DEFAULT_FILE) {
+            args.drain(..2);
+        }
+        let mut command = program.to_owned();
+        for arg in &args {
+            command.push(' ');
+            command.push_str(&shell_word(&arg.to_string_lossy()));
+        }
+        command
+    }
+
+    /// The query comes after `--`, so one that starts with `-` is not taken for an option.
+    fn yt_check_args(&self) -> Vec<OsString> {
+        let mut args = vec!["--config".into(), self.config.into()];
+        if let Some(level) = self.log_level
+            && let Some(name) = level.to_possible_value()
+        {
+            args.push("--log-level".into());
+            args.push(name.get_name().into());
+        }
+        args.push("yt-check".into());
+        if self.full {
+            args.push("--full".into());
+        }
+        args.push("--".into());
+        args.push(self.query.into());
+        args
+    }
+}
+
+/// Stops the unit of the check and ends this process with `code`.
+async fn stop(unit: &str, code: i32) -> ! {
+    // 5: the unit is already gone.
+    let stopped = tokio::process::Command::new("systemctl")
+        .args(["stop", unit])
+        .status()
+        .await;
+    if !stopped.is_ok_and(|status| matches!(status.code(), Some(0 | 5))) {
+        eprintln!("could not stop the check, stop it with: systemctl stop {unit}");
+    }
+    std::process::exit(code)
+}
+
+fn dollars_doubled(arg: &OsStr) -> OsString {
+    let mut doubled = Vec::with_capacity(arg.len());
+    for &byte in arg.as_bytes() {
+        if byte == b'$' {
+            doubled.push(b'$');
+        }
+        doubled.push(byte);
+    }
+    OsString::from_vec(doubled)
+}
+
+/// `text` as it is when the shell takes it as one word, otherwise quoted.
+fn shell_word(text: &str) -> String {
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._:=@%+-".contains(c));
+    if plain {
+        text.to_owned()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 /// What `yt-dlp` goes through. Without a proxy in `secrets.toml` it still takes one from
@@ -243,10 +442,138 @@ fn read(decoder: &mut Decoder, start: Instant, limit: Option<Duration>) -> anyho
 
 #[cfg(test)]
 mod tests {
+    use std::{ffi::OsString, path::Path};
+
     use secrecy::SecretString;
 
-    use super::proxy_line;
-    use crate::secrets::{Proxy, Secret};
+    use clap::Parser;
+
+    use super::{Again, Ended, proxy_line};
+    use crate::{
+        cli::{Cli, Command},
+        config::LogLevel,
+        secrets::{Proxy, Secret},
+    };
+
+    fn again<'a>(config: &'a str, query: &'a str) -> Again<'a> {
+        Again {
+            config: Path::new(config),
+            log_level: None,
+            query,
+            full: false,
+        }
+    }
+
+    #[test]
+    fn as_root_the_check_runs_again_as_the_bot_with_the_credential() {
+        let mut again = again("/etc/tsmusic/config.toml", "-it's a song");
+        again.log_level = Some(LogLevel::Debug);
+        again.full = true;
+
+        let args = again.systemd_run_args("tsmusic-yt-check-7.service", true);
+
+        assert_eq!(
+            args,
+            [
+                "--pipe",
+                "--wait",
+                "--quiet",
+                "--collect",
+                "--unit",
+                "tsmusic-yt-check-7.service",
+                "-p",
+                "User=tsmusic",
+                "-p",
+                "ProtectHome=yes",
+                "-p",
+                "PrivateTmp=yes",
+                "-p",
+                "LoadCredentialEncrypted=secrets:/etc/tsmusic/secrets.cred",
+                "/usr/local/bin/tsmusic",
+                "--config",
+                "/etc/tsmusic/config.toml",
+                "--log-level",
+                "debug",
+                "yt-check",
+                "--full",
+                "--",
+                "-it's a song",
+            ]
+            .map(OsString::from)
+        );
+    }
+
+    #[test]
+    fn plain_secrets_need_no_credential() {
+        let args = again("/etc/tsmusic/config.toml", "x").systemd_run_args("unit", false);
+
+        assert!(
+            !args
+                .iter()
+                .any(|arg| arg.to_string_lossy().contains("Credential"))
+        );
+        assert!(args.contains(&OsString::from("User=tsmusic")));
+    }
+
+    #[test]
+    fn systemd_keeps_the_dollars_of_the_query() {
+        let again = again("/srv/$bot/config.toml", "$uicideboy$ ${HOME}");
+
+        let args = again.systemd_run_args("unit", false);
+
+        assert!(args.contains(&OsString::from("$$uicideboy$$ $${HOME}")));
+        assert!(args.contains(&OsString::from("/srv/$$bot/config.toml")));
+    }
+
+    #[test]
+    fn the_check_run_again_reads_its_arguments_back() {
+        let mut again = again("/etc/tsmusic/config.toml", "-it's a song");
+        again.log_level = Some(LogLevel::Debug);
+        again.full = true;
+        let args = std::iter::once(OsString::from("tsmusic")).chain(again.yt_check_args());
+
+        let cli = Cli::try_parse_from(args).unwrap();
+
+        assert_eq!(
+            cli.config_file().unwrap(),
+            Path::new("/etc/tsmusic/config.toml")
+        );
+        assert_eq!(cli.log_level, Some(LogLevel::Debug));
+        let Command::YtCheck { query, full } = cli.command else {
+            panic!("expected yt-check");
+        };
+        assert_eq!(query, ["-it's a song"]);
+        assert!(full);
+    }
+
+    #[test]
+    fn the_check_by_hand_names_only_the_options_it_was_given() {
+        let mut again = again("/etc/tsmusic/config.toml", "it's a song");
+        assert_eq!(
+            again.command("sudo tsmusic"),
+            "sudo tsmusic yt-check -- 'it'\\''s a song'"
+        );
+
+        again.config = Path::new("/srv/my bot/config.toml");
+        again.log_level = Some(LogLevel::Trace);
+        again.full = true;
+        again.query = "x";
+        assert_eq!(
+            again.command("sudo -u tsmusic tsmusic"),
+            "sudo -u tsmusic tsmusic --config '/srv/my bot/config.toml' --log-level trace \
+             yt-check --full -- x"
+        );
+    }
+
+    #[test]
+    fn only_codes_of_the_check_are_passed_on() {
+        assert_eq!(Again::ended(Some(0)), Ended::Passed);
+        assert_eq!(Again::ended(Some(1)), Ended::Failed(1));
+        assert_eq!(Again::ended(Some(2)), Ended::Failed(2));
+        assert_eq!(Again::ended(Some(243)), Ended::NotRun);
+        assert_eq!(Again::ended(Some(255)), Ended::NotRun);
+        assert_eq!(Again::ended(None), Ended::NotRun);
+    }
 
     #[test]
     fn the_proxy_line_names_an_inherited_proxy() {
