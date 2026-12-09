@@ -7,19 +7,23 @@
 
 use std::time::Duration;
 
+use futures::future::join_all;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use reqwest::Client;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use tracing::debug;
 use url::Url;
 
-use super::{ASK_TIMEOUT, BoxError, Deadline, Limit, MAX_ANSWER, MAX_TRIES, Tries, or_default};
+use super::{
+    ASK_TIMEOUT, BoxError, Candidate, Deadline, Limit, MAX_ANSWER, MAX_TRIES, Tries, number,
+    or_default, stream_format,
+};
 use crate::sources::{
     TrackRef,
     radio::{
         chain,
         net::{is_web, read_json},
-        station::Listed,
+        station::{Listed, StreamUrl},
     },
 };
 
@@ -133,6 +137,9 @@ struct Tune {
     media_type: String,
     #[serde(default, deserialize_with = "flag")]
     is_hls_advanced: bool,
+    /// In kbit/s, 0 when not known.
+    #[serde(default, deserialize_with = "number")]
+    bitrate: u32,
 }
 
 impl Tune {
@@ -158,6 +165,15 @@ struct Description {
     url: String,
 }
 
+/// The stations of `found` whose names hold every word of `phrase`, in its order.
+fn named<'a>(found: &'a Found, phrase: &'a str) -> impl Iterator<Item = &'a Entry> {
+    found
+        .groups
+        .iter()
+        .flat_map(|group| &group.entries)
+        .filter(|entry| is_station_id(&entry.guide_id) && has_every_word(&entry.title, phrase))
+}
+
 impl TuneIn<'_> {
     /// The first station whose name holds every word of `phrase` and plays. `Err` when
     /// TuneIn cannot be asked, also for the links of every station, `Ok(None)` when none
@@ -167,20 +183,8 @@ impl TuneIn<'_> {
         phrase: &str,
         tries: &mut Tries,
     ) -> Result<Option<TrackRef>, BoxError> {
-        let url = Url::parse_with_params(
-            &format!("{}/profiles", self.search),
-            [("query", phrase), ("fullTextSearch", "true")],
-        )?;
-        let found: Found = self
-            .deadline
-            .run(ASK_TIMEOUT.get(), read_json(self.client, &url, MAX_ANSWER))
-            .await?;
-        let stations = found
-            .groups
-            .iter()
-            .flat_map(|group| &group.entries)
-            .filter(|entry| is_station_id(&entry.guide_id) && has_every_word(&entry.title, phrase))
-            .take(MAX_STATIONS);
+        let found = self.find(phrase).await?;
+        let stations = named(&found, phrase).take(MAX_STATIONS);
         let start = tries.links.len();
         let limit = start + MAX_TRIES;
         let mut unanswered = None;
@@ -188,35 +192,13 @@ impl TuneIn<'_> {
             if tries.links.len() == limit {
                 return Ok(None);
             }
-            let id = [("id", station.guide_id.as_str())];
-            let (tunes, description) = tokio::join!(
-                self.ask::<Tune>("Tune.ashx", &id, ASK_TIMEOUT.get()),
-                self.ask::<Description>("Describe.ashx", &id, DESCRIBE_TIMEOUT.get()),
-            );
-            let tunes = match tunes {
-                Ok(tunes) => tunes,
+            let (tunes, homepage) = match self.describe(station).await {
+                Ok(described) => described,
                 Err(err) => {
-                    debug!(
-                        "TuneIn gave no links of the station {}: {}",
-                        station.guide_id,
-                        chain(err.as_ref())
-                    );
                     unanswered = Some(err);
                     continue;
                 }
             };
-            let homepage = description
-                .inspect_err(|err| {
-                    debug!(
-                        "TuneIn gave no description of the station {}: {}",
-                        station.guide_id,
-                        chain(err.as_ref())
-                    );
-                })
-                .ok()
-                .and_then(|description| description.into_iter().next())
-                .unwrap_or_default()
-                .url;
             let listed = Listed {
                 name: &station.title,
                 homepage: &homepage,
@@ -235,6 +217,108 @@ impl TuneIn<'_> {
             Some(err) if tries.links.len() == start => Err(err),
             _ => Ok(None),
         }
+    }
+
+    /// Up to `count` stations whose names hold every word of `phrase`, for `!search`, with
+    /// the format of their first link. They are described a few at once and their links
+    /// are not tried. `Err` when TuneIn cannot be asked, also when it found stations and
+    /// described none of them. The flag tells whether a station sends HLS, left out.
+    pub(super) async fn list(
+        &self,
+        phrase: &str,
+        count: usize,
+    ) -> Result<(Vec<(Candidate, Option<String>)>, bool), BoxError> {
+        let found = self.find(phrase).await?;
+        // Some send only HLS and are left out, so a few more are described.
+        let stations: Vec<&Entry> = named(&found, phrase)
+            .take(count.max(MAX_STATIONS))
+            .collect();
+        let mut described = Vec::with_capacity(stations.len());
+        for batch in stations.chunks(MAX_STATIONS) {
+            described.extend(join_all(batch.iter().map(|station| self.describe(station))).await);
+        }
+        let mut hls = false;
+        let mut unanswered = None;
+        let mut candidates = Vec::with_capacity(stations.len());
+        for (station, described) in stations.into_iter().zip(described) {
+            let (tunes, homepage) = match described {
+                Ok(described) => described,
+                Err(err) => {
+                    unanswered = Some(err);
+                    continue;
+                }
+            };
+            hls |= tunes.iter().any(Tune::is_hls);
+            let playable: Vec<(&Tune, Url)> = tunes
+                .iter()
+                .filter_map(|tune| tune.link().map(|link| (tune, link)))
+                .collect();
+            let Some((first, _)) = playable.first() else {
+                debug!(
+                    "TuneIn gave no link of the station {} the bot can play",
+                    station.guide_id
+                );
+                continue;
+            };
+            let about = stream_format(&first.media_type, first.bitrate);
+            let candidate = Candidate {
+                name: station.title.clone(),
+                homepage,
+                links: playable
+                    .into_iter()
+                    .map(|(_, link)| StreamUrl(link))
+                    .collect(),
+            };
+            candidates.push((candidate, about));
+        }
+        if let Some(err) = unanswered
+            && candidates.is_empty()
+        {
+            return Err(err);
+        }
+        candidates.truncate(count);
+        Ok((candidates, hls))
+    }
+
+    /// What the TuneIn search finds for `phrase`.
+    async fn find(&self, phrase: &str) -> Result<Found, BoxError> {
+        let url = Url::parse_with_params(
+            &format!("{}/profiles", self.search),
+            [("query", phrase), ("fullTextSearch", "true")],
+        )?;
+        self.deadline
+            .run(ASK_TIMEOUT.get(), read_json(self.client, &url, MAX_ANSWER))
+            .await
+    }
+
+    /// The links of a station and its homepage, empty when TuneIn does not describe it.
+    /// `Err` when TuneIn gives no links.
+    async fn describe(&self, station: &Entry) -> Result<(Vec<Tune>, String), BoxError> {
+        let id = [("id", station.guide_id.as_str())];
+        let (tunes, description) = tokio::join!(
+            self.ask::<Tune>("Tune.ashx", &id, ASK_TIMEOUT.get()),
+            self.ask::<Description>("Describe.ashx", &id, DESCRIBE_TIMEOUT.get()),
+        );
+        let tunes = tunes.inspect_err(|err| {
+            debug!(
+                "TuneIn gave no links of the station {}: {}",
+                station.guide_id,
+                chain(err.as_ref())
+            );
+        })?;
+        let homepage = description
+            .inspect_err(|err| {
+                debug!(
+                    "TuneIn gave no description of the station {}: {}",
+                    station.guide_id,
+                    chain(err.as_ref())
+                );
+            })
+            .ok()
+            .and_then(|description| description.into_iter().next())
+            .unwrap_or_default()
+            .url;
+        Ok((tunes, homepage))
     }
 
     /// The entries of `method` with `params`, as JSON, within `limit`.

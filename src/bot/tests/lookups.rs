@@ -286,8 +286,11 @@ async fn an_album_search_adds_the_album() {
 #[tokio::test]
 async fn a_panicked_lookup_is_told_and_does_not_hold_back_the_next() {
     let mut h = Harness::new();
-    h.bot
-        .start_lookup(async { panic!("a bug in a lookup") }, ReplyTo::Channel);
+    h.bot.start_lookup(
+        async { panic!("a bug in a lookup") },
+        ReplyTo::Channel,
+        None,
+    );
     assert_eq!(h.send("!play a.mp3"), None);
     h.settle().await;
     assert_eq!(h.outbox(), on_channel("the lookup failed"));

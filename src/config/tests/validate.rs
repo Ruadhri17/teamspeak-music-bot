@@ -382,3 +382,12 @@ fn every_event_names_its_own_fields() {
         assert_eq!(err.field, format!("events.{}.message", trigger.name()));
     }
 }
+
+#[test]
+fn search_results_are_at_most_ten() {
+    let mut config = Config::default();
+    config.sources.search_results = std::num::NonZeroUsize::new(10).unwrap();
+    assert!(validate(&config).is_ok());
+    config.sources.search_results = std::num::NonZeroUsize::new(11).unwrap();
+    assert_eq!(broken_field(&config), "sources.search_results");
+}

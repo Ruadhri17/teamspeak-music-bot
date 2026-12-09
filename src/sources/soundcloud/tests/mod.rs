@@ -2,6 +2,7 @@ mod drm;
 mod link;
 mod lookup;
 mod output;
+mod search;
 mod set;
 mod stream;
 

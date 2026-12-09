@@ -13,6 +13,8 @@ use super::{
 /// A page of `!queue` is one chat message, more entries would leave each title only
 /// a few characters.
 const MAX_PAGE_SIZE: usize = 30;
+/// The most results of `!search`, ten lines of titles fit in one chat message.
+const MAX_SEARCH_RESULTS: usize = 10;
 
 /// TeamSpeak refuses nicknames outside this length (in characters).
 const NICKNAME_LEN: RangeInclusive<usize> = 3..=30;
@@ -46,6 +48,11 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
         config.sources.youtube.cookies_file.as_deref(),
     )?;
 
+    ensure(
+        config.sources.search_results.get() <= MAX_SEARCH_RESULTS,
+        "sources.search_results",
+        || format!("must be at most {MAX_SEARCH_RESULTS}, the results are one chat message"),
+    )?;
     ensure(
         config.queue.show_page_size.get() <= MAX_PAGE_SIZE,
         "queue.show_page_size",

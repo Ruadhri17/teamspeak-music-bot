@@ -1,13 +1,20 @@
-use std::time::{Duration, Instant};
+use std::{
+    io,
+    num::NonZeroUsize,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use serde_json::json;
+use tracing::subscriber::DefaultGuard;
 
 use super::{Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
+
 use crate::sources::{
     Location, QueryType, SearchKind, TrackRef,
     radio::{
-        RadioError, resolve,
-        search::{Directories, search_in},
+        Candidate, RadioError, resolve,
+        search::{Directories, choices_in, pick, search_in, stream_format},
         use_real_timeouts,
     },
 };
@@ -988,4 +995,302 @@ async fn a_radio_search_finds_no_albums_or_playlists() {
             Err(RadioError::NoAlbums)
         ));
     }
+}
+
+const FIVE: NonZeroUsize = NonZeroUsize::new(5).unwrap();
+
+async fn listed(
+    tunein: &Server,
+    radio_browser: &Server,
+    count: NonZeroUsize,
+) -> Result<Vec<(Candidate, Option<String>)>, RadioError> {
+    let directories = Directories {
+        tunein_search: &tunein.url(""),
+        tunein: &tunein.url(""),
+        radio_browser: &radio_browser.url(""),
+    };
+    choices_in(&directories, "test fm", count).await
+}
+
+fn names(listed: &[(Candidate, Option<String>)]) -> Vec<(&str, Option<&str>)> {
+    listed
+        .iter()
+        .map(|(station, format)| (station.name(), format.as_deref()))
+        .collect()
+}
+
+async fn tunein_with_two_stations(stations: &Server) -> Server {
+    serve(&[
+        (
+            TUNEIN_SEARCH,
+            tunein_found(json!([
+                station("Test FM One", "s1"),
+                station("Other Radio", "s9"),
+                station("Test FM HLS", "s2"),
+                station("Test FM Two", "s3"),
+            ])),
+        ),
+        (
+            &tune("s1"),
+            opml(json!([
+                {"url": stations.url("/one"), "media_type": "mp3", "bitrate": 128},
+                {"url": stations.url("/one-low"), "media_type": "mp3", "bitrate": "32"},
+            ])),
+        ),
+        (
+            &describe("s1"),
+            opml(json!([{"url": "https://one.example/"}])),
+        ),
+        (
+            &tune("s2"),
+            opml(json!([{"url": stations.url("/hls"), "media_type": "hls"}])),
+        ),
+        (
+            &tune("s3"),
+            opml(json!([{"url": stations.url("/three"), "media_type": "aac"}])),
+        ),
+    ])
+    .await
+}
+
+#[tokio::test]
+async fn a_list_has_tunein_first_then_radio_browser_without_trying_a_link() {
+    let stations = serve(&[]).await;
+    let tunein = tunein_with_two_stations(&stations).await;
+    let entries = json!([
+        {"name": "Same FM", "url": stations.url("/one"), "codec": "MP3", "bitrate": 128},
+        {"name": "HLS FM", "url": stations.url("/hls.m3u8"), "hls": 1},
+        {"name": "Browser FM", "url": stations.url("/four"), "codec": "AAC+", "bitrate": 64},
+        {"name": "Plain FM", "url_resolved": stations.url("/five"), "codec": 5, "bitrate": -1},
+        {"name": "Odd FM", "url": stations.url("/six"), "codec": "[b]x[/b]", "bitrate": "96"},
+    ]);
+    let radio_browser = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let found = listed(&tunein, &radio_browser, FIVE).await.unwrap();
+    assert_eq!(
+        names(&found),
+        [
+            ("Test FM One", Some("MP3 128 kbit/s")),
+            ("Test FM Two", Some("AAC")),
+            ("Browser FM", Some("AAC+ 64 kbit/s")),
+            ("Plain FM", None),
+            ("Odd FM", Some("96 kbit/s")),
+        ]
+    );
+    assert!(stations.requests().is_empty());
+    assert!(!asked_about(&tunein, "s9"));
+}
+
+#[tokio::test]
+async fn a_list_asks_radio_browser_only_for_what_tunein_lacks() {
+    let stations = serve(&[]).await;
+    let tunein = tunein_with_two_stations(&stations).await;
+    let radio_browser = serve(&[]).await;
+    let two = NonZeroUsize::new(2).unwrap();
+    let found = listed(&tunein, &radio_browser, two).await.unwrap();
+    assert_eq!(found.len(), 2);
+    assert!(radio_browser.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_list_tells_why_it_is_empty() {
+    let stations = serve(&[]).await;
+    let hls_only = serve(&[
+        (
+            TUNEIN_SEARCH,
+            tunein_found(json!([station("Test FM HLS", "s2")])),
+        ),
+        (
+            &tune("s2"),
+            opml(json!([{"url": stations.url("/hls"), "media_type": "hls"}])),
+        ),
+    ])
+    .await;
+    let empty = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
+    assert!(matches!(
+        listed(&hls_only, &empty, FIVE).await,
+        Err(RadioError::Hls)
+    ));
+    let nothing = serve(&[(TUNEIN_SEARCH, tunein_found(json!([])))]).await;
+    assert!(matches!(
+        listed(&nothing, &empty, FIVE).await,
+        Err(RadioError::NoStation)
+    ));
+    let broken = serve(&[]).await;
+    assert!(matches!(
+        listed(&broken, &broken, FIVE).await,
+        Err(RadioError::Search(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_pick_plays_the_first_link_that_answers_with_the_listed_name() {
+    let stations = serve(&[("/one-low", reply(STREAM, b"").stalling())]).await;
+    let tunein = tunein_with_two_stations(&stations).await;
+    let radio_browser = serve(&[]).await;
+    let found = listed(&tunein, &radio_browser, NonZeroUsize::MIN)
+        .await
+        .unwrap();
+    let track = pick(&found[0].0).await.unwrap();
+    assert_eq!(track.title, "Test FM One");
+    assert_eq!(page(&track).as_deref(), Some("https://one.example/"));
+    assert_eq!(targets(&stations), ["/one", "/one-low"]);
+}
+
+#[tokio::test]
+async fn a_pick_that_does_not_play_tells_why() {
+    let stations = serve(&[]).await;
+    let tunein = tunein_with_two_stations(&stations).await;
+    let radio_browser = serve(&[]).await;
+    let found = listed(&tunein, &radio_browser, NonZeroUsize::MIN)
+        .await
+        .unwrap();
+    let Err(RadioError::PickedNotPlaying(last)) = pick(&found[0].0).await else {
+        panic!("the pick played");
+    };
+    assert!(matches!(*last, RadioError::Status(404)));
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Logs {
+    fn capture() -> (Self, DefaultGuard) {
+        let logs = Self::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        (logs, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+#[tokio::test]
+async fn a_list_warns_when_tunein_describes_no_station() {
+    let (logs, _guard) = Logs::capture();
+    let tunein = serve(&[(
+        TUNEIN_SEARCH,
+        tunein_found(json!([station("Test FM One", "s1")])),
+    )])
+    .await;
+    let empty = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
+    assert!(matches!(
+        listed(&tunein, &empty, FIVE).await,
+        Err(RadioError::NoStation)
+    ));
+    assert!(
+        logs.text().contains("the TuneIn search failed"),
+        "{}",
+        logs.text()
+    );
+}
+
+#[test]
+fn a_format_shows_only_what_is_known_and_safe() {
+    assert_eq!(stream_format("mp3", 128).as_deref(), Some("MP3 128 kbit/s"));
+    assert_eq!(stream_format(" aac+ ", 0).as_deref(), Some("AAC+"));
+    assert_eq!(stream_format("", 64).as_deref(), Some("64 kbit/s"));
+    assert_eq!(stream_format("", 0), None);
+    assert_eq!(stream_format("[url=x]y", 0), None);
+    assert_eq!(
+        stream_format("averylongcodecname", 96).as_deref(),
+        Some("96 kbit/s")
+    );
+}
+
+#[tokio::test]
+async fn a_list_keeps_tunein_when_radio_browser_fails() {
+    let stations = serve(&[]).await;
+    let tunein = tunein_with_two_stations(&stations).await;
+    let radio_browser = serve(&[]).await;
+    let found = listed(&tunein, &radio_browser, FIVE).await.unwrap();
+    assert_eq!(
+        names(&found),
+        [
+            ("Test FM One", Some("MP3 128 kbit/s")),
+            ("Test FM Two", Some("AAC"))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_station_tunein_gives_no_links_of_leaves_the_others() {
+    let stations = serve(&[]).await;
+    let tunein = serve(&[
+        (
+            TUNEIN_SEARCH,
+            tunein_found(json!([
+                station("Test FM Gone", "s4"),
+                station("Test FM One", "s1"),
+            ])),
+        ),
+        (
+            &tune("s1"),
+            opml(json!([{"url": stations.url("/one"), "media_type": "mp3", "bitrate": 128}])),
+        ),
+    ])
+    .await;
+    let empty = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
+    let found = listed(&tunein, &empty, FIVE).await.unwrap();
+    assert_eq!(names(&found), [("Test FM One", Some("MP3 128 kbit/s"))]);
+}
+
+#[tokio::test]
+async fn a_long_list_describes_every_station_with_its_own_links() {
+    let stations = serve(&[]).await;
+    let numbers = 1..=7_u32;
+    let found = json!(
+        numbers
+            .clone()
+            .map(|n| station(&format!("Test FM {n}"), &format!("s{n}")))
+            .collect::<Vec<_>>()
+    );
+    let tunes: Vec<String> = numbers.clone().map(|n| tune(&format!("s{n}"))).collect();
+    let mut routes = vec![(TUNEIN_SEARCH, tunein_found(found))];
+    for (n, path) in numbers.clone().zip(&tunes) {
+        let link = stations.url(&format!("/{n}"));
+        routes.push((
+            path.as_str(),
+            opml(json!([{"url": link, "media_type": "mp3", "bitrate": n * 10}])),
+        ));
+    }
+    let tunein = serve(&routes).await;
+    let empty = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
+    let ten = NonZeroUsize::new(10).unwrap();
+    let found = listed(&tunein, &empty, ten).await.unwrap();
+    let expected: Vec<(String, Option<String>)> = numbers
+        .map(|n| (format!("Test FM {n}"), Some(format!("MP3 {n}0 kbit/s"))))
+        .collect();
+    let listed: Vec<(String, Option<String>)> = names(&found)
+        .into_iter()
+        .map(|(name, format)| (name.to_owned(), format.map(str::to_owned)))
+        .collect();
+    assert_eq!(listed, expected);
+}
+
+#[tokio::test]
+async fn a_list_of_only_hls_from_radio_browser_says_so() {
+    let stations = serve(&[]).await;
+    let nothing = serve(&[(TUNEIN_SEARCH, tunein_found(json!([])))]).await;
+    let entries = json!([{"name": "HLS FM", "url": stations.url("/hls.m3u8"), "hls": 1}]);
+    let radio_browser = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    assert!(matches!(
+        listed(&nothing, &radio_browser, FIVE).await,
+        Err(RadioError::Hls)
+    ));
 }

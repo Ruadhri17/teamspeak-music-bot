@@ -803,10 +803,17 @@ fn author(state: &data::Connection, config: &PermissionsConfig, invoker: &Invoke
         .unwrap_or_default();
     Author {
         id: invoker.id.0,
+        uid: sender_uid(invoker),
         name: invoker.name.clone(),
         role: permissions::role(config, &groups),
         in_bot_channel: in_bot_channel(client.map(|client| client.channel), bot_channel),
     }
+}
+
+/// The identity of the client that sent a message, as TeamSpeak shows it, `None` when the
+/// server did not send it.
+fn sender_uid(invoker: &Invoker) -> Option<String> {
+    invoker.uid.as_deref().map(ToString::to_string)
 }
 
 /// An author the bot cannot see, or a bot not in a channel yet, is not in its channel.

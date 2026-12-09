@@ -5,11 +5,11 @@ use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
-use super::{BoxError, MAX_ANSWER, or_default};
+use super::{BoxError, Candidate, MAX_ANSWER, number, or_default, stream_format, text};
 use crate::sources::radio::{
     RadioError,
     net::{is_web, read_json},
-    station::Listed,
+    station::{Listed, StreamUrl},
 };
 
 /// Stations Radio Browser is asked for, the most played first.
@@ -33,6 +33,11 @@ pub(super) struct Listing {
     /// 1 for HLS, which the bot cannot play yet.
     #[serde(default, deserialize_with = "or_default")]
     pub(super) hls: u8,
+    #[serde(default, deserialize_with = "text")]
+    codec: String,
+    /// In kbit/s, 0 when not known.
+    #[serde(default, deserialize_with = "number")]
+    bitrate: u32,
 }
 
 impl Listing {
@@ -43,6 +48,20 @@ impl Listing {
             .into_iter()
             .filter(|_| self.hls == 0)
             .filter_map(move |link| web(link))
+    }
+
+    /// The station for `!search`, `None` without a link to try.
+    pub(super) fn candidate(&self) -> Option<(Candidate, Option<String>)> {
+        let links: Vec<StreamUrl> = self.streams().map(StreamUrl).collect();
+        if links.is_empty() {
+            return None;
+        }
+        let candidate = Candidate {
+            name: self.name.clone(),
+            homepage: self.homepage.clone(),
+            links,
+        };
+        Some((candidate, stream_format(&self.codec, self.bitrate)))
     }
 
     pub(super) fn listed(&self) -> Listed<'_> {

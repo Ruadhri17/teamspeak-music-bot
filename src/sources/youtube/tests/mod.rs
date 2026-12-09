@@ -4,6 +4,7 @@ mod live;
 mod lookup;
 mod output;
 mod proxy;
+mod search;
 mod stream;
 
 use std::{io::Read, num::NonZeroUsize, path::Path, time::Duration};

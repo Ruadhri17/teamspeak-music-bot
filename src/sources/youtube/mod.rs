@@ -20,10 +20,10 @@ use tracing::warn;
 use super::yt_dlp::{LOOKUP, RunError, YtDlp};
 use crate::{
     config::YoutubeConfig,
-    sources::{Found, QueryType, SearchKind, cookies::CookieCopy},
+    sources::{Choice, Found, QueryType, SearchKind, cookies::CookieCopy},
 };
 use link::{InvalidId, LinkError, YoutubeLink, parse_link};
-use output::{Live, parse};
+use output::{Live, parse, parse_choices};
 use search::{ListSearch, search_list};
 
 pub use link::{HOSTS, VideoId};
@@ -78,6 +78,36 @@ pub async fn resolve(
     }
 }
 
+/// The first `count` videos a search for `phrase` finds, for `!search`. One quick run,
+/// retried with the `yt-dlp` defaults like `resolve`.
+pub async fn search(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<Choice>, YoutubeError> {
+    let target = format!("ytsearch{count}:{phrase}");
+    let search = async |clients| {
+        let json = lookup(yt_dlp, config, &target, None, clients).await?;
+        parse_choices(&json, live(config))
+    };
+    match search(Clients::Preferred).await {
+        Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
+            warn!("yt-dlp search failed with the preferred clients, retrying with its defaults");
+            search(Clients::Default).await
+        }
+        result => result,
+    }
+}
+
+/// Whether live streams may be found: not through a proxy ffmpeg cannot use.
+fn live(config: &YoutubeConfig) -> Live {
+    match &config.proxy {
+        Some(proxy) if !proxy.reaches_ffmpeg() => Live::Refused,
+        _ => Live::Allowed,
+    }
+}
+
 /// One lookup with the given clients, no retry. For `yt-check`, which tests each path on its own.
 /// An album or a playlist phrase takes two `yt-dlp` runs: the search, then the list it found.
 pub async fn resolve_with(
@@ -104,11 +134,7 @@ pub async fn resolve_with(
         }
     };
     let json = lookup(yt_dlp, config, &target, limit, clients).await?;
-    let live = match &config.proxy {
-        Some(proxy) if !proxy.reaches_ffmpeg() => Live::Refused,
-        _ => Live::Allowed,
-    };
-    let mut found = parse(&json, live)?;
+    let mut found = parse(&json, live(config))?;
     // Only a list has a limit, and it keeps its playlist even with one video.
     if limit.is_none() {
         found.playlist = None;

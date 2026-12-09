@@ -350,6 +350,8 @@ pub struct SourcesConfig {
     /// How many `!play` lookups run at the same time, the rest wait their turn.
     /// Each one is a `yt-dlp` process, so this bounds the memory a burst of commands takes.
     pub max_parallel_lookups: NonZeroUsize,
+    /// How many results `!search` lists, all in one chat message.
+    pub search_results: NonZeroUsize,
     pub tidal: TidalConfig,
     pub youtube: YoutubeConfig,
     pub local: LocalConfig,
@@ -361,6 +363,7 @@ impl Default for SourcesConfig {
             default: SourceKind::default(),
             max_playlist_len: const { NonZeroUsize::new(500).unwrap() },
             max_parallel_lookups: const { NonZeroUsize::new(2).unwrap() },
+            search_results: const { NonZeroUsize::new(5).unwrap() },
             tidal: TidalConfig::default(),
             youtube: YoutubeConfig::default(),
             local: LocalConfig::default(),

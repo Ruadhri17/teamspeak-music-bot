@@ -17,15 +17,17 @@ use crate::{
 
 pub type CommandResult = Result<Command, CommandError>;
 
-const COMMANDS: [&str; 12] = [
-    "!play", "!pause", "!resume", "!next", "!skip", "!current", "!queue", "!volume", "!summon",
-    "!ping", "!config", "!help",
+const COMMANDS: [&str; 14] = [
+    "!play", "!search", "!pick", "!pause", "!resume", "!next", "!skip", "!current", "!queue",
+    "!volume", "!summon", "!ping", "!config", "!help",
 ];
 
 const QUEUE_COMMANDS: &str = "!queue [page]|remove|jump|clear|help";
 const CONFIG_COMMANDS: &str = "!config list|get|set|reload|help";
 
 const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
+const SEARCH_USAGE: &str = "!search [--source <name>] <phrase>";
+const PICK_USAGE: &str = "!pick <number>";
 const VOLUME_USAGE: &str = "!volume [0-100]";
 const SHOW_USAGE: &str = "!queue [page]";
 const REMOVE_USAGE: &str = "!queue remove <number>|<from>..<to>|last|<name>";
@@ -40,6 +42,8 @@ const SET_USAGE: &str = "!config set <section.key> <value>";
 const GENERAL_HELP: &str = "\
 Available commands:
 !play <link> | [--track|--album|--playlist] [--source <name>] <phrase> - add to the queue, see !play --help
+!search [--source <name>] <phrase> - list songs or radio stations to choose from
+!pick <number> - add one from your last !search to the queue
 !pause - pause what is playing
 !resume - continue playing
 !next|!skip - skip to the next in the queue
@@ -88,6 +92,14 @@ pub enum Command {
         /// Always the default for a link, it carries its own type.
         kind: SearchKind,
     },
+    /// `!search [--source <name>] <phrase>`.
+    Search {
+        phrase: String,
+        /// `None` means `sources.default`.
+        source: Option<SourceKind>,
+    },
+    /// `!pick <number>`, counted from 1 as shown by `!search`.
+    Pick { number: NonZeroUsize },
     /// `!pause`.
     Pause,
     /// `!resume`.
@@ -139,6 +151,8 @@ impl Command {
         let (first, rest) = words.split_first()?;
         let result = match *first {
             "!play" => parse_play(rest),
+            "!search" => parse_search(rest),
+            "!pick" => parse_pick(rest),
             "!pause" => bare(rest, Command::Pause, "!pause"),
             "!resume" => bare(rest, Command::Resume, "!resume"),
             "!next" | "!skip" => bare(rest, Command::Next, "!next|!skip"),
@@ -255,6 +269,48 @@ fn parse_play(mut words: &[&str]) -> CommandResult {
             source,
             kind: kind.unwrap_or_default(),
         }),
+    }
+}
+
+/// Only `--source`, before the phrase. A link is refused, it plays with `!play`.
+fn parse_search(mut words: &[&str]) -> CommandResult {
+    let mut source = None;
+    loop {
+        match words {
+            ["--source", name, tail @ ..] => {
+                let parsed = source_kind(name)
+                    .ok_or_else(|| CommandError::UnknownSource(name.to_string()))?;
+                if source.replace(parsed).is_some() {
+                    return Err(CommandError::RepeatedFlag("--source"));
+                }
+                words = tail;
+            }
+            ["--source"] => return Err(CommandError::MissingValue("--source")),
+            // Songs are what it finds anyway, the flag is accepted as `!play` accepts it.
+            ["--track", tail @ ..] => words = tail,
+            ["--album" | "--playlist", ..] => return Err(CommandError::SearchKind),
+            [flag, ..] if flag.starts_with("--") => return Err(CommandError::Usage(SEARCH_USAGE)),
+            _ => break,
+        }
+    }
+    let text = words.join(" ");
+    let phrase = strip_bbcode(&text).trim();
+    if phrase.is_empty() {
+        return Err(CommandError::Usage(SEARCH_USAGE));
+    }
+    match parse_query(phrase) {
+        QueryType::Link(_) => Err(CommandError::SearchLink),
+        QueryType::Phrase(phrase) => Ok(Command::Search { phrase, source }),
+    }
+}
+
+/// One number as `!search` shows it, `2`, `#2` or `2.`.
+fn parse_pick(words: &[&str]) -> CommandResult {
+    match words {
+        [position] if looks_like_number(position) => Ok(Command::Pick {
+            number: number(position)?,
+        }),
+        _ => Err(CommandError::Usage(PICK_USAGE)),
     }
 }
 

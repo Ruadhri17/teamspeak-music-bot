@@ -99,8 +99,10 @@ fn parse(text: &str) -> Command {
     Command::parse(text).unwrap().unwrap()
 }
 
-const CHANNEL_COMMANDS: [&str; 10] = [
+const CHANNEL_COMMANDS: [&str; 12] = [
     "!play abba",
+    "!search abba",
+    "!pick 1",
     "!pause",
     "!resume",
     "!next",
