@@ -122,7 +122,8 @@ impl Secrets {
         }
     }
 
-    fn parse(text: &str, path: &Path) -> Result<Self, SecretsError> {
+    /// `text` as the secrets of `path`, which only names the file in the error.
+    pub fn parse(text: &str, path: &Path) -> Result<Self, SecretsError> {
         toml::from_str(text).map_err(|err| {
             let line = file::error_line(text, &err);
             // Only our own messages are shown, other `toml` messages may quote the value.

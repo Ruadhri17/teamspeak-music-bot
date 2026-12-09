@@ -3,6 +3,8 @@
 
 use std::{cmp::Ordering, fmt};
 
+use secrecy::{ExposeSecret, SecretString};
+
 /// The bot binary.
 pub const BIN: &str = "/usr/local/bin/tsmusic";
 /// `yt-dlp` and `deno` from GitHub. Before `/usr/bin` in `PATH`, so it wins over an old
@@ -12,6 +14,8 @@ pub const TOOLS_DIR: &str = "/usr/local/bin";
 pub const CONFIG_DIR: &str = "/etc/tsmusic";
 pub const CONFIG_FILE: &str = crate::config::DEFAULT_FILE;
 pub const SECRETS_FILE: &str = "/etc/tsmusic/secrets.toml";
+/// Written as `SECRETS_FILE` when there is none.
+pub const SECRETS_TEMPLATE: &str = include_str!("../../../secrets.example.toml");
 /// What the bot writes itself: the identity. Also its home, for the caches of yt-dlp and deno.
 pub const STATE_DIR: &str = "/var/lib/tsmusic";
 pub const UNIT_FILE: &str = "/etc/systemd/system/tsmusic.service";
@@ -368,14 +372,107 @@ pub fn preselected(installed: &[(Tool, Option<String>)], update: bool) -> Vec<To
 
 /// The config template with the state in `/var/lib/tsmusic`. The secrets file is relative
 /// to the config, so it is `/etc/tsmusic/secrets.toml` already.
-pub fn config_file(template: &str) -> String {
-    let from = "state_dir = \"state\"";
-    assert_eq!(
-        template.matches(from).count(),
-        1,
-        "the template sets state_dir once"
+pub fn config_file(template: &str, server: Option<&Server>) -> String {
+    let mut text = replace_line(
+        template,
+        "state_dir = \"state\"",
+        &format!("state_dir = \"{STATE_DIR}\""),
     );
-    template.replace(from, &format!("state_dir = \"{STATE_DIR}\""))
+    if let Some(server) = server {
+        text = replace_line(
+            &text,
+            "address = \"localhost\"",
+            &format!("address = {}", toml_string(&server.address)),
+        );
+        text = replace_line(
+            &text,
+            "nickname = \"MusicBot\"",
+            &format!("nickname = {}", toml_string(&server.nickname)),
+        );
+        if let Some(channel) = &server.home_channel {
+            let value = match channel.parse::<u64>() {
+                Ok(id) => id.to_string(),
+                Err(_) => toml_string(channel),
+            };
+            text = replace_line(
+                &text,
+                "# home_channel = 22",
+                &format!("home_channel = {value}"),
+            );
+        }
+    }
+    text
+}
+
+/// The secrets template with the passwords given on the first setup.
+pub fn secrets_file(template: &str, passwords: &Passwords) -> String {
+    let mut text = template.to_owned();
+    for (key, password) in [
+        ("server_password", &passwords.server),
+        ("channel_password", &passwords.channel),
+    ] {
+        if let Some(password) = password {
+            text = replace_line(
+                &text,
+                &format!("# {key} = \"\""),
+                &format!("{key} = {}", toml_string(password.expose_secret())),
+            );
+        }
+    }
+    text
+}
+
+/// What the admin answers on the first setup, written into the new config.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Server {
+    pub address: String,
+    pub nickname: String,
+    /// An ID or a name, `None` for the default channel of the server.
+    pub home_channel: Option<String>,
+}
+
+/// The passwords of the first setup, `None` when left empty.
+#[derive(Debug, Default)]
+pub struct Passwords {
+    pub server: Option<SecretString>,
+    pub channel: Option<SecretString>,
+}
+
+/// `text` with the start `from` of one line replaced by `to`, the rest of the line kept.
+/// Only the start of a line counts, so an answer already in the text that contains `from`
+/// is left alone. A template without exactly one such line is a bug.
+fn replace_line(text: &str, from: &str, to: &str) -> String {
+    assert_eq!(
+        text.lines().filter(|line| line.starts_with(from)).count(),
+        1,
+        "the template has one line starting with {from}"
+    );
+    text.split_inclusive('\n')
+        .map(|line| match line.strip_prefix(from) {
+            Some(rest) => format!("{to}{rest}"),
+            None => line.to_owned(),
+        })
+        .collect()
+}
+
+/// `value` as a TOML string, quoted and escaped.
+fn toml_string(value: &str) -> String {
+    toml_edit::Value::from(value).to_string()
+}
+
+/// Where setup put the bot, shown at the end.
+pub fn locations(service: bool) -> String {
+    let mut lines = vec![
+        format!("config     {CONFIG_FILE}"),
+        format!("secrets    {SECRETS_FILE}"),
+        format!("state      {STATE_DIR}"),
+        format!("binary     {BIN}"),
+        format!("user       {SERVICE}"),
+    ];
+    if service {
+        lines.push(format!("unit       {UNIT_FILE}"));
+    }
+    lines.join("\n")
 }
 
 /// The systemd unit. Restarts after a kick, gives up when every start fails (a ban).

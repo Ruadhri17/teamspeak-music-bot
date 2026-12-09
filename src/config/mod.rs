@@ -3,7 +3,7 @@
 //! - `model`: sections, fields and defaults
 //! - `values`: value types with built-in limits
 //! - `duration`: durations written as text, `"1h 30m"`
-//! - `location`: `ConfigLocation`, init, load and save of the file on disk
+//! - `location`: `ConfigLocation`, load and save of the file on disk
 //! - `validate`: value ranges and other rules serde cannot check
 //! - `keys`: every key and when a change of it applies, reloading, `get` and `list`
 //! - `error`: `ConfigError` for the whole module
