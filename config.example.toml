@@ -23,7 +23,7 @@ identity_file = "identity.toml"     # [restart] relative to paths.state_dir
 # home_channel = 22                 # [live]
 
 [audio]
-bitrate = 96                        # [live] Opus kb/s, range 32-192
+bitrate = 96                        # [live] Opus kb/s, range 32-192. Also chooses the quality of an HLS radio
 complexity = 10                     # [live] 0-10
 start_buffer = "3s"                 # [restart] gathered before the bot starts speaking, also after the buffer ran dry. A shorter sound starts once it is all in
 max_buffer = "15s"                  # [restart] upper limit of the frame buffer, at most 60s. The next song opens this long before the end of the current one: opening a YouTube song takes about 10s, a shorter buffer leaves a gap
