@@ -99,8 +99,8 @@ pub struct Download {
     pub zipped: bool,
 }
 
-/// Where the releases of the bot are.
-pub const REPO: &str = "Ruadhri17/teamspeak-music-bot";
+/// Where the releases of the bot are: `repository` in Cargo.toml, a GitHub URL.
+const REPO_URL: &str = env!("CARGO_PKG_REPOSITORY");
 
 /// The tag of the one pre-release CI replaces with every push to main: the newest build of
 /// main, never `releases/latest`. Not `main`, a tag named like the branch makes git refs
@@ -109,12 +109,12 @@ pub const MAIN_BUILD_TAG: &str = "main-build";
 
 /// The version of the build of main, a file of its release, read before the download.
 pub fn main_build_version_url() -> String {
-    format!("https://github.com/{REPO}/releases/download/{MAIN_BUILD_TAG}/VERSION")
+    format!("{REPO_URL}/releases/download/{MAIN_BUILD_TAG}/VERSION")
 }
 
 /// Redirects to the page of the latest release, `.../releases/tag/<tag>`.
 pub fn latest_release_url() -> String {
-    format!("https://github.com/{REPO}/releases/latest")
+    format!("{REPO_URL}/releases/latest")
 }
 
 /// The tag at the end of the URL `latest_release_url` redirects to.
@@ -138,7 +138,7 @@ fn is_tag(tag: &str) -> bool {
 /// The binary of the release `tag` for `std::env::consts::ARCH`, with the sums of the release.
 pub fn bot_download(tag: &str, arch: &str) -> Option<Download> {
     let file = format!("tsmusic-{}", deno_target(arch)?);
-    let base = format!("https://github.com/{REPO}/releases/download/{tag}");
+    let base = format!("{REPO_URL}/releases/download/{tag}");
     Some(Download {
         url: format!("{base}/{file}"),
         sums_url: format!("{base}/SHA256SUMS"),
