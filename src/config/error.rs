@@ -11,11 +11,20 @@ pub enum ConfigError {
         source: std::io::Error,
     },
 
-    #[error("config file not found: {path}, create it with `tsmusic init`")]
+    #[error("config file not found: {path}, `sudo tsmusic setup` creates {default}", default = super::DEFAULT_FILE)]
     NotFound { path: PathBuf },
 
     #[error("{path} already exists, use --force to overwrite it")]
     AlreadyExists { path: PathBuf },
+
+    /// The config belongs to root and the bot's group, another user running a command by
+    /// hand gets this.
+    #[error(
+        "cannot read {path}, permission denied: run the command as the bot's user, \
+         `sudo -u {user} tsmusic ...`, or check the owner and the mode of the file",
+        user = crate::cli::setup::SERVICE
+    )]
+    NoAccess { path: PathBuf },
 
     #[error("cannot read {path}")]
     Read {

@@ -18,7 +18,7 @@ mod validate;
 mod values;
 
 pub use error::{ConfigError, ConfigResult};
-pub use location::{ConfigLocation, TEMPLATE};
+pub use location::{ConfigLocation, DEFAULT_FILE, TEMPLATE};
 pub use model::*;
 pub use values::{Bitrate, Complexity, Volume};
 

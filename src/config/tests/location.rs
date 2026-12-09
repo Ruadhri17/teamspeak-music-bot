@@ -153,7 +153,8 @@ fn load_missing_file() {
         "{err:?}"
     );
     assert!(
-        err.to_string().contains("tsmusic init"),
+        err.to_string()
+            .contains("`sudo tsmusic setup` creates /etc/tsmusic/config.toml"),
         "hint missing: {err}"
     );
 }
@@ -164,6 +165,20 @@ fn load_unreadable_file() {
     fs::create_dir(location.file_path()).unwrap();
     let err = location.load().unwrap_err();
     assert!(matches!(err, ConfigError::Read { .. }), "{err:?}");
+}
+
+#[test]
+fn a_config_without_access_says_how_to_run_the_command() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let (_dir, location) = setup_with("");
+    fs::set_permissions(location.file_path(), fs::Permissions::from_mode(0o000)).unwrap();
+
+    let err = location.load().unwrap_err();
+
+    assert!(matches!(err, ConfigError::NoAccess { .. }), "{err:?}");
+    assert!(err.to_string().contains("sudo -u tsmusic tsmusic"), "{err}");
 }
 
 #[test]

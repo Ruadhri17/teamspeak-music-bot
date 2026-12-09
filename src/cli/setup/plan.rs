@@ -10,7 +10,7 @@ pub const BIN: &str = "/usr/local/bin/tsmusic";
 pub const TOOLS_DIR: &str = "/usr/local/bin";
 /// What the admin writes: the config and the secrets.
 pub const CONFIG_DIR: &str = "/etc/tsmusic";
-pub const CONFIG_FILE: &str = "/etc/tsmusic/config.toml";
+pub const CONFIG_FILE: &str = crate::config::DEFAULT_FILE;
 pub const SECRETS_FILE: &str = "/etc/tsmusic/secrets.toml";
 /// What the bot writes itself: the identity. Also its home, for the caches of yt-dlp and deno.
 pub const STATE_DIR: &str = "/var/lib/tsmusic";

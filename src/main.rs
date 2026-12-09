@@ -42,7 +42,7 @@ use tracing::{info, warn};
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let location = ConfigLocation::new(cli.config)?;
+    let location = ConfigLocation::new(cli.config_file()?)?;
 
     match cli.command {
         Command::Init { force } => cli::init(&location, force),

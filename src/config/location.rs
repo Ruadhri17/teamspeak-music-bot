@@ -35,6 +35,9 @@ pub enum SetError {
     Config(#[from] ConfigError),
 }
 
+/// The config file without `--config`, where `tsmusic setup` puts it.
+pub const DEFAULT_FILE: &str = "/etc/tsmusic/config.toml";
+
 /// Commented template written by `tsmusic init`. Path is relative to this source file.
 pub const TEMPLATE: &str = include_str!("../../config.example.toml");
 
@@ -167,6 +170,9 @@ impl ConfigLocation {
     fn read(&self) -> ConfigResult<String> {
         fs::read_to_string(&self.file_path).map_err(|source| match source.kind() {
             io::ErrorKind::NotFound => ConfigError::NotFound {
+                path: self.file_path.clone(),
+            },
+            io::ErrorKind::PermissionDenied => ConfigError::NoAccess {
                 path: self.file_path.clone(),
             },
             _ => ConfigError::Read {
