@@ -51,6 +51,8 @@ Commands from other channels are rejected with a short message. `!help`, `!ping`
 | `!play --album <search phrase>` | Searches for an album and adds all its tracks |
 | `!play --playlist <search phrase>` | Searches public playlists and adds all tracks of the first result |
 | `!play --source <source> <search phrase>` | Searches the given source instead of the default one |
+| `!search [--source <source>] <search phrase>` | Lists a few results of a search to choose from |
+| `!pick <number>` | Adds the result with that number from your last `!search` |
 | `!pause` | Pauses what is playing; the queue is kept |
 | `!resume` | Resumes the paused song, or starts the next one in the queue |
 | `!next` / `!skip` | Skips to the next song in the queue |
@@ -177,6 +179,33 @@ After adding:
 - If the queue fills up in the middle of a playlist, the bot adds what fits and tells you how many songs that was.
 - If a track is unavailable, the bot says so and moves on to the next one. Several tracks that fail at once for the same reason, like a music directory that is gone, are told in one message: `could not play 12 songs: <reason>`.
 - The queue has no length limit by default (the bot administrator may set one). When the queue is full, `!play` is refused right away.
+
+### `!search` and `!pick`
+
+```text
+!search [--source <source>] <search phrase>
+!pick <number>
+```
+
+Examples:
+
+```text
+!search get lucky
+!search --source soundcloud get lucky
+!search --source radio jazz
+!pick 2
+```
+
+`!search` shows a numbered list of results instead of adding the first one like `!play`, so you can choose. YouTube, SoundCloud and radio stations can be searched, with the default source when `--source` is not given. Other sources are refused (`!search looks only on YouTube, on SoundCloud and for radio stations`). Each song shows who uploaded it and how long it is, e.g. `1. Get Lucky (Daft Punk, 4:09)`, and each station the format of its stream, e.g. `1. Jazz Radio (MP3 128 kbit/s)`. A live stream has no length.
+
+- `!search` lists 5 results by default (the bot administrator may change it, at most 10). It finds songs and radio stations only, so `--track` changes nothing, and `--album` or `--playlist` are refused: add an album or a playlist with `!play`. A link is refused too, add it with `!play`.
+- `!search` only lists what the service found, it does not check that each result plays. `!pick <number>` looks the result up like a link given to `!play`, so a song the bot cannot play (unavailable, age-restricted, only a SoundCloud preview, ...) is refused then. A station plays the first of its links that answers, or gives `this radio station does not play now`. Songs keep the order of the commands, like after `!play`.
+- The results belong to the person who searched, everyone has their own. They are forgotten when a picked song reaches the queue, when you search again and after 5 minutes. A result that cannot be added (unavailable, or the queue is full) does not end the list, so you can pick another one.
+- One `!pick` from a list at a time: another one while it is being added gives `your last pick is still being added`. `!pick` while your `!search` still runs gives `your search is still running, pick when its results come`.
+- A new `!search` while your previous one still runs stops the previous one. The results come where you sent the command: on the channel, or in a private message to you.
+- `!queue clear` stops a `!pick` that is still being added, the list stays.
+- The bot keeps the results by the identity of your TeamSpeak client. In the rare case the server does not tell the bot who you are, `!search` is refused.
+- `!pick` without a search gives `no search results, use !search first`, a number past the list gives `no result 7, the search found 5`.
 
 ### `!pause`
 
