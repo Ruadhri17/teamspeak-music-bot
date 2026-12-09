@@ -35,7 +35,6 @@ What the bot does today:
 
 Planned:
 
-- More sources: Spotify, and Tidal once official API access is available.
 - Secrets encrypted with systemd credentials.
 
 ## Quick install
