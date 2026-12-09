@@ -1,12 +1,15 @@
 use std::{
     io,
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
 use serde_json::json;
-use tracing::subscriber::DefaultGuard;
+use tracing::{
+    Dispatch,
+    subscriber::{DefaultGuard, NoSubscriber},
+};
 
 use super::{Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
 
@@ -1166,6 +1169,8 @@ impl io::Write for Logs {
 
 impl Logs {
     fn capture() -> (Self, DefaultGuard) {
+        static NOT_THE_ONLY_DISPATCH: OnceLock<Dispatch> = OnceLock::new();
+        NOT_THE_ONLY_DISPATCH.get_or_init(|| Dispatch::new(NoSubscriber::default()));
         let logs = Self::default();
         let writer = logs.clone();
         let subscriber = tracing_subscriber::fmt()
