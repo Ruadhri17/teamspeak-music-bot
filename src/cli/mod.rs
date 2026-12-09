@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::config::{ConfigLocation, LogLevel};
+use crate::config::{ConfigLocation, DEFAULT_FILE, LogLevel};
 
 /// The version of this build. A build of main gets `TSMUSIC_BUILD_VERSION` from CI, e.g.
 /// `0.4.1-main.214+g1a2b3c4`, any other build has the version in Cargo.toml.
@@ -26,9 +26,9 @@ pub const VERSION: &str = match option_env!("TSMUSIC_BUILD_VERSION") {
 #[derive(Parser, Debug)]
 #[command(name = "tsmusic", version = VERSION, about = "TeamSpeak music bot")]
 pub struct Cli {
-    /// Path to the config file.
-    #[arg(long, short, global = true, default_value = "config.toml")]
-    pub config: PathBuf,
+    /// Path to the config file, /etc/tsmusic/config.toml when not given.
+    #[arg(long, short, global = true)]
+    pub config: Option<PathBuf>,
 
     /// Log level. Overrides `RUST_LOG` and `logging.level` from the config.
     #[arg(long, global = true, value_enum)]
@@ -71,6 +71,19 @@ pub enum Command {
     Update(setup::update::Options),
 }
 
+impl Cli {
+    /// `--config`, refused by the commands that work on the service of `tsmusic setup`.
+    pub fn config_file(&self) -> anyhow::Result<PathBuf> {
+        match (&self.command, &self.config) {
+            (Command::Setup(_) | Command::Update(_), Some(_)) => anyhow::bail!(
+                "setup and update work on {DEFAULT_FILE}, --config is for running the bot by hand"
+            ),
+            (_, Some(path)) => Ok(path.clone()),
+            (_, None) => Ok(PathBuf::from(DEFAULT_FILE)),
+        }
+    }
+}
+
 /// `tsmusic check-config`: reads and checks the config like `run`, without connecting.
 /// `tsmusic update` asks the new version this before installing it.
 pub fn check_config(location: &ConfigLocation) -> anyhow::Result<()> {
@@ -98,10 +111,25 @@ mod tests {
     }
 
     #[test]
-    fn config_defaults_to_current_dir() {
+    fn config_defaults_to_etc() {
         let cli = Cli::parse_from(["tsmusic", "run"]);
-        assert_eq!(cli.config, PathBuf::from("config.toml"));
+        assert_eq!(
+            cli.config_file().unwrap(),
+            PathBuf::from("/etc/tsmusic/config.toml")
+        );
         assert_eq!(cli.log_level, None);
+        let cli = Cli::parse_from(["tsmusic", "-c", "config.toml", "check-config"]);
+        assert_eq!(cli.config_file().unwrap(), PathBuf::from("config.toml"));
+    }
+
+    #[test]
+    fn setup_and_update_refuse_another_config() {
+        for command in ["setup", "update"] {
+            let cli = Cli::parse_from(["tsmusic", command, "--config", "config.toml"]);
+            let err = cli.config_file().unwrap_err().to_string();
+            assert!(err.contains("/etc/tsmusic/config.toml"), "{err}");
+            assert!(Cli::parse_from(["tsmusic", command]).config_file().is_ok());
+        }
     }
 
     #[test]
@@ -113,7 +141,7 @@ mod tests {
             "-c",
             "/etc/tsmusic/config.toml",
         ]);
-        assert_eq!(cli.config, PathBuf::from("/etc/tsmusic/config.toml"));
+        assert_eq!(cli.config, Some(PathBuf::from("/etc/tsmusic/config.toml")));
         assert!(matches!(cli.command, Command::Init { force: true }));
     }
 

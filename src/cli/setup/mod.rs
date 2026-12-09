@@ -15,6 +15,8 @@ mod plan;
 mod system;
 pub mod update;
 
+pub use plan::SERVICE;
+
 use std::{
     fmt::Display,
     io::{self, IsTerminal},
