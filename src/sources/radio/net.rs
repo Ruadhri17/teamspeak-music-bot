@@ -49,9 +49,10 @@ const USER_AGENT: &str = concat!("tsmusic/", env!("CARGO_PKG_VERSION"));
 #[cfg(test)]
 pub(crate) static TEST_PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
 
-/// Whether the bot may connect to `ip` on `port`, see `reachable`.
+/// Whether the bot may connect to `ip` on `port`, see `reachable`. The own addresses
+/// are looked up only for a public `ip`, the lookup blocks for a moment on some hosts.
 fn allowed(ip: IpAddr, port: u16) -> bool {
-    reachable(ip, &own_addresses()) || test_server(ip, port)
+    test_server(ip, port) || (is_public(ip) && reachable(ip, &own_addresses()))
 }
 
 #[cfg(not(test))]
@@ -178,8 +179,15 @@ impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         let host = name.as_str().to_owned();
         Box::pin(async move {
-            let found = tokio::net::lookup_host((host.as_str(), 0)).await?;
-            let addrs: Addrs = Box::new(public_only(found, &own_addresses())?.into_iter());
+            let found: Vec<SocketAddr> =
+                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            // Like `allowed`, only a public address needs them.
+            let own = if found.iter().any(|addr| is_public(addr.ip())) {
+                own_addresses()
+            } else {
+                Vec::new()
+            };
+            let addrs: Addrs = Box::new(public_only(found, &own)?.into_iter());
             Ok(addrs)
         })
     }
