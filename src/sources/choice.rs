@@ -37,9 +37,7 @@ const NOT_SEARCHABLE: &str = "!search looks only on YouTube, on SoundCloud and f
 pub fn cannot_search(source: SourceKind) -> Option<&'static str> {
     match source {
         SourceKind::Youtube | SourceKind::Soundcloud | SourceKind::Radio => None,
-        SourceKind::Tidal | SourceKind::Spotify | SourceKind::Twitch | SourceKind::Local => {
-            Some(NOT_SEARCHABLE)
-        }
+        SourceKind::Twitch | SourceKind::Local => Some(NOT_SEARCHABLE),
     }
 }
 
@@ -73,9 +71,7 @@ pub async fn search(
                 })
                 .collect())
         }
-        SourceKind::Tidal | SourceKind::Spotify | SourceKind::Twitch | SourceKind::Local => {
-            Err(NOT_SEARCHABLE.to_string())
-        }
+        SourceKind::Twitch | SourceKind::Local => Err(NOT_SEARCHABLE.to_string()),
     }
 }
 

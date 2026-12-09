@@ -64,9 +64,6 @@ default = "local"
 max_playlist_len = 50
 max_parallel_lookups = 3
 
-[sources.tidal]
-quality = "low"
-
 [sources.youtube]
 player_clients = []
 cookies_file = "/etc/tsmusic/youtube-cookies.txt"

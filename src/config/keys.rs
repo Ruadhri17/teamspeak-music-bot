@@ -104,7 +104,6 @@ pub const KEYS: &[Key] = &[
     live("sources.max_playlist_len"),
     restart("sources.max_parallel_lookups"),
     live("sources.search_results"),
-    unused("sources.tidal.quality"),
     live("sources.youtube.player_clients"),
     live("sources.youtube.cookies_file").file_only(),
     live("sources.local.music_dir").file_only(),
