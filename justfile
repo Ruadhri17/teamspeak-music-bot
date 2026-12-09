@@ -56,9 +56,9 @@ fmt:
 test *filter:
     cargo test {{filter}}
 
-# Create config.toml in the repo root from the template
-init *args:
-    cargo run -- init -c config.toml {{args}}
+# Create config.toml in the repo root from the template, an existing one is kept
+init:
+    test -e config.toml || cp config.example.toml config.toml
 
 # Run the bot with config.toml from the repo root, e.g. `just run --log-level debug`
 run *args:

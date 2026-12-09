@@ -16,7 +16,7 @@ Setup installs ffmpeg and Python from the package manager, so the versions of yo
 curl -fsSL https://raw.githubusercontent.com/Ruadhri17/teamspeak-music-bot/main/install.sh | sh
 ```
 
-The script downloads the bot from the latest release, checks its SHA-256 sum and starts `tsmusic setup` as root (through `sudo`). Setup asks two things:
+The script downloads the bot from the latest release, checks its SHA-256 sum and starts `tsmusic setup` as root (through `sudo`). Setup asks:
 
 1. **Which programs to install or update.** Missing ones are already selected:
    - `ffmpeg`, from your package manager (apt, dnf or pacman). It decodes every track.
@@ -24,24 +24,33 @@ The script downloads the bot from the latest release, checks its SHA-256 sum and
    - `deno`, the latest release from GitHub. yt-dlp needs it to run the JavaScript of YouTube.
 
    Downloads from GitHub are checked against their published SHA-256 sums. The bot does not start without these three programs.
-2. **Whether to set up the service.** This creates:
+2. **Whether to create the config and the secrets**, on the first run, and then the address of the server, the nickname of the bot, the home channel and the passwords. Empty passwords are left out. Existing files are kept and nothing is asked about them.
+3. **Whether to run the bot as a systemd service**, when systemd runs.
+4. **Whether to encrypt the secrets**, see [Encrypted secrets](#encrypted-secrets).
 
-   | What | Where |
-   | --- | --- |
-   | User and group | `tsmusic` |
-   | Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml` (existing files are kept). The bot may write this folder, for `!config set`, after which `config.toml` belongs to `tsmusic` |
-   | The bot's own files (identity) | `/var/lib/tsmusic` |
-   | The binary | `/usr/local/bin/tsmusic` |
-   | The systemd unit | `/etc/systemd/system/tsmusic.service` |
+At the end setup lists where everything is:
 
-Then:
+| What | Where |
+| --- | --- |
+| User and group | `tsmusic` |
+| Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml`. The bot may write this folder, for `!config set`, after which `config.toml` belongs to `tsmusic`. `secrets.toml` must stay owned by `tsmusic` with mode `0600`, otherwise the bot refuses to start |
+| The bot's own files (identity) | `/var/lib/tsmusic` |
+| The binary | `/usr/local/bin/tsmusic` |
+| The systemd unit | `/etc/systemd/system/tsmusic.service`, with the service |
 
-1. Set the server in `/etc/tsmusic/config.toml`: `address`, `nickname`, `home_channel`.
-2. Put the server and channel passwords in `/etc/tsmusic/secrets.toml`. The file must stay owned by `tsmusic` with mode `0600`, otherwise the bot refuses to start.
-3. Start the bot and enable it at boot: `sudo systemctl enable --now tsmusic`
-4. Follow the log: `journalctl -u tsmusic -f`
+Then start the bot and enable it at boot with `sudo systemctl enable --now tsmusic`, and follow the log with `journalctl -u tsmusic -f`. Without the service the bot runs in the foreground with `sudo -u tsmusic tsmusic run`.
+
+Every command reads `/etc/tsmusic/config.toml` unless `--config` names another file. `setup`, `update` and `secrets edit` work only with `/etc/tsmusic`.
 
 Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!config reload`, or change one setting with `!config set`, which saves it to the file. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
+
+### Encrypted secrets
+
+With the service, where systemd is 250 or newer, setup offers to encrypt the secrets with systemd credentials. They move to `/etc/tsmusic/secrets.cred`, which only root and the service can read. On a machine with a TPM the key stays in it, not tied to the state of Secure Boot, so an update of the firmware does not lock the secrets out. Without a TPM, systemd keeps the key in `/var/lib/systemd/credential.secret` on the same disk: a copy of `/etc` alone no longer shows the passwords, but root or a copy of the whole disk still can.
+
+Change them with `sudo tsmusic secrets edit`: it opens them in an editor, checks them and restarts the service. Running setup again asks whether to keep them encrypted. Without systemd, keep the plain `secrets.toml`.
+
+Keep a copy of the passwords and the proxy elsewhere: the secrets cannot be decrypted on another machine, nor after the TPM or `credential.secret` is lost. To start again then, remove `/etc/tsmusic/secrets.cred` and `/etc/systemd/system/tsmusic.service.d/secrets.conf` and run setup, which asks for the passwords.
 
 ## Options
 
@@ -49,10 +58,10 @@ Options of `install.sh` go to `tsmusic setup`, for example `curl ... | sh -s -- 
 
 | Option | What it does |
 | --- | --- |
-| `--yes` | Takes the defaults without asking: installs what is missing and sets up the service. |
+| `--yes` | Takes the defaults without asking: installs what is missing, creates the config and the secrets from the templates, sets up the service and leaves the encryption as it is. |
 | `--update` | Downloads yt-dlp and deno again, updates ffmpeg with the package manager and restarts a running service. With the script it also installs the latest bot, see [Updating](#updating). |
 | `--dry-run` | Changes nothing, only shows the commands setup would run. |
-| `--tools-only` | Installs the programs and skips the service, e.g. when you run the bot yourself. |
+| `--tools-only` | Installs only the programs, e.g. on a machine for development. |
 
 `TSMUSIC_VERSION=v0.2.0` before `sh` installs a release other than the latest. `TSMUSIC_CHANNEL=main` installs the newest build of the main branch instead, see [Builds of main](#builds-of-main).
 
@@ -74,7 +83,7 @@ Versions before 0.3.0 have no `tsmusic update`. Update them once with the instal
 
 The install script and `tsmusic setup` check an existing `/etc/tsmusic/config.toml` the same way before they change anything. A config the new version refuses stops them with the line or the setting to fix, and the running bot is left as it is.
 
-To check the config by hand after editing it: `tsmusic --config /etc/tsmusic/config.toml check-config`.
+To check the config by hand after editing it: `tsmusic check-config`.
 
 ### Builds of main
 

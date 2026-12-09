@@ -31,11 +31,7 @@ What the bot does today:
 - **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !play?`) and ignores words that are not close to any of its commands.
 - **Settings from the chat:** admins list, read and change the configuration with `!config` in a private message, or reload the file after editing it. Most settings apply at once, without a restart.
 - **Checked configuration:** a misspelled key or a wrong value stops the start with the line of the mistake. Passwords live in a separate file that the bot refuses to read when others can read it.
-- **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno and sets the bot up as a hardened systemd service. `tsmusic update` moves it to a new release after checking the config with the new version.
-
-Planned:
-
-- Secrets encrypted with systemd credentials.
+- **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno, creates the config with the server and the passwords it asks for, and sets the bot up as a hardened systemd service, optionally with the secrets encrypted by systemd. `tsmusic update` moves it to a new release after checking the config with the new version.
 
 ## Quick install
 
@@ -43,13 +39,13 @@ Planned:
 curl -fsSL https://raw.githubusercontent.com/Ruadhri17/teamspeak-music-bot/main/install.sh | sh
 ```
 
-The script downloads the latest release, checks its SHA-256 sum and starts `tsmusic setup`, which asks what to install and whether to set up the service. Then set the server in `/etc/tsmusic/config.toml`, the passwords in `/etc/tsmusic/secrets.toml`, and start the bot with `sudo systemctl enable --now tsmusic`. The details and the options are in [docs/install.md](docs/install.md).
+The script downloads the latest release, checks its SHA-256 sum and starts `tsmusic setup`, which asks what to install, creates `/etc/tsmusic/config.toml` and `/etc/tsmusic/secrets.toml` with the server and the passwords, and sets up the service. Then start the bot with `sudo systemctl enable --now tsmusic`. The details and the options are in [docs/install.md](docs/install.md).
 
 | | |
 | --- | --- |
 | **System** | Linux on x86_64 or aarch64, glibc 2.35 or newer |
 | **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them: ffmpeg and Python from apt, dnf or pacman, so the system's packages must be new enough, yt-dlp and deno from their GitHub releases |
-| **Service** | systemd. Without it the bot runs in the foreground with `tsmusic --config <file> run` |
+| **Service** | systemd, optionally with the secrets encrypted by systemd credentials (systemd 250 or newer). Without it the bot runs in the foreground with `sudo -u tsmusic tsmusic run` |
 | **TeamSpeak server** | TeamSpeak 3, people may use TeamSpeak 3 or 6 clients. The bot's server group needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
 | **Sources** | YouTube, SoundCloud, Twitch, internet radio and local files |
 
