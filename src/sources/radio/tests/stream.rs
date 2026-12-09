@@ -12,7 +12,10 @@ use super::{
 };
 use crate::{
     process::Stopper,
-    sources::radio::{NowPlaying, RadioError, station::station},
+    sources::radio::{
+        NowPlaying, RadioError,
+        station::{Delivery, station},
+    },
 };
 
 async fn opened(server: &Server, path: &str, stop: &Stopper) -> (Box<dyn Read + Send>, NowPlaying) {
@@ -79,6 +82,7 @@ async fn an_old_shoutcast_head_that_never_ends_times_out() {
     .await;
     let track = station(
         Url::parse(&server.url("/;")).unwrap(),
+        Delivery::Stream,
         &HeaderMap::new(),
         None,
     )
@@ -259,6 +263,7 @@ async fn a_station_that_now_sends_a_playlist_is_not_played() {
     .await;
     let track = station(
         Url::parse(&server.url("/live")).unwrap(),
+        Delivery::Stream,
         &HeaderMap::new(),
         None,
     )

@@ -1,13 +1,17 @@
-//! What a link leads to: a stream, a file or a `.pls` or `.m3u` playlist of streams.
+//! What a link leads to: a stream, a file, a `.pls` or `.m3u` playlist of streams, or
+//! an HLS playlist (`.m3u8`), see `hls`.
 
-use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap};
+use reqwest::{
+    Client,
+    header::{CONTENT_LENGTH, CONTENT_TYPE, HeaderMap},
+};
 use tracing::debug;
 use url::Url;
 
 use super::{
-    RadioError, chain,
+    Bitrate, RadioError, chain, hls,
     net::{Answer, client, get, is_web},
-    station::{Listed, decode, station},
+    station::{Delivery, Listed, decode, station},
 };
 use crate::sources::TrackRef;
 
@@ -88,12 +92,7 @@ pub(super) fn playlist_entries(
             })
             .map(|(_, value)| value.trim())
             .collect(),
-        Format::M3u => {
-            if lines.clone().any(|line| line.starts_with("#EXT-X-")) {
-                return Err(RadioError::Hls);
-            }
-            lines.filter(|line| !line.starts_with('#')).collect()
-        }
+        Format::M3u => lines.filter(|line| !line.starts_with('#')).collect(),
     };
     let urls: Vec<Url> = entries
         .into_iter()
@@ -108,24 +107,26 @@ pub(super) fn playlist_entries(
     }
 }
 
-/// The station at `url`, named after `listed` when it comes from a search.
-pub(super) async fn find(url: &Url, listed: Option<Listed<'_>>) -> Result<TrackRef, RadioError> {
+/// The station at `url`, named after `listed` when it comes from a search. `bitrate`
+/// chooses the variant of an HLS station.
+pub(super) async fn find(
+    url: &Url,
+    listed: Option<Listed<'_>>,
+    bitrate: Bitrate,
+) -> Result<TrackRef, RadioError> {
     let client = client()?;
     let mut answer = get(client, url, true).await?;
     let format = match kind(answer.url(), answer.headers())? {
-        Kind::Stream => return station(url.clone(), answer.headers(), listed),
+        Kind::Stream => return station(url.clone(), Delivery::Stream, answer.headers(), listed),
         Kind::Playlist(format) => format,
     };
-    let text = read_playlist(&mut answer).await?;
+    let text = read_playlist(&mut answer, format).await?;
+    if hls::is_hls(&text) {
+        return hls_station(client, url, &answer, &text, listed, bitrate).await;
+    }
     let mut failure = RadioError::EmptyPlaylist;
     for entry in playlist_entries(&text, format, answer.url())? {
-        let found = get(client, &entry, true).await.and_then(|answer| {
-            match kind(answer.url(), answer.headers())? {
-                Kind::Stream => station(entry.clone(), answer.headers(), listed),
-                Kind::Playlist(_) => Err(RadioError::NestedPlaylist),
-            }
-        });
-        match found {
+        match entry_station(client, &entry, listed, bitrate).await {
             Ok(track) => return Ok(track),
             Err(err) => {
                 debug!(
@@ -140,11 +141,52 @@ pub(super) async fn find(url: &Url, listed: Option<Listed<'_>>) -> Result<TrackR
     Err(failure)
 }
 
-/// Reads a playlist up to `MAX_PLAYLIST` bytes.
-async fn read_playlist(answer: &mut Answer) -> Result<String, RadioError> {
-    let body = answer
-        .body(MAX_PLAYLIST)
-        .await?
-        .ok_or(RadioError::NotStream)?;
+/// The station of one entry of a playlist: a stream, or an HLS playlist. A playlist of
+/// other playlists is not followed further.
+async fn entry_station(
+    client: &Client,
+    entry: &Url,
+    listed: Option<Listed<'_>>,
+    bitrate: Bitrate,
+) -> Result<TrackRef, RadioError> {
+    let mut answer = get(client, entry, true).await?;
+    match kind(answer.url(), answer.headers())? {
+        Kind::Stream => station(entry.clone(), Delivery::Stream, answer.headers(), listed),
+        Kind::Playlist(Format::M3u) => {
+            let text = read_playlist(&mut answer, Format::M3u).await?;
+            if hls::is_hls(&text) {
+                hls_station(client, entry, &answer, &text, listed, bitrate).await
+            } else {
+                Err(RadioError::NestedPlaylist)
+            }
+        }
+        Kind::Playlist(Format::Pls) => Err(RadioError::NestedPlaylist),
+    }
+}
+
+/// The HLS station at `url`, its playlist `text` read from `answer`. Its variant is
+/// chosen and its newest file asked for now, the link kept is `url`: the link of a
+/// variant may be valid only for a while.
+async fn hls_station(
+    client: &Client,
+    url: &Url,
+    answer: &Answer,
+    text: &str,
+    listed: Option<Listed<'_>>,
+    bitrate: Bitrate,
+) -> Result<TrackRef, RadioError> {
+    let (_, media) = hls::media(client, answer.url().clone(), text, bitrate).await?;
+    hls::check(client, &media).await?;
+    station(url.clone(), Delivery::Hls, answer.headers(), listed)
+}
+
+/// Reads a playlist, up to `MAX_PLAYLIST` bytes, or `hls::MAX_PLAYLIST` for one that may
+/// be HLS.
+async fn read_playlist(answer: &mut Answer, format: Format) -> Result<String, RadioError> {
+    let max = match format {
+        Format::Pls => MAX_PLAYLIST,
+        Format::M3u => hls::MAX_PLAYLIST,
+    };
+    let body = answer.body(max).await?.ok_or(RadioError::NotStream)?;
     Ok(decode(&body))
 }

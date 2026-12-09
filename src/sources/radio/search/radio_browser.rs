@@ -30,9 +30,6 @@ pub(super) struct Listing {
     url_resolved: String,
     #[serde(default, deserialize_with = "or_default")]
     homepage: String,
-    /// 1 for HLS, which the bot cannot play yet.
-    #[serde(default, deserialize_with = "or_default")]
-    pub(super) hls: u8,
     #[serde(default, deserialize_with = "text")]
     codec: String,
     /// In kbit/s, 0 when not known.
@@ -41,13 +38,11 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    /// The links to try, the one the station was added with first. None for HLS.
+    /// The links to try, the one the station was added with first.
     pub(super) fn streams(&self) -> impl Iterator<Item = Url> {
-        let web = |link: &str| Url::parse(link).ok().filter(is_web);
         [&self.url, &self.url_resolved]
             .into_iter()
-            .filter(|_| self.hls == 0)
-            .filter_map(move |link| web(link))
+            .filter_map(|link| Url::parse(link).ok().filter(is_web))
     }
 
     /// The station for `!search`, `None` without a link to try.

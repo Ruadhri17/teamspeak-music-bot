@@ -32,10 +32,20 @@ impl fmt::Debug for StreamUrl {
     }
 }
 
+/// How the audio of a station comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Delivery {
+    /// One answer that never ends, Icecast or Shoutcast.
+    Stream,
+    /// Short files listed by a playlist that the station renews, see `hls`.
+    Hls,
+}
+
 /// A station in the queue: where its stream is, and the page it gives for itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Station {
     pub(super) stream: StreamUrl,
+    pub(super) delivery: Delivery,
     /// The homepage a directory lists or the station gives (`icy-url`), never the
     /// stream. At most `MAX_PAGE` bytes, without brackets or spaces, so safe in a chat
     /// link.
@@ -60,6 +70,7 @@ pub(super) struct Listed<'a> {
 /// station gives (`icy-name`), or its host without either. Its page the same way.
 pub(super) fn station(
     stream: Url,
+    delivery: Delivery,
     headers: &HeaderMap,
     listed: Option<Listed<'_>>,
 ) -> Result<TrackRef, RadioError> {
@@ -74,7 +85,11 @@ pub(super) fn station(
         .and_then(|listed| homepage(listed.homepage, &stream))
         .or_else(|| header("icy-url").and_then(|page| homepage(&page, &stream)));
     Ok(TrackRef {
-        location: Location::Radio(Station { stream, page }),
+        location: Location::Radio(Station {
+            stream,
+            delivery,
+            page,
+        }),
         title,
         artist: None,
         duration: None,
