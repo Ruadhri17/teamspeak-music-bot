@@ -199,6 +199,25 @@ fn only_versions_parse() {
 }
 
 #[test]
+fn the_releases_are_on_github() {
+    let repo = REPO_URL
+        .strip_prefix("https://github.com/")
+        .unwrap_or_else(|| panic!("{REPO_URL}"));
+    let parts: Vec<&str> = repo.split('/').collect();
+    assert!(
+        parts.len() == 2 && parts.iter().all(|part| !part.is_empty()) && !repo.ends_with(".git"),
+        "{REPO_URL}"
+    );
+}
+
+#[test]
+fn install_sh_downloads_from_the_same_repository() {
+    let install = include_str!("../../../../install.sh");
+    let repo = REPO_URL.trim_start_matches("https://github.com/");
+    assert!(install.contains(&format!("repo=\"{repo}\"")), "{REPO_URL}");
+}
+
+#[test]
 fn the_tag_comes_from_the_release_page() {
     assert_eq!(
         tag_from_release_url(
