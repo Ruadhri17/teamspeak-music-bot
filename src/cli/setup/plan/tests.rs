@@ -1,6 +1,11 @@
+use std::path::Path;
+
+use secrecy::{ExposeSecret, SecretString};
+
 use crate::{
     cli::setup::plan::*,
-    config::{Config, TEMPLATE},
+    config::{ChannelRef, Config, ConfigLocation, TEMPLATE},
+    secrets::{Secret, Secrets},
 };
 
 #[test]
@@ -107,13 +112,109 @@ fn hash_is_found_by_the_exact_file_name() {
 
 #[test]
 fn config_keeps_the_state_in_var_lib() {
-    let text = config_file(TEMPLATE);
+    let text = config_file(TEMPLATE, None);
     let config: Config = toml::from_str(&text).unwrap();
     assert_eq!(config.paths.state_dir, std::path::Path::new(STATE_DIR));
     assert_eq!(
         config.paths.secrets_file,
         std::path::Path::new("secrets.toml")
     );
+}
+
+fn server(home_channel: Option<&str>) -> Server {
+    Server {
+        address: "ts.example.com:9988".to_owned(),
+        nickname: "DJ \"Quote\" \\ Bot".to_owned(),
+        home_channel: home_channel.map(str::to_owned),
+    }
+}
+
+fn load(text: &str) -> Config {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    std::fs::write(&path, text).unwrap();
+    ConfigLocation::new(path).unwrap().load().unwrap()
+}
+
+#[test]
+fn the_answers_go_into_the_config() {
+    let config = load(&config_file(TEMPLATE, Some(&server(Some("Music/Lounge")))));
+    assert_eq!(config.teamspeak.address, "ts.example.com:9988");
+    assert_eq!(config.teamspeak.nickname, "DJ \"Quote\" \\ Bot");
+    assert_eq!(
+        config.teamspeak.home_channel,
+        Some(ChannelRef::Name("Music/Lounge".to_owned()))
+    );
+    assert_eq!(config.paths.state_dir, std::path::Path::new(STATE_DIR));
+}
+
+#[test]
+fn answers_that_look_like_the_template_change_only_their_own_line() {
+    let server = Server {
+        address: "x # home_channel = 22".to_owned(),
+        nickname: "nickname = \"MusicBot\"".to_owned(),
+        home_channel: Some("5".to_owned()),
+    };
+    let config = load(&config_file(TEMPLATE, Some(&server)));
+    assert_eq!(config.teamspeak.address, "x # home_channel = 22");
+    assert_eq!(config.teamspeak.nickname, "nickname = \"MusicBot\"");
+    assert_eq!(config.teamspeak.home_channel, Some(ChannelRef::Id(5)));
+    let passwords = Passwords {
+        server: Some(SecretString::from("# channel_password = \"\"")),
+        channel: Some(SecretString::from("lobby")),
+    };
+    let text = secrets_file(SECRETS_TEMPLATE, &passwords);
+    let secrets = Secrets::parse(&text, Path::new(SECRETS_FILE)).unwrap();
+    let password = |secret: Option<Secret>| secret.unwrap().expose_secret().to_owned();
+    assert_eq!(
+        password(secrets.teamspeak.server_password),
+        "# channel_password = \"\""
+    );
+    assert_eq!(password(secrets.teamspeak.channel_password), "lobby");
+}
+
+#[test]
+fn a_home_channel_of_digits_is_an_id() {
+    let config = load(&config_file(TEMPLATE, Some(&server(Some("22")))));
+    assert_eq!(config.teamspeak.home_channel, Some(ChannelRef::Id(22)));
+}
+
+#[test]
+fn without_a_home_channel_the_line_stays_a_comment() {
+    let text = config_file(TEMPLATE, Some(&server(None)));
+    assert!(text.contains("\n# home_channel = 22"));
+    assert_eq!(load(&text).teamspeak.home_channel, None);
+}
+
+#[test]
+fn the_passwords_go_into_the_secrets() {
+    let passwords = Passwords {
+        server: Some(SecretString::from("p\"a\\ss")),
+        channel: Some(SecretString::from("lobby")),
+    };
+    let text = secrets_file(SECRETS_TEMPLATE, &passwords);
+    let secrets = Secrets::parse(&text, Path::new(SECRETS_FILE)).unwrap();
+    let password = |secret: Option<Secret>| secret.unwrap().expose_secret().to_owned();
+    assert_eq!(password(secrets.teamspeak.server_password), "p\"a\\ss");
+    assert_eq!(password(secrets.teamspeak.channel_password), "lobby");
+}
+
+#[test]
+fn without_passwords_the_secrets_are_the_template() {
+    assert_eq!(
+        secrets_file(SECRETS_TEMPLATE, &Passwords::default()),
+        SECRETS_TEMPLATE
+    );
+    let passwords = Passwords {
+        server: Some(SecretString::from("x")),
+        channel: None,
+    };
+    let secrets = Secrets::parse(
+        &secrets_file(SECRETS_TEMPLATE, &passwords),
+        Path::new(SECRETS_FILE),
+    )
+    .unwrap();
+    assert!(secrets.teamspeak.channel_password.is_none());
 }
 
 #[test]

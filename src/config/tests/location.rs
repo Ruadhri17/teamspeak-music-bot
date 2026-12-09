@@ -72,55 +72,8 @@ fn new_rejects_empty_path() {
 }
 
 #[test]
-fn init_writes_template() {
-    let (_dir, location) = setup();
-    location.init(false).unwrap();
-    assert_eq!(read(&location), TEMPLATE);
-}
-
-#[test]
-fn init_refuses_to_overwrite_existing_file() {
-    let (_dir, location) = setup_with("# my config");
-    let err = location.init(false).unwrap_err();
-    assert!(matches!(err, ConfigError::AlreadyExists { .. }), "{err:?}");
-    assert_eq!(
-        read(&location),
-        "# my config",
-        "existing file must not change"
-    );
-}
-
-#[test]
-fn init_force_overwrites_existing_file() {
-    let (_dir, location) = setup_with("# my config");
-    location.init(true).unwrap();
-    assert_eq!(read(&location), TEMPLATE);
-}
-
-#[test]
-fn init_force_creates_missing_file() {
-    let (_dir, location) = setup();
-    location.init(true).unwrap();
-    assert_eq!(read(&location), TEMPLATE);
-}
-
-#[test]
-fn init_fails_when_directory_is_missing() {
-    let dir = tempfile::tempdir().unwrap();
-    let location = ConfigLocation::new(dir.path().join("missing/config.toml")).unwrap();
-    for force in [false, true] {
-        let err = location.init(force).unwrap_err();
-        assert!(
-            matches!(err, ConfigError::Write { .. }),
-            "force = {force}: {err:?}"
-        );
-    }
-}
-
-#[test]
-fn load_after_init_gives_defaults() {
-    let (dir, location) = setup();
-    location.init(false).unwrap();
+fn the_template_gives_defaults() {
+    let (dir, location) = setup_with(TEMPLATE);
     assert_eq!(location.load().unwrap(), resolved_default(dir.path()));
 }
 

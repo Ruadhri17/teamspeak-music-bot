@@ -1,4 +1,4 @@
-//! Entry point: CLI (`init`, `run`, `yt-check`, `check-config`, `setup`, `update`), loading
+//! Entry point: CLI (`run`, `yt-check`, `check-config`, `setup`, `update`), loading
 //! config and secrets, starting the two tasks (the TeamSpeak client and the bot) and wiring
 //! them with channels.
 
@@ -45,7 +45,6 @@ async fn main() -> anyhow::Result<()> {
     let location = ConfigLocation::new(cli.config_file()?)?;
 
     match cli.command {
-        Command::Init { force } => cli::init(&location, force),
         Command::Run => run(&location, cli.log_level).await,
         Command::CheckConfig => cli::check_config(&location),
         Command::YtCheck { query, full } => {

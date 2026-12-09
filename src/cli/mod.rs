@@ -1,7 +1,7 @@
 //! Command line interface: the arguments and the commands that only run in a terminal.
 //! Doc comments on fields become the `--help` text.
 //!
-//! - `mod.rs`: `Cli`, `Command` and `init`
+//! - `mod.rs`: `Cli`, `Command` and `check-config`
 //! - `yt_check`: `tsmusic yt-check`
 //! - `setup`: `tsmusic setup`, installing the bot as a service, and `tsmusic update`
 //!
@@ -40,13 +40,6 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Create config template.
-    Init {
-        /// Overwrite an existing file.
-        #[arg(long)]
-        force: bool,
-    },
-
     /// Connect to the server and start the bot.
     Run,
 
@@ -64,7 +57,8 @@ pub enum Command {
         full: bool,
     },
 
-    /// Install the programs the bot needs and set it up as a systemd service. Run as root.
+    /// Install the bot, the programs it needs and its files, optionally as a systemd service.
+    /// Run as root.
     Setup(setup::Options),
 
     /// Update the service to the latest release, with its programs. Run as root.
@@ -89,13 +83,6 @@ impl Cli {
 pub fn check_config(location: &ConfigLocation) -> anyhow::Result<()> {
     location.load()?;
     println!("{} is valid", location.file_path().display());
-    Ok(())
-}
-
-/// `tsmusic init`: writes the config template.
-pub fn init(location: &ConfigLocation, force: bool) -> anyhow::Result<()> {
-    location.init(force)?;
-    println!("config file created at: {}", location.file_path().display());
     Ok(())
 }
 
@@ -134,15 +121,9 @@ mod tests {
 
     #[test]
     fn global_flags_work_after_subcommand() {
-        let cli = Cli::parse_from([
-            "tsmusic",
-            "init",
-            "--force",
-            "-c",
-            "/etc/tsmusic/config.toml",
-        ]);
-        assert_eq!(cli.config, Some(PathBuf::from("/etc/tsmusic/config.toml")));
-        assert!(matches!(cli.command, Command::Init { force: true }));
+        let cli = Cli::parse_from(["tsmusic", "check-config", "-c", "/srv/bot/config.toml"]);
+        assert_eq!(cli.config, Some(PathBuf::from("/srv/bot/config.toml")));
+        assert!(matches!(cli.command, Command::CheckConfig));
     }
 
     #[test]

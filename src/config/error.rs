@@ -14,9 +14,6 @@ pub enum ConfigError {
     #[error("config file not found: {path}, `sudo tsmusic setup` creates {default}", default = super::DEFAULT_FILE)]
     NotFound { path: PathBuf },
 
-    #[error("{path} already exists, use --force to overwrite it")]
-    AlreadyExists { path: PathBuf },
-
     /// The config belongs to root and the bot's group, another user running a command by
     /// hand gets this.
     #[error(
@@ -28,13 +25,6 @@ pub enum ConfigError {
 
     #[error("cannot read {path}")]
     Read {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
-    #[error("cannot write {path}")]
-    Write {
         path: PathBuf,
         #[source]
         source: std::io::Error,

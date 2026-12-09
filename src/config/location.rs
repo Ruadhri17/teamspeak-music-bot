@@ -1,8 +1,7 @@
 //! Where the config file lives and everything that touches it on disk.
 
 use std::{
-    fs,
-    io::{self, Write},
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -38,7 +37,7 @@ pub enum SetError {
 /// The config file without `--config`, where `tsmusic setup` puts it.
 pub const DEFAULT_FILE: &str = "/etc/tsmusic/config.toml";
 
-/// Commented template written by `tsmusic init`. Path is relative to this source file.
+/// Commented template written by `tsmusic setup`. Path is relative to this source file.
 pub const TEMPLATE: &str = include_str!("../../config.example.toml");
 
 /// The config file and its directory, created from `--config`.
@@ -77,30 +76,6 @@ impl ConfigLocation {
 
     pub fn file_path(&self) -> &Path {
         &self.file_path
-    }
-
-    /// Writes `TEMPLATE` to the file. Refuses to overwrite an existing file unless `force`.
-    pub fn init(&self, force: bool) -> ConfigResult<()> {
-        let result = if force {
-            fs::write(&self.file_path, TEMPLATE)
-        } else {
-            // `create_new` fails with `AlreadyExists` if the file is there.
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&self.file_path)
-                .and_then(|mut file| file.write_all(TEMPLATE.as_bytes()))
-        };
-
-        result.map_err(|source| match source.kind() {
-            io::ErrorKind::AlreadyExists => ConfigError::AlreadyExists {
-                path: self.file_path.clone(),
-            },
-            _ => ConfigError::Write {
-                path: self.file_path.clone(),
-                source,
-            },
-        })
     }
 
     /// Reads, parses and validates the file. Resolves relative paths.
@@ -183,7 +158,7 @@ impl ConfigLocation {
     }
 
     /// Parses and validates `content`, resolves relative paths.
-    fn parse(&self, content: &str) -> ConfigResult<Config> {
+    pub fn parse(&self, content: &str) -> ConfigResult<Config> {
         let mut config: Config = toml::from_str(content).map_err(|source| ConfigError::Parse {
             path: self.file_path.clone(),
             source,
