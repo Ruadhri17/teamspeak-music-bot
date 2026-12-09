@@ -5,6 +5,8 @@ use std::{cmp::Ordering, fmt};
 
 use secrecy::{ExposeSecret, SecretString};
 
+use crate::secrets::CREDENTIAL_NAME;
+
 /// The bot binary.
 pub const BIN: &str = "/usr/local/bin/tsmusic";
 /// `yt-dlp` and `deno` from GitHub. Before `/usr/bin` in `PATH`, so it wins over an old
@@ -19,6 +21,15 @@ pub const SECRETS_TEMPLATE: &str = include_str!("../../../secrets.example.toml")
 /// What the bot writes itself: the identity. Also its home, for the caches of yt-dlp and deno.
 pub const STATE_DIR: &str = "/var/lib/tsmusic";
 pub const UNIT_FILE: &str = "/etc/systemd/system/tsmusic.service";
+/// The secrets encrypted with `systemd-creds`, which only root and the service read.
+pub const SECRETS_CRED: &str = "/etc/tsmusic/secrets.cred";
+/// A new `SECRETS_CRED` before it replaces the old one in a single rename.
+pub const SECRETS_CRED_NEW: &str = "/etc/tsmusic/secrets.cred.new";
+/// Hands `SECRETS_CRED` to the service. Apart from the unit, which setup overwrites.
+pub const DROP_IN_DIR: &str = "/etc/systemd/system/tsmusic.service.d";
+pub const DROP_IN_FILE: &str = "/etc/systemd/system/tsmusic.service.d/secrets.conf";
+/// The first systemd with `systemd-creds` and `LoadCredentialEncrypted`.
+pub const MIN_SYSTEMD_CREDS: u32 = 250;
 /// The service, the user and the group have the same name.
 pub const SERVICE: &str = "tsmusic";
 
@@ -405,7 +416,7 @@ pub fn config_file(template: &str, server: Option<&Server>) -> String {
 }
 
 /// The secrets template with the passwords given on the first setup.
-pub fn secrets_file(template: &str, passwords: &Passwords) -> String {
+pub fn secrets_file(template: &str, passwords: &Passwords) -> SecretString {
     let mut text = template.to_owned();
     for (key, password) in [
         ("server_password", &passwords.server),
@@ -419,11 +430,11 @@ pub fn secrets_file(template: &str, passwords: &Passwords) -> String {
             );
         }
     }
-    text
+    SecretString::from(text)
 }
 
 /// What the admin answers on the first setup, written into the new config.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct Server {
     pub address: String,
     pub nickname: String,
@@ -461,10 +472,14 @@ fn toml_string(value: &str) -> String {
 }
 
 /// Where setup put the bot, shown at the end.
-pub fn locations(service: bool) -> String {
+pub fn locations(service: bool, encryption: Encryption) -> String {
+    let mut secrets = encryption.secrets_location().to_owned();
+    if encryption.is_encrypted() {
+        secrets.push_str(" (encrypted, `sudo tsmusic secrets edit`)");
+    }
     let mut lines = vec![
         format!("config     {CONFIG_FILE}"),
-        format!("secrets    {SECRETS_FILE}"),
+        format!("secrets    {secrets}"),
         format!("state      {STATE_DIR}"),
         format!("binary     {BIN}"),
         format!("user       {SERVICE}"),
@@ -473,6 +488,142 @@ pub fn locations(service: bool) -> String {
         lines.push(format!("unit       {UNIT_FILE}"));
     }
     lines.join("\n")
+}
+
+/// What setup finds of the secrets before it changes anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretsFound {
+    /// Neither file, setup writes new secrets.
+    Nothing,
+    /// The service reads the plain file. A `secrets.cred` next to it without the drop-in is
+    /// left over from a run of setup that stopped half way.
+    Plain { leftover_cred: bool },
+    /// The service reads `secrets.cred`, or would once setup writes the drop-in. A plain
+    /// file next to it is not read.
+    Encrypted { ignored_plain: bool },
+}
+
+impl SecretsFound {
+    pub fn new(plain: bool, cred: bool, drop_in: bool) -> Self {
+        match (plain, cred, drop_in) {
+            (false, false, _) => Self::Nothing,
+            (true, false, _) => Self::Plain {
+                leftover_cred: false,
+            },
+            (true, true, false) => Self::Plain {
+                leftover_cred: true,
+            },
+            (plain, true, _) => Self::Encrypted {
+                ignored_plain: plain,
+            },
+        }
+    }
+}
+
+/// What happens to the encryption of the secrets with systemd credentials.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Encryption {
+    /// A plain `secrets.toml`, unchanged.
+    Plain,
+    /// Encrypted in `secrets.cred`, unchanged.
+    Kept,
+    /// Encrypted now, the plain file goes.
+    Encrypt,
+    /// Plain again, `secrets.cred` goes.
+    Decrypt,
+}
+
+impl Encryption {
+    /// Encrypted secrets can be kept or decrypted wherever `systemd-creds` runs, new ones are
+    /// offered only for the service and are off unless chosen. `--yes` changes nothing.
+    /// `ask` gets the question and its default answer.
+    pub fn choose(
+        encrypted: bool,
+        can_encrypt: bool,
+        service: bool,
+        yes: bool,
+        ask: impl FnOnce(&'static str, bool) -> std::io::Result<bool>,
+    ) -> std::io::Result<Self> {
+        Ok(match (encrypted, can_encrypt) {
+            (true, false) => Self::Kept,
+            (true, true) if yes => Self::Kept,
+            (true, true) => {
+                if ask("Keep the secrets encrypted with systemd credentials?", true)? {
+                    Self::Kept
+                } else {
+                    Self::Decrypt
+                }
+            }
+            (false, true) if service && !yes => {
+                if ask("Encrypt the secrets with systemd credentials?", false)? {
+                    Self::Encrypt
+                } else {
+                    Self::Plain
+                }
+            }
+            (false, _) => Self::Plain,
+        })
+    }
+
+    pub fn is_encrypted(self) -> bool {
+        matches!(self, Self::Kept | Self::Encrypt)
+    }
+
+    /// The service reads the secrets from another file, so a running one restarts.
+    pub fn changes_files(self) -> bool {
+        matches!(self, Self::Encrypt | Self::Decrypt)
+    }
+
+    /// Where the service reads the secrets afterwards.
+    pub fn secrets_location(self) -> &'static str {
+        if self.is_encrypted() {
+            SECRETS_CRED
+        } else {
+            SECRETS_FILE
+        }
+    }
+
+    /// The file of secrets the service no longer reads, removed at the end.
+    pub fn replaced_secrets(self, found: SecretsFound) -> Option<&'static str> {
+        match (self, found) {
+            (Self::Encrypt, SecretsFound::Plain { .. }) => Some(SECRETS_FILE),
+            (Self::Decrypt, _) => Some(SECRETS_CRED),
+            (
+                Self::Plain,
+                SecretsFound::Plain {
+                    leftover_cred: true,
+                },
+            ) => Some(SECRETS_CRED),
+            _ => None,
+        }
+    }
+}
+
+/// The drop-in that gives the service the encrypted secrets.
+pub fn drop_in_file() -> String {
+    format!(
+        "\
+# Written by `tsmusic setup`: the secrets are encrypted, `sudo tsmusic secrets edit` changes them.
+[Service]
+LoadCredentialEncrypted={CREDENTIAL_NAME}:{SECRETS_CRED}
+"
+    )
+}
+
+/// `systemd-creds --version` of a systemd that can encrypt the secrets.
+pub fn creds_supported(version_text: &str) -> bool {
+    systemd_version(version_text).is_some_and(|version| version >= MIN_SYSTEMD_CREDS)
+}
+
+/// The version in the first line of `systemd-creds --version`, `systemd 252 (252.30-1)`.
+pub fn systemd_version(text: &str) -> Option<u32> {
+    text.lines()
+        .next()?
+        .strip_prefix("systemd ")?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
 }
 
 /// The systemd unit. Restarts after a kick, gives up when every start fails (a ban).

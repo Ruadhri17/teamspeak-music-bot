@@ -1,6 +1,6 @@
-//! Entry point: CLI (`run`, `yt-check`, `check-config`, `setup`, `update`), loading
-//! config and secrets, starting the two tasks (the TeamSpeak client and the bot) and wiring
-//! them with channels.
+//! Entry point: CLI (`run`, `yt-check`, `check-config`, `setup`, `update`, `secrets edit`),
+//! loading config and secrets, starting the two tasks (the TeamSpeak client and the bot) and
+//! wiring them with channels.
 
 mod audio;
 mod bot;
@@ -52,6 +52,7 @@ async fn main() -> anyhow::Result<()> {
         }
         Command::Setup(options) => cli::setup::run(options),
         Command::Update(options) => cli::setup::update::run(options),
+        Command::Secrets(cli::SecretsCommand::Edit) => cli::setup::credentials::edit(),
     }
 }
 

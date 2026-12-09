@@ -114,11 +114,8 @@ fn hash_is_found_by_the_exact_file_name() {
 fn config_keeps_the_state_in_var_lib() {
     let text = config_file(TEMPLATE, None);
     let config: Config = toml::from_str(&text).unwrap();
-    assert_eq!(config.paths.state_dir, std::path::Path::new(STATE_DIR));
-    assert_eq!(
-        config.paths.secrets_file,
-        std::path::Path::new("secrets.toml")
-    );
+    assert_eq!(config.paths.state_dir, Path::new(STATE_DIR));
+    assert_eq!(config.paths.secrets_file, Path::new("secrets.toml"));
 }
 
 fn server(home_channel: Option<&str>) -> Server {
@@ -130,10 +127,10 @@ fn server(home_channel: Option<&str>) -> Server {
 }
 
 fn load(text: &str) -> Config {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("config.toml");
-    std::fs::write(&path, text).unwrap();
-    ConfigLocation::new(path).unwrap().load().unwrap()
+    ConfigLocation::new(CONFIG_FILE.into())
+        .unwrap()
+        .parse(text)
+        .unwrap()
 }
 
 #[test]
@@ -145,7 +142,7 @@ fn the_answers_go_into_the_config() {
         config.teamspeak.home_channel,
         Some(ChannelRef::Name("Music/Lounge".to_owned()))
     );
-    assert_eq!(config.paths.state_dir, std::path::Path::new(STATE_DIR));
+    assert_eq!(config.paths.state_dir, Path::new(STATE_DIR));
 }
 
 #[test]
@@ -164,7 +161,7 @@ fn answers_that_look_like_the_template_change_only_their_own_line() {
         channel: Some(SecretString::from("lobby")),
     };
     let text = secrets_file(SECRETS_TEMPLATE, &passwords);
-    let secrets = Secrets::parse(&text, Path::new(SECRETS_FILE)).unwrap();
+    let secrets = Secrets::parse(text.expose_secret(), Path::new(SECRETS_FILE)).unwrap();
     let password = |secret: Option<Secret>| secret.unwrap().expose_secret().to_owned();
     assert_eq!(
         password(secrets.teamspeak.server_password),
@@ -193,7 +190,7 @@ fn the_passwords_go_into_the_secrets() {
         channel: Some(SecretString::from("lobby")),
     };
     let text = secrets_file(SECRETS_TEMPLATE, &passwords);
-    let secrets = Secrets::parse(&text, Path::new(SECRETS_FILE)).unwrap();
+    let secrets = Secrets::parse(text.expose_secret(), Path::new(SECRETS_FILE)).unwrap();
     let password = |secret: Option<Secret>| secret.unwrap().expose_secret().to_owned();
     assert_eq!(password(secrets.teamspeak.server_password), "p\"a\\ss");
     assert_eq!(password(secrets.teamspeak.channel_password), "lobby");
@@ -202,7 +199,7 @@ fn the_passwords_go_into_the_secrets() {
 #[test]
 fn without_passwords_the_secrets_are_the_template() {
     assert_eq!(
-        secrets_file(SECRETS_TEMPLATE, &Passwords::default()),
+        secrets_file(SECRETS_TEMPLATE, &Passwords::default()).expose_secret(),
         SECRETS_TEMPLATE
     );
     let passwords = Passwords {
@@ -210,11 +207,252 @@ fn without_passwords_the_secrets_are_the_template() {
         channel: None,
     };
     let secrets = Secrets::parse(
-        &secrets_file(SECRETS_TEMPLATE, &passwords),
+        secrets_file(SECRETS_TEMPLATE, &passwords).expose_secret(),
         Path::new(SECRETS_FILE),
     )
     .unwrap();
     assert!(secrets.teamspeak.channel_password.is_none());
+}
+
+#[test]
+fn the_bot_finds_the_encrypted_secrets_next_to_the_plain_file() {
+    assert_eq!(
+        Path::new(SECRETS_FILE).with_extension(crate::secrets::ENCRYPTED_EXTENSION),
+        Path::new(SECRETS_CRED)
+    );
+}
+
+#[test]
+fn the_drop_in_sits_next_to_the_unit() {
+    assert_eq!(DROP_IN_DIR, format!("{UNIT_FILE}.d"));
+    assert_eq!(DROP_IN_FILE, format!("{DROP_IN_DIR}/secrets.conf"));
+    assert_eq!(SECRETS_CRED_NEW, format!("{SECRETS_CRED}.new"));
+}
+
+#[test]
+fn the_secrets_found_follow_the_drop_in() {
+    use SecretsFound::*;
+    for (plain, cred, drop_in, found) in [
+        (false, false, false, Nothing),
+        (false, false, true, Nothing),
+        (
+            true,
+            false,
+            false,
+            Plain {
+                leftover_cred: false,
+            },
+        ),
+        (
+            true,
+            false,
+            true,
+            Plain {
+                leftover_cred: false,
+            },
+        ),
+        (
+            true,
+            true,
+            false,
+            Plain {
+                leftover_cred: true,
+            },
+        ),
+        (
+            true,
+            true,
+            true,
+            Encrypted {
+                ignored_plain: true,
+            },
+        ),
+        (
+            false,
+            true,
+            true,
+            Encrypted {
+                ignored_plain: false,
+            },
+        ),
+        (
+            false,
+            true,
+            false,
+            Encrypted {
+                ignored_plain: false,
+            },
+        ),
+    ] {
+        assert_eq!(
+            SecretsFound::new(plain, cred, drop_in),
+            found,
+            "plain {plain}, cred {cred}, drop-in {drop_in}"
+        );
+    }
+}
+
+fn never_asked(_: &str, _: bool) -> std::io::Result<bool> {
+    panic!("nothing is asked here")
+}
+
+#[test]
+fn yes_keeps_the_encryption_as_it_is() {
+    for (encrypted, can_encrypt, service, chosen) in [
+        (false, false, true, Encryption::Plain),
+        (false, true, true, Encryption::Plain),
+        (true, false, true, Encryption::Kept),
+        (true, true, true, Encryption::Kept),
+        (true, true, false, Encryption::Kept),
+    ] {
+        assert_eq!(
+            Encryption::choose(encrypted, can_encrypt, service, true, never_asked).unwrap(),
+            chosen
+        );
+    }
+}
+
+#[test]
+fn nothing_is_asked_without_systemd_creds_or_a_new_service() {
+    assert_eq!(
+        Encryption::choose(false, false, true, false, never_asked).unwrap(),
+        Encryption::Plain
+    );
+    assert_eq!(
+        Encryption::choose(true, false, true, false, never_asked).unwrap(),
+        Encryption::Kept
+    );
+    assert_eq!(
+        Encryption::choose(false, true, false, false, never_asked).unwrap(),
+        Encryption::Plain
+    );
+}
+
+#[test]
+fn the_answer_chooses_the_change() {
+    for (encrypted, service, answer, chosen, default) in [
+        (true, true, true, Encryption::Kept, true),
+        (true, true, false, Encryption::Decrypt, true),
+        (true, false, false, Encryption::Decrypt, true),
+        (false, true, true, Encryption::Encrypt, false),
+        (false, true, false, Encryption::Plain, false),
+    ] {
+        let mut asked = None;
+        let result = Encryption::choose(encrypted, true, service, false, |_, initial| {
+            asked = Some(initial);
+            Ok(answer)
+        });
+        assert_eq!(result.unwrap(), chosen);
+        assert_eq!(asked, Some(default), "{chosen:?}");
+    }
+}
+
+#[test]
+fn the_removed_file_is_the_one_the_service_no_longer_reads() {
+    use SecretsFound::*;
+    let plain = Plain {
+        leftover_cred: false,
+    };
+    let leftover = Plain {
+        leftover_cred: true,
+    };
+    let encrypted = Encrypted {
+        ignored_plain: false,
+    };
+    assert_eq!(
+        Encryption::Encrypt.replaced_secrets(plain),
+        Some(SECRETS_FILE)
+    );
+    assert_eq!(
+        Encryption::Encrypt.replaced_secrets(leftover),
+        Some(SECRETS_FILE)
+    );
+    assert_eq!(Encryption::Encrypt.replaced_secrets(Nothing), None);
+    assert_eq!(
+        Encryption::Decrypt.replaced_secrets(encrypted),
+        Some(SECRETS_CRED)
+    );
+    assert_eq!(
+        Encryption::Plain.replaced_secrets(leftover),
+        Some(SECRETS_CRED)
+    );
+    assert_eq!(Encryption::Plain.replaced_secrets(plain), None);
+    assert_eq!(Encryption::Plain.replaced_secrets(Nothing), None);
+    assert_eq!(Encryption::Kept.replaced_secrets(encrypted), None);
+}
+
+#[test]
+fn setup_never_removes_where_the_secrets_end_up() {
+    use SecretsFound::*;
+    for encryption in [
+        Encryption::Plain,
+        Encryption::Kept,
+        Encryption::Encrypt,
+        Encryption::Decrypt,
+    ] {
+        for found in [
+            Nothing,
+            Plain {
+                leftover_cred: false,
+            },
+            Plain {
+                leftover_cred: true,
+            },
+            Encrypted {
+                ignored_plain: false,
+            },
+            Encrypted {
+                ignored_plain: true,
+            },
+        ] {
+            assert_ne!(
+                encryption.replaced_secrets(found),
+                Some(encryption.secrets_location()),
+                "{encryption:?} {found:?}"
+            );
+        }
+    }
+    assert!(Encryption::Kept.is_encrypted() && Encryption::Encrypt.is_encrypted());
+    assert!(!Encryption::Plain.is_encrypted() && !Encryption::Decrypt.is_encrypted());
+    assert!(Encryption::Encrypt.changes_files() && Encryption::Decrypt.changes_files());
+    assert!(!Encryption::Plain.changes_files() && !Encryption::Kept.changes_files());
+}
+
+#[test]
+fn systemd_250_is_the_first_that_encrypts() {
+    assert!(creds_supported("systemd 250 (250.4-1)"));
+    assert!(creds_supported("systemd 257 (257.13-1~deb13u1)\n+PAM"));
+    assert!(!creds_supported("systemd 249 (249.11-0ubuntu3)"));
+    assert!(!creds_supported("garbage"));
+}
+
+#[test]
+fn the_drop_in_hands_the_secrets_to_the_service() {
+    let drop_in = drop_in_file();
+    assert!(drop_in.contains("\n[Service]\n"));
+    assert!(drop_in.contains("\nLoadCredentialEncrypted=secrets:/etc/tsmusic/secrets.cred\n"));
+}
+
+#[test]
+fn the_systemd_version_is_read() {
+    assert_eq!(
+        systemd_version("systemd 252 (252.30-1~deb12u2)\n+PAM +AUDIT\n"),
+        Some(252)
+    );
+    assert_eq!(systemd_version("systemd 249 (249.11-0ubuntu3)"), Some(249));
+    assert_eq!(systemd_version("systemd-creds 252"), None);
+    assert_eq!(systemd_version(""), None);
+}
+
+#[test]
+fn the_locations_name_the_encrypted_secrets() {
+    let plain = locations(true, Encryption::Decrypt);
+    assert!(plain.contains("/etc/tsmusic/secrets.toml"));
+    assert!(plain.contains(UNIT_FILE));
+    let encrypted = locations(true, Encryption::Kept);
+    assert!(encrypted.contains("/etc/tsmusic/secrets.cred"));
+    assert!(!encrypted.contains("secrets.toml"));
+    assert!(!locations(false, Encryption::Plain).contains(UNIT_FILE));
 }
 
 #[test]

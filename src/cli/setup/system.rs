@@ -16,6 +16,11 @@ use super::plan::{self, Download, Package, PackageManager, Tool};
 /// The last lines of a failed command shown in the error.
 const OUTPUT_TAIL_LINES: usize = 15;
 
+/// In memory on systemd, so plain secrets never reach the disk.
+const RUN_DIR: &str = "/run";
+/// The private directories of plain secrets in `RUN_DIR`.
+const SECRETS_PREFIX: &str = "tsmusic-secrets-";
+
 pub struct Runner {
     dry_run: bool,
     /// The commands of a dry run since the last `take_shown`.
@@ -25,6 +30,9 @@ pub struct Runner {
     /// one with the PID, could be prepared by them in `/tmp` with links inside, and setup
     /// runs as root and executes a downloaded binary from here.
     work: Option<TempDir>,
+    /// Plain secrets before they are encrypted or after they are decrypted: like `work`,
+    /// but in `/run`, which lives in memory.
+    secret: Option<TempDir>,
 }
 
 impl Runner {
@@ -33,6 +41,7 @@ impl Runner {
             dry_run,
             shown: Vec::new(),
             work: None,
+            secret: None,
         }
     }
 
@@ -107,28 +116,47 @@ impl Runner {
     /// A path in the work directory, which is created on first use. A dry run creates
     /// nothing and shows a placeholder for the random part of the name.
     fn work_file(&mut self, name: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
-        if self.dry_run {
-            return Ok(std::env::temp_dir().join("tsmusic-setup-XXXXXX").join(name));
-        }
-        let dir = match &self.work {
-            Some(dir) => dir,
-            None => self.work.insert(work_dir()?),
-        };
-        Ok(dir.path().join(name))
+        let temp = std::env::temp_dir();
+        file_in(&mut self.work, self.dry_run, "tsmusic-setup-", &temp, name)
     }
+
+    /// A path in the directory for plain secrets, like `work_file` but in `/run`.
+    pub fn secret_file(&mut self, name: impl AsRef<Path>) -> anyhow::Result<PathBuf> {
+        let run = Path::new(RUN_DIR);
+        file_in(&mut self.secret, self.dry_run, SECRETS_PREFIX, run, name)
+    }
+}
+
+/// `name` in the private directory of `slot`, created in `parent` on first use. A dry run
+/// creates nothing and shows `XXXXXX` for the random part of the name.
+fn file_in(
+    slot: &mut Option<TempDir>,
+    dry_run: bool,
+    prefix: &str,
+    parent: &Path,
+    name: impl AsRef<Path>,
+) -> anyhow::Result<PathBuf> {
+    if dry_run {
+        return Ok(parent.join(format!("{prefix}XXXXXX")).join(name));
+    }
+    let dir = match slot {
+        Some(dir) => dir,
+        None => slot.insert(private_dir(prefix, parent)?),
+    };
+    Ok(dir.path().join(name))
 }
 
 /// Created atomically under a random name, owned by the running user with mode `0700`.
 /// `tempfile` follows the umask unless told otherwise, so the mode is set explicitly.
-fn work_dir() -> anyhow::Result<TempDir> {
+fn private_dir(prefix: &str, parent: &Path) -> anyhow::Result<TempDir> {
     tempfile::Builder::new()
-        .prefix("tsmusic-setup-")
+        .prefix(prefix)
         .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .context("cannot create a work directory in the temporary directory")
+        .tempdir_in(parent)
+        .with_context(|| format!("cannot create a private directory in {}", parent.display()))
 }
 
-fn install_file(
+pub fn install_file(
     runner: &mut Runner,
     source: &Path,
     dest: &str,
@@ -191,6 +219,88 @@ pub fn user_exists(name: &str) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// `systemd-creds` of systemd `MIN_SYSTEMD_CREDS` or newer, which can encrypt the secrets.
+pub fn can_encrypt() -> bool {
+    output(&["systemd-creds", "--version"]).is_ok_and(|text| plan::creds_supported(&text))
+}
+
+/// Whether `path` exists. A dry run without root may not see into `/etc/tsmusic` and gets
+/// `None`, a real run stops instead of guessing.
+pub fn look(path: &str, dry_run: bool) -> anyhow::Result<Option<bool>> {
+    match Path::new(path).try_exists() {
+        Ok(found) => Ok(Some(found)),
+        Err(_) if dry_run => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("cannot check whether {path} exists")),
+    }
+}
+
+/// Held while setup or `secrets edit` runs, so two of them never change the secrets at once.
+pub fn lock() -> anyhow::Result<fs::File> {
+    lock_file(Path::new(LOCK_FILE))
+}
+
+const LOCK_FILE: &str = "/run/tsmusic-setup.lock";
+
+fn lock_file(path: &Path) -> anyhow::Result<fs::File> {
+    let file = fs::File::create(path)
+        .with_context(|| format!("cannot create the lock {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(fs::TryLockError::WouldBlock) => {
+            bail!("another tsmusic setup or secrets edit is running, wait for it to finish")
+        }
+        Err(fs::TryLockError::Error(err)) => {
+            Err(err).with_context(|| format!("cannot lock {}", path.display()))
+        }
+    }
+}
+
+/// Private directories of plain secrets an earlier run left behind when it was killed. Only
+/// called under `lock`, so none of them belongs to a running setup.
+pub fn remove_stale_secrets() -> anyhow::Result<()> {
+    remove_stale_in(Path::new(RUN_DIR))
+}
+
+fn remove_stale_in(parent: &Path) -> anyhow::Result<()> {
+    for entry in
+        fs::read_dir(parent).with_context(|| format!("cannot list {}", parent.display()))?
+    {
+        let entry = entry?;
+        let stale = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(SECRETS_PREFIX)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir());
+        if stale {
+            fs::remove_dir_all(entry.path()).with_context(|| {
+                format!(
+                    "cannot remove the old plain secrets in {}",
+                    entry.path().display()
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// The text of the file `path`, refused when it is a symlink or not a regular file: the
+/// group of the bot may write `/etc/tsmusic` and could point the name at a file of root.
+pub fn read_regular(path: &Path) -> anyhow::Result<String> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+        .with_context(|| format!("cannot open {}, it must be a plain file", path.display()))?;
+    if !file.metadata()?.is_file() {
+        bail!("{} is not a plain file", path.display());
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(text)
 }
 
 pub fn service_active() -> bool {
@@ -312,6 +422,59 @@ mod tests {
         let file = runner.work_file("yt-dlp").unwrap();
         assert!(file.to_string_lossy().contains("tsmusic-setup-XXXXXX"));
         assert!(!file.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn a_second_lock_is_refused_until_the_first_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("setup.lock");
+        let first = lock_file(&path).unwrap();
+        let err = lock_file(&path).unwrap_err().to_string();
+        assert!(
+            err.contains("another tsmusic setup or secrets edit is running"),
+            "{err}"
+        );
+        drop(first);
+        lock_file(&path).unwrap();
+    }
+
+    #[test]
+    fn only_the_old_secrets_directories_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("tsmusic-secrets-AbC123")).unwrap();
+        fs::write(dir.path().join("tsmusic-secrets-AbC123/secrets.toml"), "x").unwrap();
+        fs::create_dir(dir.path().join("tsmusic-setup-XyZ")).unwrap();
+        fs::write(dir.path().join("tsmusic-secrets-file"), "not a directory").unwrap();
+        remove_stale_in(dir.path()).unwrap();
+        assert!(!dir.path().join("tsmusic-secrets-AbC123").exists());
+        assert!(dir.path().join("tsmusic-setup-XyZ").exists());
+        assert!(dir.path().join("tsmusic-secrets-file").exists());
+    }
+
+    #[test]
+    fn a_symlink_is_not_read_as_the_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("root-only");
+        fs::write(&target, "secret of root").unwrap();
+        let link = dir.path().join("secrets.toml");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(read_regular(&link).is_err());
+        assert_eq!(read_regular(&target).unwrap(), "secret of root");
+        assert!(read_regular(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_dry_run_may_not_see_a_file_a_real_run_must() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("config.toml");
+        let path = file.to_str().unwrap();
+        assert_eq!(look(path, false).unwrap(), Some(false));
+        fs::write(&file, "").unwrap();
+        assert_eq!(look(path, true).unwrap(), Some(true));
+        let inside_a_file = format!("{path}/config.toml");
+        assert_eq!(look(&inside_a_file, true).unwrap(), None);
+        let err = look(&inside_a_file, false).unwrap_err().to_string();
+        assert!(err.contains("cannot check whether"), "{err}");
     }
 
     const BINARY_SHA256: &str = "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd";

@@ -16,7 +16,7 @@ fn private_file(contents: &str) -> (TempDir, std::path::PathBuf) {
 }
 
 fn load(path: &Path) -> Result<Secrets, SecretsError> {
-    Secrets::load_from(None, path)
+    Secrets::load_from(None, false, path)
 }
 
 fn assert_no_secret(err: &SecretsError) {
@@ -30,6 +30,59 @@ fn missing_file_gives_empty_secrets() {
     let secrets = load(&dir.path().join("secrets.toml")).unwrap();
     assert!(secrets.teamspeak.server_password.is_none());
     assert!(secrets.youtube.proxy.is_none());
+}
+
+#[test]
+fn encrypted_secrets_without_the_service_are_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("secrets.cred"), "encrypted").unwrap();
+    let err = load(&dir.path().join("secrets.toml")).unwrap_err();
+    assert!(
+        matches!(&err, SecretsError::Encrypted(path) if path == &dir.path().join("secrets.cred")),
+        "{err:?}"
+    );
+    assert!(err.to_string().contains("systemctl start tsmusic"), "{err}");
+}
+
+#[test]
+fn a_service_without_the_credential_is_told_to_run_setup() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("secrets.cred"), "encrypted").unwrap();
+    let err = Secrets::load_from(None, true, &dir.path().join("secrets.toml")).unwrap_err();
+    assert!(matches!(err, SecretsError::NotHandedOver(_)), "{err:?}");
+    assert!(err.to_string().contains("sudo tsmusic setup"), "{err}");
+}
+
+#[test]
+fn the_service_reads_its_credential_despite_the_files_next_to_the_config() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("secrets.cred"), "encrypted").unwrap();
+    let (_plain_dir, plain) = private_file("[teamspeak]\nchannel_password = \"old\"\n");
+    fs::rename(&plain, dir.path().join("secrets.toml")).unwrap();
+    let credentials = tempfile::tempdir().unwrap();
+    fs::write(
+        credentials.path().join("secrets"),
+        "[teamspeak]\nchannel_password = \"lobby\"\n",
+    )
+    .unwrap();
+    let secrets = Secrets::load_from(
+        Some(credentials.path()),
+        true,
+        &dir.path().join("secrets.toml"),
+    )
+    .unwrap();
+    assert_eq!(
+        secrets.teamspeak.channel_password.unwrap().expose_secret(),
+        "lobby"
+    );
+}
+
+#[test]
+fn the_plain_file_wins_over_encrypted_secrets() {
+    let (dir, path) = private_file("[teamspeak]\nchannel_password = \"lobby\"\n");
+    fs::write(dir.path().join("secrets.cred"), "encrypted").unwrap();
+    let secrets = load(&path).unwrap();
+    assert!(secrets.teamspeak.channel_password.is_some());
 }
 
 #[test]
@@ -120,7 +173,7 @@ fn systemd_credential_is_read_without_permission_check() {
     )
     .unwrap();
     fs::set_permissions(&credential, fs::Permissions::from_mode(0o444)).unwrap();
-    let secrets = Secrets::load_from(Some(dir.path()), Path::new("/nonexistent")).unwrap();
+    let secrets = Secrets::load_from(Some(dir.path()), true, Path::new("/nonexistent")).unwrap();
     assert_eq!(
         secrets.teamspeak.channel_password.unwrap().expose_secret(),
         "from-systemd"
@@ -130,7 +183,7 @@ fn systemd_credential_is_read_without_permission_check() {
 #[test]
 fn missing_systemd_credential_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
-    let err = Secrets::load_from(Some(dir.path()), Path::new("/nonexistent")).unwrap_err();
+    let err = Secrets::load_from(Some(dir.path()), true, Path::new("/nonexistent")).unwrap_err();
     assert!(matches!(err, SecretsError::Credential { .. }));
 }
 
