@@ -14,7 +14,7 @@ Both apply to YouTube only. The bot does not send SoundCloud through this proxy 
 The bot sends only yt-dlp through the proxy, the lookups and the audio. TeamSpeak keeps its direct connection.
 
 1. Run a proxy that leads out through the VPN, listening only on `127.0.0.1`. For example WireGuard exposed as a local SOCKS5 proxy with wireproxy, or the HTTP proxy of the gluetun container.
-2. In `/etc/tsmusic/secrets.toml`:
+2. In `/etc/tsmusic/secrets.toml`, or with `sudo tsmusic secrets edit` when the secrets are encrypted (a plain file next to them is not read by the service):
 
    ```toml
    [youtube]
@@ -22,11 +22,13 @@ The bot sends only yt-dlp through the proxy, the lookups and the audio. TeamSpea
    ```
 
    The schemes are `socks5h`, `socks5`, `socks4a`, `socks4`, `http` and `https`. Prefer `socks5h`: the proxy then looks up the names too, so DNS also goes through the VPN. A user name and password go into the URL, `socks5h://user:password@host:1080`, with special characters percent-encoded (`@` as `%40`). Live streams play only through an `http://` proxy, see below.
-3. Check it as the bot's user. Under `network`, `yt-check` shows the proxy without the password, and the paths should work:
+3. Check it. Under `network`, `yt-check` shows the proxy without the password, and the paths should work:
 
    ```sh
-   sudo -u tsmusic tsmusic --config /etc/tsmusic/config.toml yt-check "daft punk get lucky"
+   sudo tsmusic yt-check "daft punk get lucky"
    ```
+
+   Run as root, the check does not run as root: it runs again through systemd as the bot's user, with the secrets the service gets, also encrypted ones, and with the service's view of `/home` and `/tmp`. Without systemd run it as the bot's user: `sudo -u tsmusic tsmusic yt-check "daft punk get lucky"`.
 
 4. Restart the bot: `sudo systemctl restart tsmusic`
 
@@ -71,10 +73,10 @@ The file must be in the Netscape format, the first line is `# Netscape HTTP Cook
    ```
 
    A relative path is relative to the config file. `player_clients = []` matters on a server that YouTube blocks: the preferred clients do not take cookies, so without this line every song would first fail without the account.
-3. Check it as the bot's user. The path with cookies must work:
+3. Check it, as in the proxy steps above. The path with cookies must work:
 
    ```sh
-   sudo -u tsmusic tsmusic --config /etc/tsmusic/config.toml yt-check "daft punk get lucky"
+   sudo tsmusic yt-check "daft punk get lucky"
    ```
 
 4. Restart the bot: `sudo systemctl restart tsmusic`
