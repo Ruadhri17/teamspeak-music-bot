@@ -228,6 +228,13 @@ impl Harness {
         }
     }
 
+    pub async fn settle_searches(&mut self) {
+        while let Some(joined) = self.bot.searches.join_next_with_id().await {
+            self.bot.search_done(joined);
+            self.bot.end_turn();
+        }
+    }
+
     pub async fn next_part(&mut self) {
         let (task, found) = self.bot.early_parts.recv().await.unwrap();
         self.bot.lookup_part(task, found);
@@ -355,6 +362,7 @@ pub fn on_channel(text: &str) -> Vec<(ReplyTo, String)> {
 pub fn author(id: u16, role: Role, in_bot_channel: bool) -> Author {
     Author {
         id,
+        uid: Some(format!("uid{id}")),
         name: format!("user{id}"),
         role,
         in_bot_channel,

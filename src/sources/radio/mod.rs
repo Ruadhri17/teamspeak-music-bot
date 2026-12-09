@@ -28,7 +28,7 @@ mod stream;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::{error::Error, time::Duration};
+use std::{error::Error, num::NonZeroUsize, time::Duration};
 
 use tokio::time::timeout;
 use tracing::{debug, warn};
@@ -40,6 +40,7 @@ use link::find;
 pub use metadata::NowPlaying;
 #[cfg(test)]
 pub(crate) use net::TEST_PORTS;
+pub use search::Candidate;
 pub use station::Station;
 pub use stream::open;
 
@@ -103,6 +104,9 @@ pub enum RadioError {
     /// Why the last station failed, in the log. A link it holds was not the user's.
     #[error("none of the radio stations found plays now")]
     NotPlaying(#[source] Box<RadioError>),
+    /// Why its last link failed, in the log. The links came from a directory.
+    #[error("this radio station does not play now")]
+    PickedNotPlaying(#[source] Box<RadioError>),
     #[error("this link points to a private network")]
     Private,
     #[error("cannot reach the radio")]
@@ -154,6 +158,7 @@ impl RadioError {
                 | RadioError::Ended
                 | RadioError::Search(_)
                 | RadioError::NotPlaying(_)
+                | RadioError::PickedNotPlaying(_)
                 | RadioError::Setup
         )
     }
@@ -169,6 +174,42 @@ pub async fn resolve(query: &QueryType, kind: SearchKind) -> Result<Found, Radio
         QueryType::Phrase(phrase) => look_for(phrase).await,
     };
     track.map(Found::track)
+}
+
+/// Up to `count` stations a search for `phrase` finds, for `!search`, each with the format
+/// a directory gives for it. Their links are not tried, see `pick`.
+pub async fn search(
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<(Candidate, Option<String>)>, RadioError> {
+    let result = search::choices(phrase, count).await;
+    match &result {
+        Ok(found) => debug!("the radio search listed {} stations", found.len()),
+        Err(err) if err.is_failure() => warn!("the radio search failed: {}", chain(err)),
+        Err(err) => debug!("the radio search found no station: {}", chain(err)),
+    }
+    result
+}
+
+/// The station picked from `!search`, the first of its links that plays.
+pub async fn pick(candidate: &Candidate) -> Result<Found, RadioError> {
+    let result = search::pick(candidate).await;
+    match &result {
+        Ok(track) => debug!("the picked radio {} plays", track.title),
+        Err(err) if err.is_failure() => {
+            warn!(
+                "the picked radio {} failed: {}",
+                candidate.name(),
+                chain(err)
+            )
+        }
+        Err(err) => debug!(
+            "the picked radio {} is no radio: {}",
+            candidate.name(),
+            chain(err)
+        ),
+    }
+    result.map(Found::track)
 }
 
 async fn look_for(phrase: &str) -> Result<TrackRef, RadioError> {

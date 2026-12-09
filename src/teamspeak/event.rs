@@ -35,6 +35,9 @@ pub enum TeamspeakEvent {
 pub struct Author {
     /// The client ID on the server, valid while they stay connected.
     pub id: u16,
+    /// The identity of the client, the same in every connection, while `id` may go to
+    /// someone else after they leave. `None` when the server does not send it.
+    pub uid: Option<String>,
     pub name: String,
     pub role: Role,
     /// `false` also when the bot cannot see the author's channel.

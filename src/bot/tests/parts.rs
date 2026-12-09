@@ -57,7 +57,7 @@ async fn settle_soon(h: &mut Harness) {
         .expect("the set was not stopped");
 }
 
-async fn assert_stopped(pid: &str) {
+pub(super) async fn assert_stopped(pid: &str) {
     let start = Instant::now();
     while is_running(pid) {
         assert!(

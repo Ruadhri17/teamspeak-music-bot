@@ -6,7 +6,7 @@ use std::{future::Future, sync::Arc};
 use tokio::task::{AbortHandle, Id, JoinError};
 use tracing::{debug, warn};
 
-use super::Bot;
+use super::{Bot, searches::Picked};
 use crate::{
     chat,
     config::SourceKind,
@@ -29,6 +29,8 @@ pub(super) struct Pending {
     result: Option<Result<Found, String>>,
     /// What its tracks did to the queue so far.
     queued: Queued,
+    /// For `!pick`, the results it came from, see `Bot::forget_picked`.
+    picked: Option<Picked>,
 }
 
 /// The tracks of one `!play` that reached the queue, over all its parts.
@@ -74,6 +76,7 @@ impl Bot {
                 sources::resolve(&config, &query, kind, source, max_playlist_len, Some(early)).await
             },
             reply_to,
+            None,
         );
     }
 
@@ -82,6 +85,7 @@ impl Bot {
         &mut self,
         lookup: impl Future<Output = Result<Found, String>> + Send + 'static,
         reply_to: ReplyTo,
+        picked: Option<Picked>,
     ) {
         let task = self.lookups.spawn(lookup);
         self.pending.push_back(Pending {
@@ -90,7 +94,15 @@ impl Bot {
             parts: Vec::new(),
             result: None,
             queued: Queued::default(),
+            picked,
         });
+    }
+
+    /// Whether a `!pick` from these results still waits for its track.
+    pub(super) fn picking(&self, picked: &Picked) -> bool {
+        self.pending
+            .iter()
+            .any(|entry| entry.picked.as_ref() == Some(picked))
     }
 
     /// A part of a long lookup, queued at once if the lookups before it are done.
@@ -157,6 +169,11 @@ impl Bot {
                 }
                 Some(Ok(found)) => {
                     self.enqueue_found(&mut entry.queued, found);
+                    if entry.queued.added > 0
+                        && let Some(picked) = entry.picked.take()
+                    {
+                        self.forget_picked(picked);
+                    }
                     entry.queued.reply()
                 }
                 // Parts that went out before the error are told with it.

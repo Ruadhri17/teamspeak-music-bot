@@ -1,8 +1,8 @@
-use tsclientlib::{ClientId, Invoker, MessageTarget, events::Event};
+use tsclientlib::{ClientId, Invoker, MessageTarget, UidBuf, events::Event};
 
 use crate::{
     permissions::Role,
-    teamspeak::{Author, ReplyTo, TeamspeakEvent, event::translate},
+    teamspeak::{Author, ReplyTo, TeamspeakEvent, event::translate, sender_uid},
 };
 
 const BOT: ClientId = ClientId(7);
@@ -22,6 +22,7 @@ fn message(target: MessageTarget, from: u16, text: &str) -> Event {
 fn author(invoker: &Invoker) -> Author {
     Author {
         id: invoker.id.0,
+        uid: None,
         name: invoker.name.clone(),
         role: Role::User,
         in_bot_channel: true,
@@ -66,4 +67,19 @@ fn a_message_keeps_its_text_and_author() {
     };
     assert_eq!(text, "!play x");
     assert_eq!((author.id, author.name.as_str()), (3, "user3"));
+}
+
+#[test]
+fn the_identity_of_the_sender_is_kept_as_teamspeak_shows_it() {
+    let invoker = Invoker {
+        name: "user1".to_owned(),
+        id: ClientId(1),
+        uid: Some(UidBuf(b"abc".to_vec())),
+    };
+    assert_eq!(sender_uid(&invoker).as_deref(), Some("YWJj"));
+    let unnamed = Invoker {
+        uid: None,
+        ..invoker
+    };
+    assert_eq!(sender_uid(&unnamed), None);
 }

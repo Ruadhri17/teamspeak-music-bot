@@ -28,9 +28,9 @@ mod tests;
 use std::{io, num::NonZeroUsize, path::Path, process::ExitStatus};
 
 use super::yt_dlp::{LOOKUP, PRINTING, RunError, YtDlp};
-use crate::sources::{Early, Found, QueryType, SearchKind};
+use crate::sources::{Choice, Early, Found, QueryType, SearchKind};
 use link::{InvalidId, LinkError, SoundcloudLink, parse_link};
-use output::{CHECKED_LINE, parse_expanded, parse_search, parse_track};
+use output::{CHECKED_LINE, parse_choices, parse_expanded, parse_search, parse_track};
 use set::set;
 
 pub use link::{HOSTS, TrackId, TrackPage};
@@ -129,10 +129,7 @@ async fn expand(yt_dlp: &Path, short: &str) -> Result<SoundcloudLink, Soundcloud
 /// The first result of a search for `phrase` the bot can play. The results come from a
 /// quick run, then each one is read with its formats until one passes.
 async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
-    let mut run = YtDlp::new(yt_dlp);
-    run.command.args(["--flat-playlist", "--dump-single-json"]);
-    let target = format!("scsearch{SEARCH_RESULTS}:{phrase}");
-    let json = run.output(&[&target], LOOKUP, recognised).await?;
+    let json = quick_search(yt_dlp, phrase, SEARCH_RESULTS).await?;
     // The first refusal is told when no result passes, it is about the best match.
     let mut refused = None;
     for id in parse_search(&json)? {
@@ -150,6 +147,33 @@ async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
         }
     }
     Err(refused.unwrap_or(SoundcloudError::NoResults))
+}
+
+/// The first `count` tracks a search for `phrase` finds, for `!search`. One quick run:
+/// whether a track plays is found out when it is picked, see `pick`.
+pub async fn search_choices(
+    yt_dlp: &Path,
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<Choice>, SoundcloudError> {
+    parse_choices(&quick_search(yt_dlp, phrase, count).await?)
+}
+
+/// The JSON of the first `count` results of a search for `phrase`, without formats.
+async fn quick_search(
+    yt_dlp: &Path,
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<u8>, SoundcloudError> {
+    let mut run = YtDlp::new(yt_dlp);
+    run.command.args(["--flat-playlist", "--dump-single-json"]);
+    let target = format!("scsearch{count}:{phrase}");
+    Ok(run.output(&[&target], LOOKUP, recognised).await?)
+}
+
+/// A track picked from `!search`, read with its formats like the result of a search.
+pub async fn pick(yt_dlp: &Path, id: TrackId) -> Result<Found, SoundcloudError> {
+    track(yt_dlp, &id.url()).await
 }
 
 /// A single track, read with its formats: a preview, a geo block or a track with no

@@ -4,7 +4,7 @@ use serde::Deserialize;
 use tracing::debug;
 
 use super::{YoutubeError, link::InvalidId};
-use crate::sources::{Found, Location, Playlist, TrackRef, yt_dlp::length};
+use crate::sources::{Choice, Found, Location, Pick, Playlist, TrackRef, yt_dlp::length};
 
 /// The start of the ID of the playlist YouTube makes for an album. Its entries are the
 /// tracks, each from the channel of its artist.
@@ -195,4 +195,34 @@ pub(super) fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
         return Err(YoutubeError::NoResults);
     }
     Ok(found)
+}
+
+/// The videos of a search for `!search`, each with its channel: it tells an official video
+/// from a copy. Refused entries are left out like in a playlist, only refusals give the
+/// first one.
+pub(super) fn parse_choices(json: &[u8], live: Live) -> Result<Vec<Choice>, YoutubeError> {
+    let entries = match serde_json::from_slice(json).map_err(YoutubeError::Json)? {
+        Output::Video(entry) => vec![entry],
+        Output::Playlist { entries, .. } => entries,
+    };
+    let mut first_refusal = None;
+    let mut choices = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(refusal) = entry.refusal(live) {
+            debug!("search result {} left out: {refusal}", entry.id);
+            first_refusal.get_or_insert(refusal);
+            continue;
+        }
+        let is_live = entry.live_status == Some(LiveStatus::IsLive);
+        choices.push(Choice {
+            pick: Pick::Youtube(entry.id.parse()?),
+            name: entry.title,
+            about: entry.channel.filter(|channel| !channel.trim().is_empty()),
+            duration: length(entry.duration).filter(|_| !is_live),
+        });
+    }
+    if choices.is_empty() {
+        return Err(first_refusal.unwrap_or(YoutubeError::NoResults));
+    }
+    Ok(choices)
 }

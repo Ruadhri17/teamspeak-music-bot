@@ -10,7 +10,7 @@ use super::{
     SoundcloudError,
     link::{InvalidId, LinkError, SoundcloudLink, TrackId, TrackPage, parse_link},
 };
-use crate::sources::{Found, Location, Playlist, TrackRef, yt_dlp::length};
+use crate::sources::{Choice, Found, Location, Pick, Playlist, TrackRef, yt_dlp::length};
 
 /// The length SoundCloud gives a Go+ track it plays only as a preview. A track of a set
 /// this long is checked with its formats, a real track may be this long too.
@@ -61,6 +61,13 @@ enum Search {
 #[derive(Deserialize)]
 struct SearchResult {
     id: String,
+    /// For `!search`, the search of `!play` reads each result again with its formats.
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    uploader: Option<String>,
+    #[serde(default)]
+    duration: Option<f64>,
 }
 
 /// Where a short link leads.
@@ -197,6 +204,32 @@ pub(super) fn parse_search(json: &[u8]) -> Result<Vec<TrackId>, SoundcloudError>
         return Err(SoundcloudError::NoResults);
     }
     Ok(ids)
+}
+
+/// The results of a search for `!search`, in order, each with who uploaded it. A result
+/// without a title is left out, there would be nothing to show.
+pub(super) fn parse_choices(json: &[u8]) -> Result<Vec<Choice>, SoundcloudError> {
+    let Search::Playlist { entries } =
+        serde_json::from_slice(json).map_err(SoundcloudError::Json)?;
+    let mut choices = Vec::with_capacity(entries.len());
+    for result in entries.into_iter().flatten() {
+        let Some(title) = result.title.filter(|title| !title.trim().is_empty()) else {
+            debug!("search result {} left out, it has no title", result.id);
+            continue;
+        };
+        choices.push(Choice {
+            pick: Pick::Soundcloud(result.id.parse()?),
+            name: title,
+            about: result
+                .uploader
+                .filter(|uploader| !uploader.trim().is_empty()),
+            duration: length(result.duration),
+        });
+    }
+    if choices.is_empty() {
+        return Err(SoundcloudError::NoResults);
+    }
+    Ok(choices)
 }
 
 /// A track read with its formats, refused when the bot cannot play it.

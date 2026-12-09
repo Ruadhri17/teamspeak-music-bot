@@ -3,6 +3,7 @@
 //! - `TrackRef`: a song in the queue, resolved on `!play` and opened right before playing
 //! - `resolve` and `open`: what every source does, the source chosen by its kind or by
 //!   the `Location` of a track. A closed set of sources, so a `match`, not a trait.
+//! - `search` and `pick`: the results of `!search` and the one `!pick` chooses
 //! - `parse_query`: link or search phrase, links checked against each source allow-list of hosts
 //! - `link_source`: the source a link belongs to, chosen by its host, radio for any other
 //! - `lookup_changed`: whether a new config changes how a link is looked up
@@ -12,6 +13,7 @@
 //!   found by their names in TuneIn and Radio Browser
 //! - `cookies`: the YouTube cookies, a private copy for each `yt-dlp` run
 
+mod choice;
 pub mod cookies;
 pub mod local;
 pub mod radio;
@@ -32,6 +34,7 @@ use std::{
     time::Duration,
 };
 
+pub use choice::{Choice, Pick, cannot_search, pick, search};
 use soundcloud::{TrackId, TrackPage};
 use tracing::warn;
 use url::Url;

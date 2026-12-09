@@ -7,12 +7,14 @@
 //! - `mod.rs`: the actor loop, the outbox to the client and what the player reports
 //! - `dispatch`: parsing a chat message, checking permissions, running the command, replies
 //! - `lookups`: `!play`, resolving tracks in the background, queueing them in order
+//! - `searches`: `!search` and `!pick`, the results of each sender
 //! - `actions`: running the actions of events, their sounds
 //! - `settings`: `!config` and reloading the config
 
 mod actions;
 mod dispatch;
 mod lookups;
+mod searches;
 mod settings;
 
 use std::{
@@ -33,6 +35,7 @@ use crate::{
 };
 use actions::SoundLookup;
 use lookups::Pending;
+use searches::{Results, Running, Searched};
 use settings::Reload;
 use tokio::{
     sync::{Semaphore, mpsc, watch},
@@ -70,6 +73,13 @@ pub struct Bot {
     early_parts: mpsc::UnboundedReceiver<(Id, Found)>,
     /// Given to every lookup of `!play`, for `early_parts`.
     early_sender: mpsc::UnboundedSender<(Id, Found)>,
+    /// The results of `!search` by the identity of who asked, see `searches`.
+    results: HashMap<String, Results>,
+    /// The searches of `!search` that run, their results go to `results`.
+    searches: JoinSet<Searched>,
+    /// The search of each sender that runs, by the identity of who asked. A newer one
+    /// stops it.
+    running_searches: HashMap<String, Running>,
     /// Lets `sources.max_parallel_lookups` lookups run at once, the others wait in order.
     lookup_slots: Arc<Semaphore>,
     /// From the client: chat messages with commands.
@@ -142,6 +152,9 @@ impl Bot {
             pending: VecDeque::new(),
             early_parts,
             early_sender,
+            results: HashMap::new(),
+            searches: JoinSet::new(),
+            running_searches: HashMap::new(),
             lookup_slots: Arc::new(Semaphore::new(current.sources.max_parallel_lookups.get())),
             teamspeak_events,
             client_events,
@@ -175,6 +188,7 @@ impl Bot {
                 // Never `None`, the bot keeps a sender.
                 Some((task, found)) = self.early_parts.recv() => self.lookup_part(task, found),
                 Some(joined) = self.sound_lookups.join_next_with_id() => self.sound_found(joined),
+                Some(joined) = self.searches.join_next_with_id() => self.search_done(joined),
                 // SIGHUP has nobody to answer, the result goes to the log. It waits in the
                 // channel while a reload or a set runs, see `config_busy`.
                 Some(()) = self.reload_requests.recv(), if !self.config_busy() => {

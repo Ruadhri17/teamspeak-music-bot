@@ -7,16 +7,21 @@
 mod radio_browser;
 mod tunein;
 
-use std::{future::Future, time::Duration};
+use std::{future::Future, num::NonZeroUsize, time::Duration};
 
 use serde::{Deserialize, Deserializer};
 use tokio::time::{Instant, timeout_at};
 use tracing::{debug, warn};
 use url::Url;
 
-use super::{BoxError, Limit, RadioError, chain, link::find, net::client, station::Listed};
+use super::{
+    BoxError, Limit, RadioError, chain,
+    link::find,
+    net::client,
+    station::{Listed, StreamUrl},
+};
 use crate::sources::TrackRef;
-use radio_browser::listings;
+use radio_browser::{Listing, listings};
 use tunein::TuneIn;
 
 /// Where the directories answer.
@@ -194,6 +199,147 @@ pub(super) async fn search_in(
         }
         None => Err(RadioError::NoStation),
     }
+}
+
+/// A station of `!search` as a directory lists it, its links not tried yet, see `pick`.
+/// `Debug` shows only the hosts of its links, they may hold a token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    name: String,
+    homepage: String,
+    links: Vec<StreamUrl>,
+}
+
+impl Candidate {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// `MP3 128 kbit/s` from what a directory says of a stream, `None` when it says nothing.
+/// Anyone may add a station to a directory, so only a short codec of letters, digits and
+/// `+` is shown.
+pub(super) fn stream_format(codec: &str, bitrate: u32) -> Option<String> {
+    let codec = codec.trim();
+    let codec = (!codec.is_empty()
+        && codec.len() <= 10
+        && codec.chars().all(|c| c.is_ascii_alphanumeric() || c == '+'))
+    .then(|| codec.to_ascii_uppercase());
+    let bitrate = (bitrate > 0).then(|| format!("{bitrate} kbit/s"));
+    match (codec, bitrate) {
+        (Some(codec), Some(bitrate)) => Some(format!("{codec} {bitrate}")),
+        (codec, bitrate) => codec.or(bitrate),
+    }
+}
+
+/// Up to `count` stations a search for `phrase` finds for `!search`, TuneIn first, with
+/// the format of each. Their links are not tried, `pick` does that, so a listed station
+/// may not play. A station listed by both directories under the same link is listed once.
+pub(super) async fn choices(
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<(Candidate, Option<String>)>, RadioError> {
+    choices_in(&DIRECTORIES, phrase, count).await
+}
+
+/// `choices` in `directories`.
+pub(super) async fn choices_in(
+    directories: &Directories<'_>,
+    phrase: &str,
+    count: NonZeroUsize,
+) -> Result<Vec<(Candidate, Option<String>)>, RadioError> {
+    let count = count.get();
+    let client = client()?;
+    let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
+    let tunein_deadline = Deadline(deadline.0.min(Instant::now() + TUNEIN_TIMEOUT.get()));
+    let tunein = TuneIn {
+        client,
+        search: directories.tunein_search,
+        base: directories.tunein,
+        deadline: &tunein_deadline,
+    };
+    let (mut found, mut hls) = tunein.list(phrase, count).await.unwrap_or_else(|err| {
+        warn!(
+            "the TuneIn search failed, Radio Browser is left: {}",
+            chain(err.as_ref())
+        );
+        (Vec::new(), false)
+    });
+    if found.len() < count {
+        let asked = deadline
+            .run(
+                ASK_TIMEOUT.get(),
+                listings(client, directories.radio_browser, phrase),
+            )
+            .await;
+        match asked {
+            Ok(listings) => {
+                hls |= listings.iter().any(|listing| listing.hls != 0);
+                for (candidate, about) in listings.iter().filter_map(Listing::candidate) {
+                    let known = found
+                        .iter()
+                        .any(|(listed, _)| listed.links.first() == candidate.links.first());
+                    if !known {
+                        found.push((candidate, about));
+                    }
+                }
+            }
+            Err(err) if !found.is_empty() => warn!(
+                "the Radio Browser search failed after TuneIn: {}",
+                chain(err.as_ref())
+            ),
+            Err(err) => return Err(RadioError::Search(err)),
+        }
+    }
+    found.truncate(count);
+    if !found.is_empty() {
+        Ok(found)
+    } else if hls {
+        Err(RadioError::Hls)
+    } else {
+        Err(RadioError::NoStation)
+    }
+}
+
+/// The station picked from `!search`: its links in order, the first that plays. The
+/// failure of the last link when none does.
+pub(super) async fn pick(candidate: &Candidate) -> Result<TrackRef, RadioError> {
+    let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
+    let mut tries = Tries::default();
+    let listed = Listed {
+        name: &candidate.name,
+        homepage: &candidate.homepage,
+    };
+    for link in &candidate.links {
+        if let Some(track) = tries.station(&deadline, link.0.clone(), listed).await {
+            return Ok(track);
+        }
+    }
+    Err(match tries.failure {
+        Some(err) => RadioError::PickedNotPlaying(Box::new(err)),
+        None => RadioError::NoStation,
+    })
+}
+
+/// A number or a text of digits, 0 for anything else, one odd entry must not fail the
+/// whole answer.
+pub(super) fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Number(number) => number
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .unwrap_or_default(),
+        serde_json::Value::String(text) => text.trim().parse().unwrap_or_default(),
+        _ => 0,
+    })
+}
+
+/// A text, empty for anything else, see `number`.
+pub(super) fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    Ok(match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::String(text) => text,
+        _ => String::new(),
+    })
 }
 
 /// `null` as the default, one entry with a `null` must not fail the whole answer.

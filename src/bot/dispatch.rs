@@ -57,6 +57,8 @@ impl Bot {
                 self.add(query, kind, source, reply_to);
                 None
             }
+            Command::Search { phrase, source } => self.search(phrase, source, reply_to, author),
+            Command::Pick { number } => self.pick(number, reply_to, author),
             Command::Pause => {
                 self.player.pause();
                 None
