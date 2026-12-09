@@ -22,7 +22,7 @@ What the bot does today:
 - **Twitch:** live channels and past broadcasts by their links, only the sound.
 - **Internet radio:** Icecast and Shoutcast streams by their links, also `.pls` and `.m3u` playlists, or stations found by their names in TuneIn and Radio Browser with `--source radio`, with the song the station plays now in `!current`. Only public addresses are reached.
 - **Local files:** audio files from a music directory on the bot's server.
-- **Queue:** pause, resume, skip, the current song, a paged `!queue`, removing songs, clearing everything. Searches run in the background and keep the order of the commands.
+- **Queue:** pause, resume, skip, the current song, a paged `!queue`, removing songs, clearing everything. Searches run in the background and keep the order of the commands. `!search` lists a few results on YouTube, SoundCloud or among radio stations, and `!pick` adds the one you choose.
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
 - **Sound quality:** Opus Music at a configurable bitrate, 96 kb/s by default.
 - **Channels:** anyone can bring the bot from its home channel by dragging it or with `!summon`. While it plays in a channel, only admins can summon it elsewhere, and who may drag it is up to the server permissions. It returns home when nothing plays or when it is left alone, and the queue is cleared there.
