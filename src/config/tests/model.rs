@@ -46,7 +46,6 @@ fn unknown_keys_are_rejected_in_every_section() {
         "queue",
         "permissions",
         "sources",
-        "sources.tidal",
         "sources.youtube",
         "sources.local",
         "paths",
@@ -98,19 +97,16 @@ fn permission_groups_are_empty_by_default() {
 
 #[test]
 fn enums_use_lowercase_names() {
-    let config = parse(
-        "[sources]\ndefault = \"youtube\"\n\n[sources.tidal]\nquality = \"lossless\"\n\n[logging]\nlevel = \"trace\"\n",
-    )
-    .unwrap();
-    assert_eq!(config.sources.default, SourceKind::Youtube);
-    assert_eq!(config.sources.tidal.quality, TidalQuality::Lossless);
+    let config =
+        parse("[sources]\ndefault = \"soundcloud\"\n\n[logging]\nlevel = \"trace\"\n").unwrap();
+    assert_eq!(config.sources.default, SourceKind::Soundcloud);
     assert_eq!(config.logging.level, LogLevel::Trace);
 }
 
 #[test]
 fn enums_reject_unknown_names() {
     assert!(
-        parse("[sources.tidal]\nquality = \"Lossless\"\n").is_err(),
+        parse("[sources]\ndefault = \"YouTube\"\n").is_err(),
         "case matters"
     );
     assert!(parse("[sources]\ndefault = \"deezer\"\n").is_err());

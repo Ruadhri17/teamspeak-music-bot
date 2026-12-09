@@ -697,18 +697,6 @@ async fn summon_by_an_admin_is_marked() {
 }
 
 #[tokio::test]
-async fn unsupported_source_replies_and_keeps_idle() {
-    let mut h = Harness::new();
-    for source in ["tidal", "spotify"] {
-        assert_eq!(
-            h.add_outbox(&format!("!play --source {source} x")).await,
-            on_channel("this source is not supported yet")
-        );
-        assert!(h.is_idle());
-    }
-}
-
-#[tokio::test]
 async fn youtube_without_yt_dlp_replies_and_keeps_idle() {
     let mut h = Harness::new();
     assert_eq!(

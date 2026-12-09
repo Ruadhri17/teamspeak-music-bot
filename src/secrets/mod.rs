@@ -1,7 +1,7 @@
 //! Secrets and bot state files.
 //!
 //! - `mod.rs`: `Secrets` from `secrets.toml` or `$CREDENTIALS_DIRECTORY/secrets`
-//!   (server password, home channel password, Tidal client id/secret as `SecretString`)
+//!   (server password and home channel password as `SecretString`)
 //! - `proxy`: the proxy of `yt-dlp`, a URL that may carry a password
 //! - `identity`: the TS identity in `state_dir`, created on the first start
 //! - `file`: owner and `0600` checks, atomic writes with restricted permissions
@@ -73,7 +73,6 @@ impl ExposeSecret<str> for Secret {
 #[serde(default, deny_unknown_fields)]
 pub struct Secrets {
     pub teamspeak: TeamspeakSecrets,
-    pub tidal: TidalSecrets,
     pub youtube: YoutubeSecrets,
 }
 
@@ -82,13 +81,6 @@ pub struct Secrets {
 pub struct TeamspeakSecrets {
     pub server_password: Option<Secret>,
     pub channel_password: Option<Secret>,
-}
-
-#[derive(Deserialize, Default, Debug)]
-#[serde(default, deny_unknown_fields)]
-pub struct TidalSecrets {
-    pub client_id: Option<Secret>,
-    pub client_secret: Option<Secret>,
 }
 
 #[derive(Deserialize, Default, Debug)]

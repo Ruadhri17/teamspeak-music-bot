@@ -100,13 +100,10 @@ admin_groups = []                   # [live] !config, summon while the bot is bu
 blocked_groups = []                 # [live] e.g. ["No Bot"], cannot control or summon, admin takes precedence
 
 [sources]
-default = "youtube"                 # [live] tidal | spotify | youtube | soundcloud | local
+default = "youtube"                 # [live] youtube | soundcloud | local
 max_playlist_len = 500              # [live] most songs one playlist link adds, the rest is left out
 max_parallel_lookups = 2            # [restart] lookups of !play, !search and !pick running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
 search_results = 5                  # [live] results !search lists, at most 10
-
-[sources.tidal]
-quality = "high"                    # [unused] low | high | lossless, Tidal is not available yet
 
 [sources.youtube]
 # YouTube clients tried first, faster than the yt-dlp defaults.
@@ -125,8 +122,8 @@ player_clients = ["visionos"]       # [live]
 # music_dir = "/srv/music" # [live]
 
 [paths]
-state_dir = "state"                 # [restart] identity, Tidal session. On the VPS: /var/lib/tsmusic
-secrets_file = "secrets.toml"       # [restart] passwords and API keys, must be 0600 (see secrets.example.toml)
+state_dir = "state"                 # [restart] identity. On the VPS: /var/lib/tsmusic
+secrets_file = "secrets.toml"       # [restart] passwords and the proxy, must be 0600 (see secrets.example.toml)
 ffmpeg_path = "ffmpeg"              # [live]
 yt_dlp_path = "yt-dlp"              # [live] runs YouTube and SoundCloud
 

@@ -18,7 +18,6 @@ pub mod cookies;
 pub mod local;
 pub mod radio;
 pub mod soundcloud;
-mod spotify;
 pub mod twitch;
 pub mod youtube;
 mod yt_dlp;
@@ -119,7 +118,6 @@ pub enum Location {
     },
     Twitch(twitch::Target),
     Radio(radio::Station),
-    // TODO: Tidal, Spotify with their own IDs.
 }
 
 impl Location {
@@ -262,7 +260,7 @@ pub fn lookup_changed(old: &Config, new: &Config, url: &Url) -> bool {
     match link_source(url) {
         SourceKind::Youtube => yt_dlp_changed || old.sources.youtube != new.sources.youtube,
         SourceKind::Soundcloud | SourceKind::Twitch => yt_dlp_changed,
-        SourceKind::Tidal | SourceKind::Spotify | SourceKind::Local | SourceKind::Radio => false,
+        SourceKind::Local | SourceKind::Radio => false,
     }
 }
 
@@ -284,9 +282,6 @@ pub async fn resolve(
     let sources = &config.sources;
     let yt_dlp = &config.paths.yt_dlp_path;
     match source.unwrap_or(sources.default) {
-        SourceKind::Tidal | SourceKind::Spotify => {
-            Err("this source is not supported yet".to_string())
-        }
         SourceKind::Youtube => {
             youtube::resolve(yt_dlp, &sources.youtube, query, kind, max_playlist_len)
                 .await

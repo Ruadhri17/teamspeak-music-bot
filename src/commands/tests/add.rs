@@ -34,8 +34,8 @@ fn phrase_without_flags() {
 #[test]
 fn link_becomes_a_link() {
     assert_eq!(
-        ok("!play https://tidal.com/browse/track/123"),
-        add_link("https://tidal.com/browse/track/123")
+        ok("!play https://soundcloud.com/artist/track"),
+        add_link("https://soundcloud.com/artist/track")
     );
 }
 
@@ -170,11 +170,11 @@ fn source_flag() {
 #[test]
 fn every_source_name() {
     let names = [
-        ("tidal", SourceKind::Tidal),
-        ("spotify", SourceKind::Spotify),
         ("youtube", SourceKind::Youtube),
         ("soundcloud", SourceKind::Soundcloud),
         ("local", SourceKind::Local),
+        ("radio", SourceKind::Radio),
+        ("twitch", SourceKind::Twitch),
     ];
     for (name, kind) in names {
         let command = ok(&format!("!play --source {name} x"));
@@ -185,8 +185,8 @@ fn every_source_name() {
 #[test]
 fn source_name_is_case_insensitive() {
     assert_eq!(
-        ok("!play --source Tidal x"),
-        add("x", Some(SourceKind::Tidal), SearchKind::Track)
+        ok("!play --source SoundCloud x"),
+        add("x", Some(SourceKind::Soundcloud), SearchKind::Track)
     );
 }
 
@@ -202,9 +202,9 @@ fn every_kind_flag() {
 
 #[test]
 fn flags_in_any_order() {
-    let expected = add("discovery", Some(SourceKind::Tidal), SearchKind::Album);
-    assert_eq!(ok("!play --album --source tidal discovery"), expected);
-    assert_eq!(ok("!play --source tidal --album discovery"), expected);
+    let expected = add("discovery", Some(SourceKind::Youtube), SearchKind::Album);
+    assert_eq!(ok("!play --album --source youtube discovery"), expected);
+    assert_eq!(ok("!play --source youtube --album discovery"), expected);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn missing_query() {
     );
     assert_eq!(err("!play"), usage);
     assert_eq!(err("!play --album"), usage);
-    assert_eq!(err("!play --source tidal"), usage);
+    assert_eq!(err("!play --source youtube"), usage);
 }
 
 #[test]
@@ -261,7 +261,7 @@ fn unknown_source() {
 #[test]
 fn unknown_flag() {
     assert_eq!(
-        err("!play --sorce tidal x"),
+        err("!play --sorce youtube x"),
         CommandError::UnknownFlag("--sorce".into())
     );
 }
@@ -269,7 +269,7 @@ fn unknown_flag() {
 #[test]
 fn repeated_source() {
     assert_eq!(
-        err("!play --source tidal --source youtube x"),
+        err("!play --source local --source youtube x"),
         CommandError::RepeatedFlag("--source")
     );
 }
@@ -294,6 +294,6 @@ fn typed_words_in_errors_cannot_format_the_chat() {
     );
     assert_eq!(
         err("!play --source [url]x y").to_string(),
-        "unknown source \\[url\\]x, try: tidal, spotify, youtube, soundcloud, local, radio"
+        "unknown source \\[url\\]x, try: youtube, soundcloud, local, radio"
     );
 }

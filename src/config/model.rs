@@ -352,7 +352,6 @@ pub struct SourcesConfig {
     pub max_parallel_lookups: NonZeroUsize,
     /// How many results `!search` lists, all in one chat message.
     pub search_results: NonZeroUsize,
-    pub tidal: TidalConfig,
     pub youtube: YoutubeConfig,
     pub local: LocalConfig,
 }
@@ -364,7 +363,6 @@ impl Default for SourcesConfig {
             max_playlist_len: const { NonZeroUsize::new(500).unwrap() },
             max_parallel_lookups: const { NonZeroUsize::new(2).unwrap() },
             search_results: const { NonZeroUsize::new(5).unwrap() },
-            tidal: TidalConfig::default(),
             youtube: YoutubeConfig::default(),
             local: LocalConfig::default(),
         }
@@ -374,8 +372,6 @@ impl Default for SourcesConfig {
 #[derive(Deserialize, Serialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
-    Tidal,
-    Spotify,
     #[default]
     Youtube,
     Soundcloud,
@@ -388,21 +384,6 @@ pub enum SourceKind {
     /// a phrase without `--source` looks for a song.
     #[serde(skip)]
     Radio,
-}
-
-#[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct TidalConfig {
-    pub quality: TidalQuality,
-}
-
-#[derive(Deserialize, Serialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum TidalQuality {
-    Low,
-    #[default]
-    High,
-    Lossless,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -444,9 +425,9 @@ pub struct LocalConfig {
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct PathsConfig {
-    /// Identity and Tidal session.
+    /// The identity of the bot.
     pub state_dir: PathBuf,
-    /// Passwords and API keys, must be `0600`. Ignored under systemd credentials.
+    /// Passwords and the proxy, must be `0600`. Ignored under systemd credentials.
     pub secrets_file: PathBuf,
     pub ffmpeg_path: PathBuf,
     /// Runs YouTube and SoundCloud.

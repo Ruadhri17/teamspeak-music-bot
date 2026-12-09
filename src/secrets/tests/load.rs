@@ -29,26 +29,28 @@ fn missing_file_gives_empty_secrets() {
     let dir = tempfile::tempdir().unwrap();
     let secrets = load(&dir.path().join("secrets.toml")).unwrap();
     assert!(secrets.teamspeak.server_password.is_none());
-    assert!(secrets.tidal.client_id.is_none());
+    assert!(secrets.youtube.proxy.is_none());
 }
 
 #[test]
 fn values_are_read() {
     let (_dir, path) = private_file(&format!(
-        "[teamspeak]\nserver_password = \"{SECRET}\"\n\n[tidal]\nclient_id = \"id\"\n"
+        "[teamspeak]\nserver_password = \"{SECRET}\"\nchannel_password = \"lobby\"\n"
     ));
     let secrets = load(&path).unwrap();
     assert_eq!(
         secrets.teamspeak.server_password.unwrap().expose_secret(),
         SECRET
     );
-    assert_eq!(secrets.tidal.client_id.unwrap().expose_secret(), "id");
-    assert!(secrets.tidal.client_secret.is_none());
+    assert_eq!(
+        secrets.teamspeak.channel_password.unwrap().expose_secret(),
+        "lobby"
+    );
 }
 
 #[test]
 fn debug_does_not_show_values() {
-    let (_dir, path) = private_file(&format!("[tidal]\nclient_secret = \"{SECRET}\"\n"));
+    let (_dir, path) = private_file(&format!("[teamspeak]\nchannel_password = \"{SECRET}\"\n"));
     let secrets = load(&path).unwrap();
     assert!(!format!("{secrets:?}").contains(SECRET));
 }
@@ -72,7 +74,7 @@ fn syntax_error_reports_the_line_without_the_value() {
 
 #[test]
 fn wrong_type_does_not_show_the_value() {
-    let (_dir, path) = private_file("[tidal]\nclient_id = 987654321\n");
+    let (_dir, path) = private_file("[teamspeak]\nchannel_password = 987654321\n");
     let err = load(&path).unwrap_err();
     assert!(format!("{err}").contains("line 2"), "{err}");
     assert!(!format!("{err:?}").contains("987654321"), "{err:?}");
@@ -80,7 +82,7 @@ fn wrong_type_does_not_show_the_value() {
 
 #[test]
 fn unknown_key_is_an_error() {
-    let (_dir, path) = private_file(&format!("[tidal]\nclient_secert = \"{SECRET}\"\n"));
+    let (_dir, path) = private_file(&format!("[teamspeak]\nchanel_password = \"{SECRET}\"\n"));
     let err = load(&path).unwrap_err();
     assert!(matches!(err, SecretsError::Parse { .. }));
     assert_no_secret(&err);
@@ -89,12 +91,12 @@ fn unknown_key_is_an_error() {
 #[test]
 fn empty_value_is_an_error() {
     let (_dir, path) =
-        private_file("[teamspeak]\nserver_password = \"x\"\n\n[tidal]\nclient_id = \"  \"\n");
+        private_file("[teamspeak]\nserver_password = \"x\"\nchannel_password = \"  \"\n");
     let err = load(&path).unwrap_err();
     assert_eq!(
         format!("{err}"),
         format!(
-            "invalid secrets file {}, line 5: must not be empty, remove the line instead",
+            "invalid secrets file {}, line 3: must not be empty, remove the line instead",
             path.display()
         )
     );
@@ -102,21 +104,25 @@ fn empty_value_is_an_error() {
 
 #[test]
 fn missing_values_are_fine() {
-    let (_dir, path) = private_file("[teamspeak]\n\n[tidal]\nclient_id = \"id\"\n");
+    let (_dir, path) = private_file("[teamspeak]\nchannel_password = \"lobby\"\n\n[youtube]\n");
     let secrets = load(&path).unwrap();
     assert!(secrets.teamspeak.server_password.is_none());
-    assert!(secrets.tidal.client_secret.is_none());
+    assert!(secrets.youtube.proxy.is_none());
 }
 
 #[test]
 fn systemd_credential_is_read_without_permission_check() {
     let dir = tempfile::tempdir().unwrap();
     let credential = dir.path().join("secrets");
-    fs::write(&credential, "[tidal]\nclient_id = \"from-systemd\"\n").unwrap();
+    fs::write(
+        &credential,
+        "[teamspeak]\nchannel_password = \"from-systemd\"\n",
+    )
+    .unwrap();
     fs::set_permissions(&credential, fs::Permissions::from_mode(0o444)).unwrap();
     let secrets = Secrets::load_from(Some(dir.path()), Path::new("/nonexistent")).unwrap();
     assert_eq!(
-        secrets.tidal.client_id.unwrap().expose_secret(),
+        secrets.teamspeak.channel_password.unwrap().expose_secret(),
         "from-systemd"
     );
 }

@@ -80,9 +80,9 @@ fn error_messages_are_ascii_and_short() {
     let errors = [
         err("!pause now"),
         err("!play"),
-        err("!play --sorce tidal x"),
+        err("!play --sorce youtube x"),
         err("!play --source"),
-        err("!play --source tidal --source youtube x"),
+        err("!play --source local --source youtube x"),
         err("!play --album --playlist x"),
         err("!play --source deezer x"),
         err("!play --album https://youtu.be/5NV6Rdv1a3I"),
