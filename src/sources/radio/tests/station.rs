@@ -4,11 +4,17 @@ use url::Url;
 use super::{fed, headers, metadata_stream, page};
 use crate::sources::{
     TrackRef,
-    radio::station::{Listed, station},
+    radio::station::{Delivery, Listed, station},
 };
 
 fn station_of(stream: &str, pairs: &[(&str, &str)]) -> TrackRef {
-    station(Url::parse(stream).unwrap(), &headers(pairs), None).unwrap()
+    station(
+        Url::parse(stream).unwrap(),
+        Delivery::Stream,
+        &headers(pairs),
+        None,
+    )
+    .unwrap()
 }
 
 #[test]
@@ -120,6 +126,7 @@ fn a_station_name_loses_control_characters() {
     );
     let track = station(
         Url::parse("https://stream.example/live").unwrap(),
+        Delivery::Stream,
         &headers,
         None,
     )
@@ -149,14 +156,14 @@ fn a_listed_name_and_page_come_before_the_stations_own() {
         name: "Listed FM",
         homepage: "https://listed.example/",
     };
-    let track = station(stream.clone(), &own, Some(listed)).unwrap();
+    let track = station(stream.clone(), Delivery::Stream, &own, Some(listed)).unwrap();
     assert_eq!(track.title, "Listed FM");
     assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
     let placeholder = Listed {
         name: "-",
         homepage: "N/A",
     };
-    let track = station(stream, &own, Some(placeholder)).unwrap();
+    let track = station(stream, Delivery::Stream, &own, Some(placeholder)).unwrap();
     assert_eq!(track.title, "Own FM");
     assert_eq!(page(&track).as_deref(), Some("https://own.example/"));
 }

@@ -1,4 +1,5 @@
-//! The stream of a station on its way to ffmpeg, let go while nobody hears it.
+//! The stream of a station on its way to ffmpeg, let go while nobody hears it. An HLS
+//! station comes through `hls`, the rest of the way is the same.
 
 use std::{io, time::Duration};
 
@@ -11,11 +12,11 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
 use super::{
-    RadioError, chain,
+    Bitrate, RadioError, chain, hls,
     link::{Kind, kind},
     metadata::{NowPlaying, Splitter, metaint},
     net::{client, get},
-    station::{Station, StreamUrl},
+    station::{Delivery, Station, StreamUrl},
 };
 use crate::{audio::AudioInput, process::Stopper};
 
@@ -33,20 +34,27 @@ const MAX_RATE: usize = 512 * 1024;
 /// the bot is paused. Counted from the last chunk that got into the channel, once the
 /// buffers of the bot are full. A station sends all the time, about 60 MB an hour at
 /// 128 kbit/s.
-const UNHEARD: Duration = if cfg!(test) {
+pub(super) const UNHEARD: Duration = if cfg!(test) {
     Duration::from_millis(500)
 } else {
     Duration::from_secs(30)
 };
 
 /// Starts the stream of a station. It is fetched on a task of the runtime, and its audio
-/// reaches ffmpeg through a channel. `now` gets what the station says it plays.
-pub fn open(station: &Station, stop: &Stopper) -> Result<(AudioInput, NowPlaying), RadioError> {
+/// reaches ffmpeg through a channel. `now` gets what the station says it plays. `bitrate`
+/// chooses the variant of an HLS station.
+pub fn open(
+    station: &Station,
+    bitrate: Bitrate,
+    stop: &Stopper,
+) -> Result<(AudioInput, NowPlaying), RadioError> {
     let runtime = Handle::try_current().map_err(|_| RadioError::Setup)?;
     let (sender, receiver) = mpsc::channel(CHUNKS);
     let now = NowPlaying::default();
     runtime.spawn(download(
         station.stream.clone(),
+        station.delivery,
+        bitrate,
         sender,
         now.clone(),
         stop.token(),
@@ -63,6 +71,8 @@ pub fn open(station: &Station, stop: &Stopper) -> Result<(AudioInput, NowPlaying
 /// is an error that goes to ffmpeg's input, the playback fails with it.
 async fn download(
     stream: StreamUrl,
+    delivery: Delivery,
+    bitrate: Bitrate,
     sender: mpsc::Sender<io::Result<Vec<u8>>>,
     now: NowPlaying,
     stop: CancellationToken,
@@ -70,7 +80,7 @@ async fn download(
     let result = tokio::select! {
         () = stop.cancelled() => return,
         () = sender.closed() => return,
-        result = send_stream(&stream, &sender, &now) => result,
+        result = send_stream(&stream, delivery, bitrate, &sender, &now) => result,
     };
     if let Err(err) = result {
         warn!("the radio at {} failed: {}", stream.host(), chain(&err));
@@ -81,14 +91,22 @@ async fn download(
 /// `Ok` when ffmpeg is gone. A stream not heard for `UNHEARD` is let go, it costs the
 /// network and the station drops a listener that falls behind anyway. It is fetched again
 /// once ffmpeg read what the channel held, while the rest of the audio the bot kept ready
-/// plays, so it goes on live.
+/// plays, so it goes on live. HLS goes on where it stopped while the station still lists
+/// that file.
 async fn send_stream(
     stream: &StreamUrl,
+    delivery: Delivery,
+    bitrate: Bitrate,
     sender: &mpsc::Sender<io::Result<Vec<u8>>>,
     now: &NowPlaying,
 ) -> Result<(), RadioError> {
+    let mut position = hls::Position::default();
     loop {
-        match listen(stream, sender, now).await? {
+        let listened = match delivery {
+            Delivery::Stream => listen(stream, sender, now).await?,
+            Delivery::Hls => hls::listen(stream, bitrate, sender, &mut position).await?,
+        };
+        match listened {
             Listened::Closed => return Ok(()),
             Listened::Unheard { dropped } => {
                 debug!(
@@ -107,8 +125,8 @@ async fn send_stream(
     }
 }
 
-/// Why `listen` let a stream go.
-enum Listened {
+/// Why `listen` or `hls::listen` let a stream go.
+pub(super) enum Listened {
     /// ffmpeg is gone.
     Closed,
     /// Nothing reached ffmpeg for `UNHEARD`, `dropped` chunks meanwhile.

@@ -12,7 +12,7 @@ use crate::{
     sources::radio::{
         RadioError,
         net::{Blocked, head_end, icy_head, is_public, own_addresses, public_only, reachable},
-        station::station,
+        station::{Delivery, station},
     },
 };
 
@@ -215,7 +215,13 @@ async fn a_failed_request_never_shows_its_link() {
 async fn a_name_that_leads_to_a_private_address_is_never_played() {
     let server = serve(&[("/live", reply(STREAM, b"abcd").stalling())]).await;
     let link = server.url("/live").replace("127.0.0.1", "localhost");
-    let track = station(Url::parse(&link).unwrap(), &HeaderMap::new(), None).unwrap();
+    let track = station(
+        Url::parse(&link).unwrap(),
+        Delivery::Stream,
+        &HeaderMap::new(),
+        None,
+    )
+    .unwrap();
     let (reader, _) = open_track(&track, &Stopper::new());
     let (data, end) = read_all(reader).await;
     assert!(data.is_empty());

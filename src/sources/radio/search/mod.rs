@@ -15,7 +15,7 @@ use tracing::{debug, warn};
 use url::Url;
 
 use super::{
-    BoxError, Limit, RadioError, chain,
+    Bitrate, BoxError, Limit, RadioError, chain,
     link::find,
     net::client,
     station::{Listed, StreamUrl},
@@ -92,16 +92,23 @@ impl Deadline {
     }
 }
 
-/// The links tried so far, each only once, why the last one failed, and whether a
-/// station found sends HLS, left out.
-#[derive(Default)]
+/// The links tried so far, each only once, and why the last one failed. `bitrate`
+/// chooses the variant of an HLS station.
 struct Tries {
     links: Vec<Url>,
     failure: Option<RadioError>,
-    hls: bool,
+    bitrate: Bitrate,
 }
 
 impl Tries {
+    fn new(bitrate: Bitrate) -> Self {
+        Self {
+            links: Vec::new(),
+            failure: None,
+            bitrate,
+        }
+    }
+
     /// The station at `link`, `None` when it fails or was tried already.
     async fn station(
         &mut self,
@@ -113,7 +120,7 @@ impl Tries {
             return None;
         }
         match deadline
-            .run(TRY_TIMEOUT.get(), find(&link, Some(listed)))
+            .run(TRY_TIMEOUT.get(), find(&link, Some(listed), self.bitrate))
             .await
         {
             Ok(track) => Some(track),
@@ -135,19 +142,20 @@ impl Tries {
 /// homepage the directory gives: a station often gives a placeholder or nothing.
 /// `NotPlaying` when stations were found but none plays, `Search` when Radio Browser
 /// cannot be asked and TuneIn found no station.
-pub(super) async fn search(phrase: &str) -> Result<TrackRef, RadioError> {
-    search_in(&DIRECTORIES, phrase).await
+pub(super) async fn search(phrase: &str, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
+    search_in(&DIRECTORIES, phrase, bitrate).await
 }
 
 /// `search` in `directories`.
 pub(super) async fn search_in(
     directories: &Directories<'_>,
     phrase: &str,
+    bitrate: Bitrate,
 ) -> Result<TrackRef, RadioError> {
     let client = client()?;
     let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
     let tunein_deadline = Deadline(deadline.0.min(Instant::now() + TUNEIN_TIMEOUT.get()));
-    let mut tries = Tries::default();
+    let mut tries = Tries::new(bitrate);
     let tunein = TuneIn {
         client,
         search: directories.tunein_search,
@@ -170,7 +178,7 @@ pub(super) async fn search_in(
         .await;
     let listings = match asked {
         Ok(listings) => listings,
-        Err(err) if tries.failure.is_some() || tries.hls => {
+        Err(err) if tries.failure.is_some() => {
             warn!(
                 "the Radio Browser search failed after TuneIn: {}",
                 chain(err.as_ref())
@@ -193,10 +201,6 @@ pub(super) async fn search_in(
     }
     match tries.failure {
         Some(err) => Err(RadioError::NotPlaying(Box::new(err))),
-        None if tries.hls || listings.iter().any(|listing| listing.hls != 0) => {
-            debug!("the radio search found only HLS stations");
-            Err(RadioError::Hls)
-        }
         None => Err(RadioError::NoStation),
     }
 }
@@ -258,12 +262,12 @@ pub(super) async fn choices_in(
         base: directories.tunein,
         deadline: &tunein_deadline,
     };
-    let (mut found, mut hls) = tunein.list(phrase, count).await.unwrap_or_else(|err| {
+    let mut found = tunein.list(phrase, count).await.unwrap_or_else(|err| {
         warn!(
             "the TuneIn search failed, Radio Browser is left: {}",
             chain(err.as_ref())
         );
-        (Vec::new(), false)
+        Vec::new()
     });
     if found.len() < count {
         let asked = deadline
@@ -274,7 +278,6 @@ pub(super) async fn choices_in(
             .await;
         match asked {
             Ok(listings) => {
-                hls |= listings.iter().any(|listing| listing.hls != 0);
                 for (candidate, about) in listings.iter().filter_map(Listing::candidate) {
                     let known = found
                         .iter()
@@ -292,20 +295,17 @@ pub(super) async fn choices_in(
         }
     }
     found.truncate(count);
-    if !found.is_empty() {
-        Ok(found)
-    } else if hls {
-        Err(RadioError::Hls)
-    } else {
-        Err(RadioError::NoStation)
+    if found.is_empty() {
+        return Err(RadioError::NoStation);
     }
+    Ok(found)
 }
 
 /// The station picked from `!search`: its links in order, the first that plays. The
 /// failure of the last link when none does.
-pub(super) async fn pick(candidate: &Candidate) -> Result<TrackRef, RadioError> {
+pub(super) async fn pick(candidate: &Candidate, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
     let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
-    let mut tries = Tries::default();
+    let mut tries = Tries::new(bitrate);
     let listed = Listed {
         name: &candidate.name,
         homepage: &candidate.homepage,

@@ -100,6 +100,8 @@ pub async fn pick(config: &Config, pick: &Pick) -> Result<Found, String> {
         Pick::Soundcloud(id) => soundcloud::pick(yt_dlp, *id)
             .await
             .map_err(|err| told(&err)),
-        Pick::Radio(station) => radio::pick(station).await.map_err(|err| err.to_string()),
+        Pick::Radio(station) => radio::pick(station, config.audio.bitrate)
+            .await
+            .map_err(|err| err.to_string()),
     }
 }

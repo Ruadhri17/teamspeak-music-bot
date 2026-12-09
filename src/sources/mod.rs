@@ -298,7 +298,7 @@ pub async fn resolve(
         SourceKind::Twitch => twitch::resolve(yt_dlp, query)
             .await
             .map_err(|err| told(&err)),
-        SourceKind::Radio => radio::resolve(query, kind)
+        SourceKind::Radio => radio::resolve(query, kind, config.audio.bitrate)
             .await
             .map_err(|err| err.to_string()),
         SourceKind::Local => match query {
@@ -350,7 +350,8 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Open
             .map(AudioInput::File)
             .map_err(|err| format!("cannot open {}: {err}", path.display())),
         Location::Radio(station) => {
-            let (input, now_playing) = radio::open(station, stop).map_err(|err| err.to_string())?;
+            let (input, now_playing) =
+                radio::open(station, config.audio.bitrate, stop).map_err(|err| err.to_string())?;
             return Ok(Opened {
                 input,
                 now_playing: Some(now_playing),

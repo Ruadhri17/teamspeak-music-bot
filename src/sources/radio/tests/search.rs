@@ -11,13 +11,14 @@ use tracing::{
     subscriber::{DefaultGuard, NoSubscriber},
 };
 
-use super::{Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
+use super::{BITRATE, Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
 
 use crate::sources::{
     Location, QueryType, SearchKind, TrackRef,
     radio::{
         Candidate, RadioError, resolve,
         search::{Directories, choices_in, pick, search_in, stream_format},
+        station::Delivery,
         use_real_timeouts,
     },
 };
@@ -33,7 +34,7 @@ async fn rb_search_at(base: &str, phrase: &str) -> Result<TrackRef, RadioError> 
         tunein: "http://127.0.0.1:1",
         radio_browser: base,
     };
-    search_in(&directories, phrase).await
+    search_in(&directories, phrase, BITRATE).await
 }
 
 async fn rb_search(api: &Server, phrase: &str) -> Result<TrackRef, RadioError> {
@@ -50,7 +51,20 @@ async fn both(
         tunein: &tunein.url(""),
         radio_browser: &radio_browser.url(""),
     };
-    search_in(&directories, phrase).await
+    search_in(&directories, phrase, BITRATE).await
+}
+
+const HLS: &str = "HTTP/1.1 200 OK\nContent-Type: application/vnd.apple.mpegurl";
+
+fn hls_playlist() -> Reply {
+    reply(
+        HLS,
+        b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n1.aac\n#EXTINF:6,\n2.aac\n",
+    )
+}
+
+fn hls_file() -> Reply {
+    reply("HTTP/1.1 200 OK\nContent-Type: audio/aac", b"audio")
 }
 
 fn opml(body: serde_json::Value) -> Reply {
@@ -95,13 +109,8 @@ async fn radio_browser_with(name: &str, link: &str) -> Server {
 
 #[tokio::test]
 async fn a_search_plays_the_first_listed_station_that_answers() {
-    let stations = serve(&[
-        ("/live", reply(STREAM, b"").stalling()),
-        ("/hls", reply(STREAM, b"").stalling()),
-    ])
-    .await;
+    let stations = serve(&[("/live", reply(STREAM, b"").stalling())]).await;
     let entries = json!([
-        {"name": "HLS FM", "url_resolved": stations.url("/hls"), "hls": 1},
         {"name": "Gone FM", "url": "pls", "url_resolved": stations.url("/gone")},
         {"name": "Ftp FM", "url": "ftp://ftp.example/live", "url_resolved": "ftp://ftp.example/live"},
         {"name": "Listed FM", "url": stations.url("/live"), "homepage": "https://listed.example/", "url_resolved": stations.url("/stale")},
@@ -254,7 +263,9 @@ async fn real_search_finds_a_station_by_its_name() {
         tunein: "http://127.0.0.1:1",
         radio_browser: "https://all.api.radio-browser.info",
     };
-    let track = search_in(&directories, "groove salad").await.unwrap();
+    let track = search_in(&directories, "groove salad", BITRATE)
+        .await
+        .unwrap();
     assert!(
         track.title.starts_with("SomaFM Groove Salad"),
         "{}",
@@ -326,13 +337,16 @@ async fn a_search_tries_each_link_once_and_the_resolved_one_after_the_added_one(
 }
 
 #[tokio::test]
-async fn a_search_of_only_hls_stations_says_so() {
-    let body = r#"[{"name": "HLS FM", "url": "https://hls.example/live.m3u8", "hls": 1}]"#;
-    let api = serve(&[(SEARCH, reply(JSON, body.as_bytes()))]).await;
-    assert!(matches!(
-        rb_search(&api, "test fm").await,
-        Err(RadioError::Hls)
-    ));
+async fn a_search_plays_an_hls_station() {
+    let stations = serve(&[("/live.m3u8", hls_playlist()), ("/1.aac", hls_file())]).await;
+    let body = json!([{"name": "HLS FM", "url": stations.url("/live.m3u8"), "hls": 1}]);
+    let api = serve(&[(SEARCH, reply(JSON, body.to_string().as_bytes()))]).await;
+    let track = rb_search(&api, "test fm").await.unwrap();
+    assert_eq!(track.title, "HLS FM");
+    let Location::Radio(station) = &track.location else {
+        panic!("{track:?}");
+    };
+    assert_eq!(station.delivery, Delivery::Hls);
 }
 
 #[tokio::test]
@@ -435,8 +449,13 @@ async fn tunein_comes_first_with_its_name_and_homepage() {
 }
 
 #[tokio::test]
-async fn tunein_hls_links_are_skipped() {
-    let stations = serve(&[("/live", reply(STREAM, b"").stalling())]).await;
+async fn tunein_hls_links_play() {
+    let stations = serve(&[
+        ("/live.m3u8", hls_playlist()),
+        ("/1.aac", hls_file()),
+        ("/live", reply(STREAM, b"").stalling()),
+    ])
+    .await;
     let tunein = serve(&[
         (
             TUNEIN_SEARCH,
@@ -445,11 +464,9 @@ async fn tunein_hls_links_are_skipped() {
         (
             &tune("s1"),
             opml(json!([
-                {"url": stations.url("/hls"), "media_type": "hls"},
-                {"url": stations.url("/advanced"), "is_hls_advanced": "true"},
-                {"url": stations.url("/flagged"), "is_hls_advanced": true},
                 {"url": "ftp://ftp.example/live"},
-                {"url": stations.url("/live"), "is_hls_advanced": "false"},
+                {"url": stations.url("/live.m3u8"), "media_type": "hls", "is_hls_advanced": "true"},
+                {"url": stations.url("/live")},
             ])),
         ),
     ])
@@ -462,7 +479,7 @@ async fn tunein_hls_links_are_skipped() {
             .title,
         "Test FM"
     );
-    assert_eq!(targets(&stations), ["/live"]);
+    assert_eq!(targets(&stations), ["/live.m3u8", "/1.aac"]);
 }
 
 #[tokio::test]
@@ -616,7 +633,7 @@ async fn real_tunein_finds_a_station_by_its_name() {
         tunein: "https://opml.radiotime.com",
         radio_browser: "http://127.0.0.1:1",
     };
-    let track = search_in(&directories, "jazz24").await.unwrap();
+    let track = search_in(&directories, "jazz24", BITRATE).await.unwrap();
     assert!(track.title.contains("Jazz24"), "{}", track.title);
 }
 
@@ -722,7 +739,6 @@ async fn tunein_links_that_cannot_play_take_no_try() {
                 {"url": "ftp://ftp.example/a"},
                 {"url": "ftp://ftp.example/b"},
                 {"url": "ftp://ftp.example/c"},
-                {"url": stations.url("/hls"), "media_type": "HLS"},
                 {"url": "http://cdn-cms.tunein.com/service/Audio/notcompatible.enUS.mp3"},
                 {"url": "http://cdn-cms.tunein.com/service/Audio/notcompatible.enUS.mp3?a"},
                 {"url": "http://cdn-cms.tunein.com/service/Audio/notcompatible.enUS.mp3?b"},
@@ -878,7 +894,15 @@ async fn a_link_tunein_tried_counts_in_radio_browser() {
 }
 
 #[tokio::test]
-async fn a_tunein_station_of_only_hls_says_so() {
+async fn a_tunein_station_of_an_hls_kind_the_bot_cannot_play_says_why() {
+    let stations = serve(&[(
+        "/live.m3u8",
+        reply(
+            HLS,
+            b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:6,\n1.m4s\n",
+        ),
+    )])
+    .await;
     let tunein = serve(&[
         (
             TUNEIN_SEARCH,
@@ -886,7 +910,7 @@ async fn a_tunein_station_of_only_hls_says_so() {
         ),
         (
             &tune("s1"),
-            opml(json!([{"url": "https://hls.example/live.m3u8", "media_type": "hls"}])),
+            opml(json!([{"url": stations.url("/live.m3u8"), "media_type": "hls"}])),
         ),
     ])
     .await;
@@ -896,7 +920,10 @@ async fn a_tunein_station_of_only_hls_says_so() {
     ] {
         let radio_browser = serve(&[(SEARCH, answer)]).await;
         let err = both(&tunein, &radio_browser, "test fm").await.unwrap_err();
-        assert!(matches!(err, RadioError::Hls), "{err:?}");
+        let RadioError::NotPlaying(last) = err else {
+            panic!("{err:?}");
+        };
+        assert!(matches!(*last, RadioError::Hls), "{last:?}");
     }
 }
 
@@ -994,7 +1021,7 @@ async fn a_radio_search_finds_no_albums_or_playlists() {
     let query = QueryType::Phrase("jazz".to_owned());
     for kind in [SearchKind::Album, SearchKind::Playlist] {
         assert!(matches!(
-            resolve(&query, kind).await,
+            resolve(&query, kind, BITRATE).await,
             Err(RadioError::NoAlbums)
         ));
     }
@@ -1029,7 +1056,7 @@ async fn tunein_with_two_stations(stations: &Server) -> Server {
             tunein_found(json!([
                 station("Test FM One", "s1"),
                 station("Other Radio", "s9"),
-                station("Test FM HLS", "s2"),
+                station("Test FM Ftp", "s2"),
                 station("Test FM Two", "s3"),
             ])),
         ),
@@ -1046,7 +1073,7 @@ async fn tunein_with_two_stations(stations: &Server) -> Server {
         ),
         (
             &tune("s2"),
-            opml(json!([{"url": stations.url("/hls"), "media_type": "hls"}])),
+            opml(json!([{"url": "ftp://ftp.example/live"}])),
         ),
         (
             &tune("s3"),
@@ -1062,7 +1089,6 @@ async fn a_list_has_tunein_first_then_radio_browser_without_trying_a_link() {
     let tunein = tunein_with_two_stations(&stations).await;
     let entries = json!([
         {"name": "Same FM", "url": stations.url("/one"), "codec": "MP3", "bitrate": 128},
-        {"name": "HLS FM", "url": stations.url("/hls.m3u8"), "hls": 1},
         {"name": "Browser FM", "url": stations.url("/four"), "codec": "AAC+", "bitrate": 64},
         {"name": "Plain FM", "url_resolved": stations.url("/five"), "codec": 5, "bitrate": -1},
         {"name": "Odd FM", "url": stations.url("/six"), "codec": "[b]x[/b]", "bitrate": "96"},
@@ -1096,23 +1122,7 @@ async fn a_list_asks_radio_browser_only_for_what_tunein_lacks() {
 
 #[tokio::test]
 async fn a_list_tells_why_it_is_empty() {
-    let stations = serve(&[]).await;
-    let hls_only = serve(&[
-        (
-            TUNEIN_SEARCH,
-            tunein_found(json!([station("Test FM HLS", "s2")])),
-        ),
-        (
-            &tune("s2"),
-            opml(json!([{"url": stations.url("/hls"), "media_type": "hls"}])),
-        ),
-    ])
-    .await;
     let empty = serve(&[(SEARCH, reply(JSON, b"[]"))]).await;
-    assert!(matches!(
-        listed(&hls_only, &empty, FIVE).await,
-        Err(RadioError::Hls)
-    ));
     let nothing = serve(&[(TUNEIN_SEARCH, tunein_found(json!([])))]).await;
     assert!(matches!(
         listed(&nothing, &empty, FIVE).await,
@@ -1133,7 +1143,7 @@ async fn a_pick_plays_the_first_link_that_answers_with_the_listed_name() {
     let found = listed(&tunein, &radio_browser, NonZeroUsize::MIN)
         .await
         .unwrap();
-    let track = pick(&found[0].0).await.unwrap();
+    let track = pick(&found[0].0, BITRATE).await.unwrap();
     assert_eq!(track.title, "Test FM One");
     assert_eq!(page(&track).as_deref(), Some("https://one.example/"));
     assert_eq!(targets(&stations), ["/one", "/one-low"]);
@@ -1147,7 +1157,7 @@ async fn a_pick_that_does_not_play_tells_why() {
     let found = listed(&tunein, &radio_browser, NonZeroUsize::MIN)
         .await
         .unwrap();
-    let Err(RadioError::PickedNotPlaying(last)) = pick(&found[0].0).await else {
+    let Err(RadioError::PickedNotPlaying(last)) = pick(&found[0].0, BITRATE).await else {
         panic!("the pick played");
     };
     assert!(matches!(*last, RadioError::Status(404)));
@@ -1289,13 +1299,13 @@ async fn a_long_list_describes_every_station_with_its_own_links() {
 }
 
 #[tokio::test]
-async fn a_list_of_only_hls_from_radio_browser_says_so() {
+async fn a_list_takes_hls_stations() {
     let stations = serve(&[]).await;
     let nothing = serve(&[(TUNEIN_SEARCH, tunein_found(json!([])))]).await;
-    let entries = json!([{"name": "HLS FM", "url": stations.url("/hls.m3u8"), "hls": 1}]);
+    let entries =
+        json!([{"name": "HLS FM", "url": stations.url("/hls.m3u8"), "hls": 1, "codec": "AAC"}]);
     let radio_browser = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
-    assert!(matches!(
-        listed(&nothing, &radio_browser, FIVE).await,
-        Err(RadioError::Hls)
-    ));
+    let found = listed(&nothing, &radio_browser, FIVE).await.unwrap();
+    assert_eq!(names(&found), [("HLS FM", Some("AAC"))]);
+    assert!(stations.requests().is_empty());
 }

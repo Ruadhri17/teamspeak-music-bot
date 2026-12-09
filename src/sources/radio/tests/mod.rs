@@ -1,3 +1,4 @@
+mod hls;
 mod link;
 mod metadata;
 mod net;
@@ -23,9 +24,12 @@ use url::Url;
 use super::{NowPlaying, RadioError, TEST_PORTS, metadata::Splitter, open, resolve};
 use crate::{
     audio::AudioInput,
+    config::Bitrate,
     process::Stopper,
     sources::{Location, QueryType, SearchKind, TrackRef},
 };
+
+const BITRATE: Bitrate = Bitrate::new(96).unwrap();
 
 const STREAM: &str = "HTTP/1.1 200 OK\nContent-Type: audio/mpeg\nicy-name: Test FM\nicy-url: https://test.example/\nicy-metaint: 4";
 
@@ -47,11 +51,13 @@ fn page(track: &TrackRef) -> Option<String> {
 
 async fn found(link: &str) -> Result<TrackRef, RadioError> {
     let query = QueryType::Link(Url::parse(link).unwrap());
-    resolve(&query, SearchKind::Track).await.map(|found| {
-        assert_eq!(found.tracks.len(), 1);
-        assert_eq!(found.playlist, None);
-        found.tracks.into_iter().next().unwrap()
-    })
+    resolve(&query, SearchKind::Track, BITRATE)
+        .await
+        .map(|found| {
+            assert_eq!(found.tracks.len(), 1);
+            assert_eq!(found.playlist, None);
+            found.tracks.into_iter().next().unwrap()
+        })
 }
 
 fn shown(err: &(dyn std::error::Error + 'static)) -> String {
@@ -62,10 +68,18 @@ fn shown(err: &(dyn std::error::Error + 'static)) -> String {
 }
 
 fn open_track(track: &TrackRef, stop: &Stopper) -> (Box<dyn Read + Send>, NowPlaying) {
+    open_at(track, BITRATE, stop)
+}
+
+fn open_at(
+    track: &TrackRef,
+    bitrate: Bitrate,
+    stop: &Stopper,
+) -> (Box<dyn Read + Send>, NowPlaying) {
     let Location::Radio(station) = &track.location else {
         panic!("not a radio: {track:?}");
     };
-    let (input, now) = open(station, stop).unwrap();
+    let (input, now) = open(station, bitrate, stop).unwrap();
     let AudioInput::Stream(reader) = input else {
         panic!("a radio is a stream");
     };

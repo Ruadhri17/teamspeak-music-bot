@@ -4,7 +4,7 @@ use url::Url;
 
 use super::{Reply, STREAM, found, headers, page, reply, serve};
 use crate::sources::radio::{
-    RadioError,
+    RadioError, hls,
     link::{Format, Kind, kind, playlist_entries},
 };
 
@@ -174,12 +174,6 @@ fn a_relative_entry_is_read_against_the_playlist() {
 }
 
 #[test]
-fn an_hls_playlist_is_refused() {
-    let hls = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=128000\nchunks.m3u8\n";
-    assert!(matches!(entry(hls, Format::M3u), Err(RadioError::Hls)));
-}
-
-#[test]
 fn a_playlist_without_a_web_link_has_no_stream() {
     for (text, kind) in [
         ("", Format::M3u),
@@ -250,7 +244,7 @@ async fn answers_that_are_no_stream_are_refused() {
             "/hls.m3u8",
             reply(
                 "HTTP/1.1 200 OK\nContent-Type: application/vnd.apple.mpegurl",
-                b"#EXTM3U\n#EXT-X-TARGETDURATION:6\nseg1.ts\n",
+                b"#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI=\"init.mp4\"\nseg1.m4s\n",
             ),
         ),
         (
@@ -301,16 +295,29 @@ async fn answers_that_are_no_stream_are_refused() {
 
 #[tokio::test]
 async fn a_huge_playlist_is_refused() {
-    let body = vec![b'#'; 70 * 1024];
-    let server = serve(&[(
-        "/big.m3u",
-        reply("HTTP/1.1 200 OK\nContent-Type: audio/x-mpegurl", &body),
-    )])
+    let server = serve(&[
+        (
+            "/big.pls",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: audio/x-scpls",
+                &vec![b'#'; 70 * 1024],
+            ),
+        ),
+        (
+            "/big.m3u",
+            reply(
+                "HTTP/1.1 200 OK\nContent-Type: audio/x-mpegurl",
+                &vec![b'#'; hls::MAX_PLAYLIST + 1],
+            ),
+        ),
+    ])
     .await;
-    assert!(matches!(
-        found(&server.url("/big.m3u")).await,
-        Err(RadioError::NotStream)
-    ));
+    for path in ["/big.pls", "/big.m3u"] {
+        assert!(matches!(
+            found(&server.url(path)).await,
+            Err(RadioError::NotStream)
+        ));
+    }
 }
 
 #[tokio::test]

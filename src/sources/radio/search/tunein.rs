@@ -10,7 +10,7 @@ use std::time::Duration;
 use futures::future::join_all;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use reqwest::Client;
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 use tracing::debug;
 use url::Url;
 
@@ -39,15 +39,6 @@ const DESCRIBE_TIMEOUT: Limit = Limit {
 /// Where TuneIn keeps the recording it gives for a station its apps cannot play: a file,
 /// not the station.
 const PLACEHOLDER_HOST: &str = "cdn-cms.tunein.com";
-
-/// `true` or `"true"`, anything else is `false`.
-fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    Ok(match serde_json::Value::deserialize(deserializer)? {
-        serde_json::Value::Bool(flag) => flag,
-        serde_json::Value::String(text) => text == "true",
-        _ => false,
-    })
-}
 
 /// Whether `id` names a station on TuneIn: `s` and digits.
 fn is_station_id(id: &str) -> bool {
@@ -135,23 +126,14 @@ struct Tune {
     url: String,
     #[serde(default, deserialize_with = "or_default")]
     media_type: String,
-    #[serde(default, deserialize_with = "flag")]
-    is_hls_advanced: bool,
     /// In kbit/s, 0 when not known.
     #[serde(default, deserialize_with = "number")]
     bitrate: u32,
 }
 
 impl Tune {
-    fn is_hls(&self) -> bool {
-        self.media_type.eq_ignore_ascii_case("hls") || self.is_hls_advanced
-    }
-
-    /// The link to play, `None` for HLS, without a web link or for TuneIn's own recording.
+    /// The link to play, `None` without a web link or for TuneIn's own recording.
     fn link(&self) -> Option<Url> {
-        if self.is_hls() {
-            return None;
-        }
         Url::parse(&self.url)
             .ok()
             .filter(|url| is_web(url) && url.host_str() != Some(PLACEHOLDER_HOST))
@@ -203,7 +185,6 @@ impl TuneIn<'_> {
                 name: &station.title,
                 homepage: &homepage,
             };
-            tries.hls |= tunes.iter().any(Tune::is_hls);
             for link in tunes.iter().filter_map(Tune::link) {
                 if tries.links.len() == limit {
                     return Ok(None);
@@ -222,14 +203,14 @@ impl TuneIn<'_> {
     /// Up to `count` stations whose names hold every word of `phrase`, for `!search`, with
     /// the format of their first link. They are described a few at once and their links
     /// are not tried. `Err` when TuneIn cannot be asked, also when it found stations and
-    /// described none of them. The flag tells whether a station sends HLS, left out.
+    /// described none of them.
     pub(super) async fn list(
         &self,
         phrase: &str,
         count: usize,
-    ) -> Result<(Vec<(Candidate, Option<String>)>, bool), BoxError> {
+    ) -> Result<Vec<(Candidate, Option<String>)>, BoxError> {
         let found = self.find(phrase).await?;
-        // Some send only HLS and are left out, so a few more are described.
+        // Some have no link the bot can play and are left out, so a few more are described.
         let stations: Vec<&Entry> = named(&found, phrase)
             .take(count.max(MAX_STATIONS))
             .collect();
@@ -237,7 +218,6 @@ impl TuneIn<'_> {
         for batch in stations.chunks(MAX_STATIONS) {
             described.extend(join_all(batch.iter().map(|station| self.describe(station))).await);
         }
-        let mut hls = false;
         let mut unanswered = None;
         let mut candidates = Vec::with_capacity(stations.len());
         for (station, described) in stations.into_iter().zip(described) {
@@ -248,7 +228,6 @@ impl TuneIn<'_> {
                     continue;
                 }
             };
-            hls |= tunes.iter().any(Tune::is_hls);
             let playable: Vec<(&Tune, Url)> = tunes
                 .iter()
                 .filter_map(|tune| tune.link().map(|link| (tune, link)))
@@ -277,7 +256,7 @@ impl TuneIn<'_> {
             return Err(err);
         }
         candidates.truncate(count);
-        Ok((candidates, hls))
+        Ok(candidates)
     }
 
     /// What the TuneIn search finds for `phrase`.

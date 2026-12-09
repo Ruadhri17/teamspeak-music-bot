@@ -4,7 +4,7 @@
 //! - Any `http` or `https` link of a host no other source knows comes here.
 //! - A link may point to the stream or to a `.pls` or `.m3u` playlist of it, the first
 //!   stream of the playlist that answers plays, see `link`.
-//! - TODO: HLS (`.m3u8`), it is refused for now.
+//! - HLS (`.m3u8`) plays too, the bot fetches its files itself, see `hls`.
 //! - Links come from anyone on the chat, so only public addresses that are not the bot's
 //!   own are reached, see `net`. A link to the network of the bot (a router page, a
 //!   local service, a service of its own host) is refused, also after a redirect.
@@ -19,6 +19,7 @@
 //! - A search phrase finds a station by its name in the directories of `search`. Their
 //!   links are checked like links on the chat.
 
+mod hls;
 mod link;
 mod metadata;
 mod net;
@@ -34,7 +35,10 @@ use tokio::time::timeout;
 use tracing::{debug, warn};
 use url::Url;
 
-use crate::sources::{Found, QueryType, SearchKind, TrackRef};
+use crate::{
+    config::Bitrate,
+    sources::{Found, QueryType, SearchKind, TrackRef},
+};
 use link::find;
 
 pub use metadata::NowPlaying;
@@ -125,8 +129,10 @@ pub enum RadioError {
     NotStream,
     #[error("this link is an audio file, not a radio stream")]
     File,
-    #[error("HLS radio streams are not supported yet")]
+    #[error("this kind of HLS radio stream is not supported yet")]
     Hls,
+    #[error("this radio stream is encrypted, the bot cannot play it")]
+    Encrypted,
     #[error("the radio playlist has no stream")]
     EmptyPlaylist,
     #[error("the radio playlist points to another playlist")]
@@ -167,11 +173,15 @@ impl RadioError {
 /// The station of a link, or the one a search phrase finds, by the headers of its stream:
 /// the stream itself is not read. A failure is logged with its causes and the host of the
 /// link only.
-pub async fn resolve(query: &QueryType, kind: SearchKind) -> Result<Found, RadioError> {
+pub async fn resolve(
+    query: &QueryType,
+    kind: SearchKind,
+    bitrate: Bitrate,
+) -> Result<Found, RadioError> {
     let track = match query {
-        QueryType::Link(url) => look_up(url).await,
+        QueryType::Link(url) => look_up(url, bitrate).await,
         QueryType::Phrase(_) if kind != SearchKind::Track => Err(RadioError::NoAlbums),
-        QueryType::Phrase(phrase) => look_for(phrase).await,
+        QueryType::Phrase(phrase) => look_for(phrase, bitrate).await,
     };
     track.map(Found::track)
 }
@@ -192,8 +202,8 @@ pub async fn search(
 }
 
 /// The station picked from `!search`, the first of its links that plays.
-pub async fn pick(candidate: &Candidate) -> Result<Found, RadioError> {
-    let result = search::pick(candidate).await;
+pub async fn pick(candidate: &Candidate, bitrate: Bitrate) -> Result<Found, RadioError> {
+    let result = search::pick(candidate, bitrate).await;
     match &result {
         Ok(track) => debug!("the picked radio {} plays", track.title),
         Err(err) if err.is_failure() => {
@@ -212,8 +222,8 @@ pub async fn pick(candidate: &Candidate) -> Result<Found, RadioError> {
     result.map(Found::track)
 }
 
-async fn look_for(phrase: &str) -> Result<TrackRef, RadioError> {
-    let result = search::search(phrase).await;
+async fn look_for(phrase: &str, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
+    let result = search::search(phrase, bitrate).await;
     match &result {
         Ok(track) => debug!("the radio search found {}", track.title),
         Err(err) if err.is_failure() => warn!("the radio search failed: {}", chain(err)),
@@ -222,9 +232,9 @@ async fn look_for(phrase: &str) -> Result<TrackRef, RadioError> {
     result
 }
 
-async fn look_up(url: &Url) -> Result<TrackRef, RadioError> {
+async fn look_up(url: &Url, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
     let host = url.host_str().unwrap_or_default();
-    let result = timeout(LOOKUP_TIMEOUT.get(), find(url, None))
+    let result = timeout(LOOKUP_TIMEOUT.get(), find(url, None, bitrate))
         .await
         .unwrap_or(Err(RadioError::Timeout));
     match &result {
