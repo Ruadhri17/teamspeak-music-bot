@@ -6,7 +6,7 @@ use std::{
 };
 
 use tempfile::TempDir;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 use crate::{
     audio::{AudioInput, FRAME_DURATION, PlayResult},
@@ -111,6 +111,7 @@ impl Harness {
         let (requests_tx, requests_rx) = mpsc::channel(8);
         let (control_tx, control_rx) = watch::channel(AudioControl::default());
         let (heard_tx, heard_rx) = watch::channel(Heard::default());
+        let lookup_slots = Arc::new(Semaphore::new(config.sources.max_parallel_lookups.get()));
         let (config_tx, config_rx) = watch::channel(Arc::new(config));
         let (reload_tx, reload_rx) = mpsc::channel(1);
         let launcher = FakeLauncher::default();
@@ -126,6 +127,7 @@ impl Harness {
             },
             Box::new(launcher.clone()),
             location,
+            lookup_slots,
         );
 
         Self {
