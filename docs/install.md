@@ -33,7 +33,7 @@ At the end setup lists where everything is:
 | What | Where |
 | --- | --- |
 | User and group | `tsmusic` |
-| Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml`. The bot may write this folder, for `!config set`, after which `config.toml` belongs to `tsmusic`. `secrets.toml` must stay owned by `tsmusic` with mode `0600`, otherwise the bot refuses to start |
+| Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml`, the bot's own file `/etc/tsmusic/bots/bot1.toml` when it has one. The bot may write this folder, for `!config set`, after which `config.toml` belongs to `tsmusic`. `secrets.toml` must stay owned by `tsmusic` with mode `0600`, otherwise the bot refuses to start |
 | The bot's own files (identity) | `/var/lib/tsmusic` |
 | The binary | `/usr/local/bin/tsmusic` |
 | The systemd unit | `/etc/systemd/system/tsmusic.service`, with the service |
