@@ -1,13 +1,14 @@
 use crate::{
     commands::Command,
     config::{GroupRef, PermissionsConfig},
-    permissions::{Denied, Group, Role, check, role},
+    permissions::{Denied, Group, Role, check, is_fleet_admin, role},
 };
 
 fn config() -> PermissionsConfig {
     PermissionsConfig {
         admin_groups: vec![GroupRef::Name("Admin".into()), GroupRef::Id(6)],
         blocked_groups: vec![GroupRef::Name("No Bot".into()), GroupRef::Id(9)],
+        ..PermissionsConfig::default()
     }
 }
 
@@ -45,6 +46,7 @@ fn non_ascii_names_ignore_case() {
     let config = PermissionsConfig {
         admin_groups: vec![GroupRef::Name("Właściciel".into())],
         blocked_groups: Vec::new(),
+        ..PermissionsConfig::default()
     };
     assert_eq!(role(&config, &[named(3, "WŁAŚCICIEL")]), Role::Admin);
 }
@@ -65,6 +67,7 @@ fn a_name_is_not_read_as_an_id() {
     let config = PermissionsConfig {
         admin_groups: vec![GroupRef::Name("6".into())],
         blocked_groups: Vec::new(),
+        ..PermissionsConfig::default()
     };
     assert_eq!(role(&config, &[named(6, "Normal")]), Role::User);
 }
@@ -91,6 +94,7 @@ fn empty_config_makes_everyone_a_user() {
     let config = PermissionsConfig {
         admin_groups: Vec::new(),
         blocked_groups: Vec::new(),
+        ..PermissionsConfig::default()
     };
     assert_eq!(role(&config, &[named(2, "Admin")]), Role::User);
 }
@@ -180,4 +184,18 @@ fn blocked_is_refused_everything() {
             );
         }
     }
+}
+
+#[test]
+fn the_admins_of_the_fleet_are_admins_of_every_bot() {
+    let config = PermissionsConfig {
+        admin_groups: vec![GroupRef::Name("DJ".into())],
+        blocked_groups: vec![GroupRef::Name("Admin".into())],
+        fleet_admin_groups: vec![GroupRef::Name("Admin".into())],
+    };
+    assert_eq!(role(&config, &[named(2, "Admin")]), Role::Admin);
+    assert!(is_fleet_admin(&config, &[named(2, "Admin")]));
+    assert_eq!(role(&config, &[named(3, "DJ")]), Role::Admin);
+    assert!(!is_fleet_admin(&config, &[named(3, "DJ")]));
+    assert!(!is_fleet_admin(&config, &[named(4, "Normal")]));
 }

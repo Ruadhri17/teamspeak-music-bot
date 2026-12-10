@@ -9,7 +9,7 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, warn};
+use tracing::{Instrument, debug, warn};
 
 use super::{
     Bitrate, RadioError, chain, hls,
@@ -51,14 +51,17 @@ pub fn open(
     let runtime = Handle::try_current().map_err(|_| RadioError::Setup)?;
     let (sender, receiver) = mpsc::channel(CHUNKS);
     let now = NowPlaying::default();
-    runtime.spawn(download(
-        station.stream.clone(),
-        station.delivery,
-        bitrate,
-        sender,
-        now.clone(),
-        stop.token(),
-    ));
+    runtime.spawn(
+        download(
+            station.stream.clone(),
+            station.delivery,
+            bitrate,
+            sender,
+            now.clone(),
+            stop.token(),
+        )
+        .in_current_span(),
+    );
     let reader = Chunks {
         receiver,
         chunk: Vec::new(),

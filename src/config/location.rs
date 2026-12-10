@@ -2,6 +2,7 @@
 
 use std::{
     fs, io,
+    num::NonZeroU8,
     path::{Path, PathBuf},
 };
 
@@ -87,6 +88,9 @@ pub struct ConfigLocation {
     base_dir: PathBuf,
     /// `None` reads only the config file.
     bot: Option<BotNumber>,
+    /// The bots that run, which `fleet.bots` in the file may not say yet before a restart.
+    /// `set` counts the larger of the two.
+    running: NonZeroU8,
 }
 
 impl ConfigLocation {
@@ -112,6 +116,7 @@ impl ConfigLocation {
             file_path,
             base_dir,
             bot: None,
+            running: NonZeroU8::MIN,
         })
     }
 
@@ -119,6 +124,14 @@ impl ConfigLocation {
     pub fn for_bot(&self, bot: BotNumber) -> Self {
         Self {
             bot: Some(bot),
+            ..self.clone()
+        }
+    }
+
+    /// The same config, with `running` bots running.
+    pub fn with_running(&self, running: NonZeroU8) -> Self {
+        Self {
+            running,
             ..self.clone()
         }
     }
@@ -179,10 +192,15 @@ impl ConfigLocation {
         let base = read(&self.file_path)?;
         let own = self.read_own()?;
         // A config file that does not load counts as one bot, the change may mend it.
-        let bots = |text: &str| self.parse(text).map_or(1, |config| config.fleet.bots.get());
+        let bots = |text: &str| {
+            let written = self
+                .parse(text)
+                .map_or(NonZeroU8::MIN, |config| config.fleet.bots);
+            written.max(self.running)
+        };
         let to = match self.bot {
             Some(bot) if scope == Scope::Bot && !all => {
-                (own.is_some() || bots(&base) > 1).then_some(bot)
+                (own.is_some() || bots(&base).get() > 1).then_some(bot)
             }
             _ => None,
         };
@@ -211,8 +229,9 @@ impl ConfigLocation {
                 None => self
                     .parse_layers(&edited, own.as_deref())
                     .and_then(|config| {
-                        let own_values = self.check_fleet(&edited, &config, key, scope)?;
-                        let reach = if all || config.fleet.bots.get() > 1 {
+                        let fleet = bots(&edited);
+                        let own_values = self.check_fleet(&edited, fleet, key, scope)?;
+                        let reach = if all || fleet.get() > 1 {
                             Reach::All { own_values }
                         } else {
                             Reach::Lone
@@ -242,18 +261,18 @@ impl ConfigLocation {
             .into())
     }
 
-    /// Checks `base`, a changed text of the config file with the config `config`, with the
-    /// file of every other bot of its fleet, so the change does not stop one of them. Gives
-    /// the bots whose files keep their own value of `key`, a key of `scope`.
+    /// Checks `base`, a changed text of the config file, with the file of every other bot of
+    /// the `fleet` bots, so the change does not stop one of them. Gives the bots whose files
+    /// keep their own value of `key`, a key of `scope`.
     fn check_fleet(
         &self,
         base: &str,
-        config: &Config,
+        fleet: NonZeroU8,
         key: &str,
         scope: Scope,
     ) -> ConfigResult<Vec<BotNumber>> {
         let mut own_values = Vec::new();
-        for bot in BotNumber::all(config.fleet.bots) {
+        for bot in BotNumber::all(fleet) {
             let location = self.for_bot(bot);
             let Some(own) = location.read_own()? else {
                 continue;
@@ -312,11 +331,31 @@ impl ConfigLocation {
     /// `base`, the text of the config file, with `own`, the text of the file of the bot,
     /// over it. Checked like `parse`, first `base` alone, so an error names the file that
     /// has it.
+    ///
+    /// A bot after the first without a nickname of its own gets the one of the config file
+    /// with its number, see `bots::numbered`.
     fn parse_layers(&self, base: &str, own: Option<&str>) -> ConfigResult<Config> {
-        let config = self.parse(base)?;
-        let (Some(bot), Some(own)) = (self.bot, own) else {
-            return Ok(config);
+        let shared = self.parse(base)?;
+        let Some(bot) = self.bot else {
+            return Ok(shared);
         };
+        let (mut config, own_nickname) = match own {
+            Some(own) => {
+                let (mut config, own_nickname) = self.parse_own(base, bot, own)?;
+                config.permissions.fleet_admin_groups = shared.permissions.admin_groups;
+                (config, own_nickname)
+            }
+            None => (shared, false),
+        };
+        if bot != BotNumber::FIRST && !own_nickname {
+            config.teamspeak.nickname = bots::numbered(&config.teamspeak.nickname, bot);
+        }
+        Ok(config)
+    }
+
+    /// `base` with `own`, the text of the file of `bot`, over it, and whether `own` has a
+    /// nickname. `base` is already checked.
+    fn parse_own(&self, base: &str, bot: BotNumber, own: &str) -> ConfigResult<(Config, bool)> {
         let path = self.bot_file(bot);
         let parse_error = |source| ConfigError::Parse {
             path: path.clone(),
@@ -328,6 +367,7 @@ impl ConfigLocation {
         if let Some(key) = bots::shared_key(&own) {
             return Err(ConfigError::Shared { path, key });
         }
+        let own_nickname = bots::has_own_value(&own, "teamspeak.nickname");
         let mut tree: Table = toml::from_str(base).expect("base is parsed above");
         bots::merge(&mut tree, own);
         let mut config: Config = Value::Table(tree).try_into().map_err(parse_error)?;
@@ -337,7 +377,7 @@ impl ConfigLocation {
             source,
         })?;
         self.resolve_paths(&mut config);
-        Ok(config)
+        Ok((config, own_nickname))
     }
 
     /// Parses and validates `content`, the config file alone, resolves relative paths.
@@ -353,6 +393,7 @@ impl ConfigLocation {
         })?;
 
         self.resolve_paths(&mut config);
+        config.permissions.fleet_admin_groups = config.permissions.admin_groups.clone();
         Ok(config)
     }
 

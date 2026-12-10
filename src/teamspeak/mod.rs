@@ -247,8 +247,10 @@ pub struct ClientChannels {
 impl Client {
     /// Loads the identity (or creates it on the first start) and starts connecting.
     /// The settings come from the running config in `ClientChannels::config`.
+    /// `identity_path` is the file of the identity of the bot, created when missing.
     pub fn new(
         secrets: &TeamspeakSecrets,
+        identity_path: PathBuf,
         ClientChannels {
             events,
             client_events,
@@ -262,7 +264,6 @@ impl Client {
     ) -> TeamspeakResult<Self> {
         let applied = Arc::clone(&running.borrow());
         let config = &*applied;
-        let identity_path = config.paths.state_dir.join(&config.teamspeak.identity_file);
         let identity = identity::load_or_create(&identity_path)?;
         Ok(Self {
             connection: connect::connect(&config.teamspeak, secrets, identity)?,
@@ -806,6 +807,7 @@ fn author(state: &data::Connection, config: &PermissionsConfig, invoker: &Invoke
         uid: sender_uid(invoker),
         name: invoker.name.clone(),
         role: permissions::role(config, &groups),
+        fleet_admin: permissions::is_fleet_admin(config, &groups),
         in_bot_channel: in_bot_channel(client.map(|client| client.channel), bot_channel),
     }
 }

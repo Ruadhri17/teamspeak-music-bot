@@ -5,7 +5,6 @@ use std::{future::pending, sync::Arc, time::Duration};
 use anyhow::Context;
 use tokio::{
     sync::{
-        Semaphore,
         mpsc::{self, error::TrySendError},
         watch,
     },
@@ -13,12 +12,13 @@ use tokio::{
     time::{Instant, timeout, timeout_at},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::warn;
+use tracing::{Instrument, Span, warn};
 
+use super::Plan;
 use crate::{
     audio,
     bot::{Bot, BotChannels},
-    config::{Config, ConfigLocation},
+    config::Config,
     player::AudioLauncher,
     secrets::TeamspeakSecrets,
     teamspeak::{AudioControl, Client, ClientChannels, Heard, TeamspeakResult},
@@ -49,6 +49,8 @@ pub(super) struct Running {
     reload: mpsc::Sender<()>,
     config: watch::Receiver<Arc<Config>>,
     shutdown: CancellationToken,
+    /// Of the bot, also for what `stopped` and `stop` log.
+    span: Span,
 }
 
 /// The task that ended first, see `Running::why_stopped`.
@@ -58,13 +60,19 @@ enum First {
 }
 
 impl Running {
-    /// Connects the client and starts both tasks. `shutdown` stops the client, and the bot
-    /// stops by itself once the client exits and the events channel closes.
+    /// Connects the client and starts both tasks, each in the span of the bot. `shutdown`
+    /// stops the client, and the bot stops by itself once the client exits and the events
+    /// channel closes.
     pub(super) fn start(
-        config: Config,
-        location: ConfigLocation,
+        Plan {
+            number: _,
+            config,
+            location,
+            identity,
+            link,
+            span,
+        }: Plan,
         secrets: &TeamspeakSecrets,
-        lookup_slots: Arc<Semaphore>,
         shutdown: CancellationToken,
     ) -> TeamspeakResult<Self> {
         // One waiting reload is enough, a second SIGHUP before it ran reads the same file.
@@ -90,7 +98,8 @@ impl Running {
             heard: heard_tx,
             config: config_rx.clone(),
         };
-        let client = Client::new(secrets, channels, shutdown.clone())?;
+        let client =
+            span.in_scope(|| Client::new(secrets, identity, channels, shutdown.clone()))?;
         let launcher = Box::new(AudioLauncher::new(config_rx.clone(), frames_tx));
         let bot = Bot::new(
             BotChannels {
@@ -104,14 +113,15 @@ impl Running {
             },
             launcher,
             location,
-            lookup_slots,
+            link,
         );
         Ok(Self::new(
-            tokio::spawn(client.run()),
-            tokio::spawn(bot.run()),
+            tokio::spawn(client.run().instrument(span.clone())),
+            tokio::spawn(bot.run().instrument(span.clone())),
             reload_tx,
             config_rx,
             shutdown,
+            span,
         ))
     }
 
@@ -121,6 +131,7 @@ impl Running {
         reload: mpsc::Sender<()>,
         config: watch::Receiver<Arc<Config>>,
         shutdown: CancellationToken,
+        span: Span,
     ) -> Self {
         Self {
             client: Some(client),
@@ -131,6 +142,7 @@ impl Running {
             reload,
             config,
             shutdown,
+            span,
         }
     }
 
@@ -151,6 +163,11 @@ impl Running {
     /// why. Safe to drop at any `await` (`main` waits for it in `select!` with the signals)
     /// and to call again. Once it has returned, it never returns again.
     pub(super) async fn stopped(&mut self) -> anyhow::Result<()> {
+        let span = self.span.clone();
+        self.stopped_in_span().instrument(span).await
+    }
+
+    async fn stopped_in_span(&mut self) -> anyhow::Result<()> {
         if self.outcome.is_none() {
             let outcome = self.why_stopped().await;
             self.outcome = Some(outcome);
@@ -164,8 +181,17 @@ impl Running {
     }
 
     /// Tells the client to leave and waits for both tasks, see `leave`.
+    /// Why the bot stopped on its own, when `stopped` has not told it, goes to the log.
     pub(super) async fn stop(mut self) {
-        self.leave().await;
+        let span = self.span.clone();
+        async move {
+            if let Some(Err(err)) = self.outcome.take() {
+                warn!("stopped on its own: {err:#}");
+            }
+            self.leave().await;
+        }
+        .instrument(span)
+        .await;
     }
 
     async fn why_stopped(&mut self) -> anyhow::Result<()> {

@@ -335,6 +335,11 @@ pub struct PermissionsConfig {
     pub admin_groups: Vec<GroupRef>,
     /// May not control or summon the bot. Admin takes precedence.
     pub blocked_groups: Vec<GroupRef>,
+    /// `admin_groups` of the config file, also when the file of the bot has its own. They
+    /// are admins of every bot, and only they may change a key shared by all bots, or a key
+    /// for all bots. Not a key of the file, `ConfigLocation` fills it in.
+    #[serde(skip)]
+    pub fleet_admin_groups: Vec<GroupRef>,
 }
 
 /// Server group ID or name (case-insensitive).

@@ -4,7 +4,7 @@
 use std::{future::Future, sync::Arc};
 
 use tokio::task::{AbortHandle, Id, JoinError};
-use tracing::{debug, warn};
+use tracing::{Instrument, debug, warn};
 
 use super::{Bot, searches::Picked};
 use crate::{
@@ -87,7 +87,7 @@ impl Bot {
         reply_to: ReplyTo,
         picked: Option<Picked>,
     ) {
-        let task = self.lookups.spawn(lookup);
+        let task = self.lookups.spawn(lookup.in_current_span());
         self.pending.push_back(Pending {
             task,
             reply_to,

@@ -18,7 +18,7 @@ use tokio::{
     task::{AbortHandle, Id, JoinError},
     time::Instant,
 };
-use tracing::{debug, info, warn};
+use tracing::{Instrument, debug, info, warn};
 use url::Url;
 
 use super::Bot;
@@ -66,9 +66,9 @@ impl Bot {
             }
             Some(Sound::Link(url)) => {
                 let config = self.config();
-                let task = self
-                    .sound_lookups
-                    .spawn(async move { (trigger, find_sound(&config, url).await) });
+                let task = self.sound_lookups.spawn(
+                    async move { (trigger, find_sound(&config, url).await) }.in_current_span(),
+                );
                 self.sound_tasks.insert(trigger, task);
             }
         }

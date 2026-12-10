@@ -7,16 +7,17 @@ use std::{
 };
 
 use secrecy::SecretString;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use url::Url;
 
 use super::harness::{Harness, author, reply};
 use crate::{
-    config::{Config, Sound, SourceKind},
+    config::{BotNumber, Config, Sound, SourceKind},
     events::Trigger,
     permissions::Role,
     secrets::{Proxy, Secret},
     sources::{Location, TrackRef},
-    teamspeak::ReplyTo,
+    teamspeak::{Author, ReplyTo},
 };
 
 fn admin(h: &mut Harness, text: &str) -> Option<String> {
@@ -218,9 +219,8 @@ async fn a_set_is_applied_and_saved() {
     );
 }
 
-async fn fleet_of_two(h: &mut Harness) -> PathBuf {
-    write(h, |config| config.fleet.bots = NonZeroU8::new(2).unwrap());
-    reload(h).await;
+fn fleet_of_two() -> (Harness, PathBuf) {
+    let h = Harness::with_config(|config| config.fleet.bots = NonZeroU8::new(2).unwrap());
     let bots = h.dir.path().join("bots");
     fs::create_dir(&bots).unwrap();
     fs::write(
@@ -228,13 +228,12 @@ async fn fleet_of_two(h: &mut Harness) -> PathBuf {
         "[teamspeak]\nnickname = \"Second\"\n",
     )
     .unwrap();
-    bots
+    (h, bots)
 }
 
 #[tokio::test]
 async fn a_set_of_a_key_of_a_bot_in_a_fleet_is_for_this_bot() {
-    let mut h = Harness::new();
-    let bots = fleet_of_two(&mut h).await;
+    let (mut h, bots) = fleet_of_two();
     assert_eq!(
         set(&mut h, "teamspeak.nickname First").await,
         "teamspeak.nickname set for bot1, applied: teamspeak.nickname"
@@ -252,8 +251,7 @@ async fn a_set_of_a_key_of_a_bot_in_a_fleet_is_for_this_bot() {
 
 #[tokio::test]
 async fn a_set_for_all_bots_names_the_one_bot_that_keeps_its_own() {
-    let mut h = Harness::new();
-    fleet_of_two(&mut h).await;
+    let (mut h, _bots) = fleet_of_two();
     assert_eq!(
         set(&mut h, "--all teamspeak.nickname Music").await,
         "teamspeak.nickname set for all bots, bot2 keeps its own value, applied: teamspeak.nickname"
@@ -263,8 +261,7 @@ async fn a_set_for_all_bots_names_the_one_bot_that_keeps_its_own() {
 
 #[tokio::test]
 async fn a_set_of_a_shared_key_in_a_fleet_is_for_all_bots() {
-    let mut h = Harness::new();
-    fleet_of_two(&mut h).await;
+    let (mut h, _bots) = fleet_of_two();
     assert_eq!(
         set(&mut h, "queue.show_page_size 3").await,
         "queue.show_page_size set for bot1, applied: queue.show_page_size"
@@ -703,4 +700,149 @@ fn twitch_is_never_a_default_source() {
 #[tokio::test]
 async fn a_twitch_lookup_in_progress_starts_again_with_a_new_yt_dlp() {
     lookup_starts_again_with_a_new_yt_dlp("https://www.twitch.tv/somechannel").await;
+}
+
+fn second() -> BotNumber {
+    NonZeroU8::new(2).unwrap().into()
+}
+
+#[tokio::test]
+async fn a_change_of_the_config_file_is_read_by_the_other_bots() {
+    let mut h = Harness::new();
+    let mut changes = h.link.changes.subscribe();
+    set(&mut h, "queue.show_page_size 1").await;
+    assert_eq!(changes.try_recv(), Ok(BotNumber::FIRST));
+    reload(&mut h).await;
+    assert_eq!(changes.try_recv(), Ok(BotNumber::FIRST));
+    set(&mut h, "queue.show_page_size 0").await;
+    assert_eq!(changes.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+async fn a_change_of_the_file_of_a_bot_is_its_own() {
+    let (mut h, _bots) = fleet_of_two();
+    let mut changes = h.link.changes.subscribe();
+    set(&mut h, "teamspeak.nickname First").await;
+    assert_eq!(changes.try_recv(), Err(TryRecvError::Empty));
+    set(&mut h, "audio.bitrate 64").await;
+    assert_eq!(changes.try_recv(), Ok(BotNumber::FIRST));
+}
+
+#[tokio::test]
+async fn a_bot_reads_the_config_file_another_bot_changed_and_tells_no_one() {
+    let mut h = Harness::new();
+    let mut changes = h.link.changes.subscribe();
+    write(&h, |config| {
+        config.queue.show_page_size = NonZeroUsize::new(3).unwrap()
+    });
+    h.bot.fleet_changed(Ok(second()));
+    h.settle_reloads().await;
+    assert_eq!(running(&h).queue.show_page_size.get(), 3);
+    assert!(h.outbox().is_empty());
+    assert_eq!(changes.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+async fn a_bot_reads_the_config_file_after_it_missed_changes() {
+    let mut h = Harness::new();
+    write(&h, |config| {
+        config.queue.show_page_size = NonZeroUsize::new(3).unwrap()
+    });
+    h.bot.fleet_changed(Err(RecvError::Lagged(2)));
+    h.settle_reloads().await;
+    assert_eq!(running(&h).queue.show_page_size.get(), 3);
+}
+
+#[tokio::test]
+async fn a_bot_does_not_read_again_its_own_change() {
+    let mut h = Harness::new();
+    h.bot.fleet_changed(Ok(BotNumber::FIRST));
+    assert!(!h.bot.config_busy());
+}
+
+#[tokio::test]
+async fn one_set_at_a_time_in_the_fleet() {
+    let mut h = Harness::new();
+    let other = h.link.writes.clone().try_lock_owned().unwrap();
+    assert_eq!(
+        admin(&mut h, "!config set queue.show_page_size 1"),
+        reply("the config file is being read, try again in a moment")
+    );
+    assert!(!h.bot.config_busy());
+    drop(other);
+    assert_eq!(admin(&mut h, "!config set queue.show_page_size 1"), None);
+    assert!(h.link.writes.try_lock().is_err());
+    h.settle_reloads().await;
+    assert!(h.link.writes.try_lock().is_ok());
+    assert_eq!(running(&h).queue.show_page_size.get(), 1);
+}
+
+#[tokio::test]
+async fn only_admins_of_the_config_file_set_a_key_for_all_bots() {
+    let (mut h, _bots) = fleet_of_two();
+    let bot_admin = Author {
+        fleet_admin: false,
+        ..author(1, Role::Admin, true)
+    };
+    let as_bot_admin =
+        |h: &mut Harness, text: &str| h.send_as(ReplyTo::Client(1), &bot_admin, text);
+    assert_eq!(
+        as_bot_admin(&mut h, "!config set audio.bitrate 64"),
+        reply(
+            "only admins of admin_groups in config.toml can set audio.bitrate, it is the same \
+             for all bots"
+        )
+    );
+    assert_eq!(
+        as_bot_admin(&mut h, "!config set --all queue.show_page_size 3"),
+        reply("only admins of admin_groups in config.toml can set a key for all bots")
+    );
+    assert_eq!(
+        as_bot_admin(&mut h, "!config set queue.no_such_key 1"),
+        None
+    );
+    h.settle_reloads().await;
+    assert_eq!(
+        h.outbox(),
+        [(
+            ReplyTo::Client(1),
+            "queue.no_such_key was not set: there is no key queue.no_such_key".to_owned()
+        )]
+    );
+    assert_eq!(
+        as_bot_admin(&mut h, "!config set queue.show_page_size 3"),
+        None
+    );
+    h.settle_reloads().await;
+    assert_eq!(running(&h).queue.show_page_size.get(), 3);
+}
+
+#[tokio::test]
+async fn a_set_for_all_bots_that_cannot_be_saved_reaches_only_this_bot() {
+    let (mut h, _bots) = fleet_of_two();
+    let mut changes = h.link.changes.subscribe();
+    let dir = h.dir.path().to_path_buf();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let answer = set(&mut h, "audio.bitrate 64").await;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        answer.starts_with(
+            "audio.bitrate set for bot1, applied: audio.bitrate, the file was not saved"
+        ),
+        "{answer}"
+    );
+    assert_eq!(changes.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+async fn a_bot_reads_the_config_file_once_for_the_changes_waiting() {
+    let mut h = Harness::new();
+    let third = NonZeroU8::new(3).unwrap().into();
+    for number in [third, BotNumber::FIRST, second()] {
+        h.link.changes.send(number).unwrap();
+    }
+    let first = h.bot.changed.try_recv().map_err(|_| RecvError::Closed);
+    h.bot.fleet_changed(first);
+    assert_eq!(h.bot.reloads.len(), 1);
+    assert_eq!(h.bot.changed.try_recv(), Err(TryRecvError::Empty));
 }
