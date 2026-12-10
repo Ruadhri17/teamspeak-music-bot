@@ -72,6 +72,57 @@ bot-up:
 bot-down:
     {{compose}} --profile bot stop bot
 
+# The code runs as root in a privileged container: only for code you trust.
+# Build the bot on a fresh server with systemd: the working tree, or a pull request, branch or commit, e.g. `just test-container 53`
+test-container ref="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ref={{ quote(ref) }}
+    if [[ -z "$ref" ]]; then
+        # The uncommitted changes too, a new file only once `git add` has seen it.
+        # stash create makes a commit of them and leaves the working tree as it is.
+        ref="the working tree"
+        short=$(git rev-parse --short HEAD)
+        commit=$(git stash create)
+        if [[ -n "$commit" ]]; then
+            build="g$short.dirty"
+        else
+            commit=$(git rev-parse HEAD)
+            build="g$short"
+        fi
+    else
+        git fetch -q origin || echo "cannot fetch from origin, using what is here" >&2
+        # Up to 6 digits is a pull request, a short commit hash has 7 characters.
+        if [[ "$ref" =~ ^[0-9]{1,6}$ ]]; then
+            git fetch -q origin "pull/$ref/head"
+            commit=$(git rev-parse FETCH_HEAD)
+        else
+            # A branch from origin first, the local one is often behind.
+            commit=$(git rev-parse --verify -q "origin/$ref^{commit}" || git rev-parse --verify "$ref^{commit}")
+        fi
+        short=$(git rev-parse --short "$commit")
+        build="g$short"
+    fi
+    version=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
+    src="${XDG_CACHE_HOME:-$HOME/.cache}/tsmusic-test-container"
+    rm -rf "$src" && mkdir -p "$src"
+    # -m: files dated by the commit could look older than the last build and cargo
+    # would keep the binary of another ref.
+    git archive "$commit" | tar -x -m -C "$src"
+    docker build -f dev/test-container.Dockerfile -t tsmusic-dev-test \
+        --build-arg TSMUSIC_BUILD_VERSION="$version-test+$build" "$src"
+    {{compose}} --profile test up -d --force-recreate test-container
+    echo "$ref ($build) runs in a new tsmusic-dev-test, the TeamSpeak server is teamspeak.test."
+    echo "just test-container-shell, then: sudo /opt/tsmusic/tsmusic setup"
+
+# A shell in the test container
+test-container-shell:
+    docker exec -it tsmusic-dev-test bash -l
+
+# Stop and remove the test container, the TeamSpeak server keeps running
+test-container-down:
+    {{compose}} --profile test rm -sf test-container
+
 # Measure CPU, memory and network of the bot while it plays, e.g. `just bench --minutes 30`
 bench *args:
     python3 dev/bench.py {{args}}
@@ -80,9 +131,9 @@ bench *args:
 ts-up:
     {{compose}} up -d
 
-# Stop the local TeamSpeak server, data stays in the volume
+# Stop the local TeamSpeak server and the bots in Docker, data stays in the volume
 ts-down:
-    {{compose}} down
+    {{compose}} --profile '*' down
 
 # Follow the local TeamSpeak server logs
 ts-logs:
