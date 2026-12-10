@@ -357,7 +357,8 @@ pub struct SourcesConfig {
     pub default: SourceKind,
     /// The most tracks one playlist link adds, the rest of the playlist is left out.
     pub max_playlist_len: NonZeroUsize,
-    /// How many `!play` lookups run at the same time, the rest wait their turn.
+    /// How many lookups of `!play`, `!search` and `!pick` run at the same time in all bots
+    /// together, the rest wait their turn.
     /// Each one is a `yt-dlp` process, so this bounds the memory a burst of commands takes.
     pub max_parallel_lookups: NonZeroUsize,
     /// How many results `!search` lists, all in one chat message.

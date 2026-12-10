@@ -103,7 +103,7 @@ blocked_groups = []                 # [live] [bot] e.g. ["No Bot"], cannot contr
 [sources]
 default = "youtube"                 # [live] [bot] youtube | soundcloud | local
 max_playlist_len = 500              # [live] most songs one playlist link adds, the rest is left out
-max_parallel_lookups = 2            # [restart] lookups of !play, !search and !pick running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
+max_parallel_lookups = 2            # [restart] lookups of !play, !search and !pick running at once (one yt-dlp each) in all bots together, the rest wait their turn. Raise it on a stronger machine
 search_results = 5                  # [live] results !search lists, at most 10
 
 [sources.youtube]
@@ -136,14 +136,19 @@ level = "info"                      # [live] error | warn | info | debug | trace
 metrics_interval = "60s"            # [restart] how often they are summed up
 
 [fleet]
-# The bots are bot1, bot2 and so on. Bot N may have its own file bots/botN.toml next to
-# this one, with keys tagged [bot] that override the values here for that bot, e.g.
+# The bots are bot1, bot2 and so on, all in one service. Bot N may have its own file
+# bots/botN.toml next to this one, with keys tagged [bot] that override the values here
+# for that bot, e.g.
 #   [teamspeak]
-#   nickname = "MusicBot 2"
+#   home_channel = 23
 # Other keys are the same for all bots and are set only here. A relative path in a bot's
 # file, like a sound, is relative to this file's folder. An event section in a bot's file
 # replaces the whole section here.
+# bot1 keeps identity_file, bot N has its identity in bots/botN/identity.toml in
+# paths.state_dir.
 # `!config set` on a bot writes a [bot] key to its own file when the file exists or there
 # are more bots, a key of an event with the rest of its section from here.
-# `!config set --all` writes it here.
+# `!config set --all` writes it here. The admins of admin_groups here are admins of every
+# bot and only they may set keys for all bots, the admins of a bot's own file only its
+# [bot] keys.
 bots = 1                            # [restart] 1-20. A bot after the first without its own nickname gets the one above with its number, e.g. MusicBot 2

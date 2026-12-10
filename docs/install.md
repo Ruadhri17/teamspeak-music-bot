@@ -34,13 +34,15 @@ At the end setup lists where everything is:
 | --- | --- |
 | User and group | `tsmusic` |
 | Config and secrets | `/etc/tsmusic/config.toml`, `/etc/tsmusic/secrets.toml`, the bot's own file `/etc/tsmusic/bots/bot1.toml` when it has one. The bot may write this folder, for `!config set`, after which `config.toml` belongs to `tsmusic`. `secrets.toml` must stay owned by `tsmusic` with mode `0600`, otherwise the bot refuses to start |
-| The bot's own files (identity) | `/var/lib/tsmusic` |
+| The bot's own files (identity) | `/var/lib/tsmusic`, for the bots after the first in `bots/botN/` |
 | The binary | `/usr/local/bin/tsmusic` |
 | The systemd unit | `/etc/systemd/system/tsmusic.service`, with the service |
 
 Then start the bot and enable it at boot with `sudo systemctl enable --now tsmusic`, and follow the log with `journalctl -u tsmusic -f`. Without the service the bot runs in the foreground with `sudo -u tsmusic tsmusic run`.
 
 Every command reads `/etc/tsmusic/config.toml` unless `--config` names another file. `setup`, `update` and `secrets edit` work only with `/etc/tsmusic`.
+
+More bots: set `fleet.bots` in `config.toml` and restart the service. The bots run in the one service, each with its own identity. A bot without a nickname of its own in `bots/botN.toml` is called like the first with its number, `MusicBot 2`.
 
 Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!config reload`, or change one setting with `!config set`, which saves it to the file. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
 
