@@ -42,7 +42,7 @@ Then start the bot and enable it at boot with `sudo systemctl enable --now tsmus
 
 Every command reads `/etc/tsmusic/config.toml` unless `--config` names another file. `setup`, `update` and `secrets edit` work only with `/etc/tsmusic`.
 
-More bots: set `fleet.bots` in `config.toml` and restart the service. The bots run in the one service, each with its own identity. A bot without a nickname of its own in `bots/botN.toml` is called like the first with its number, `MusicBot 2`.
+More bots: set `fleet.bots` with `!config set`, or in `config.toml` followed by a reload. New bots join at once, and when the number goes down the last ones leave. The bots run in the one service, each with its own identity. A bot that is kicked, banned or loses the server joins again after 10 seconds, while the others keep playing. After 5 times in 5 minutes it stays off until `sudo systemctl reload tsmusic`, `!config reload` does not bring it back. When every bot stays off, the service stops and systemd does not start it again, start it with `sudo systemctl restart tsmusic`. A bot without a nickname of its own in `bots/botN.toml` is called like the first with its number, `MusicBot 2`.
 
 Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!config reload`, or change one setting with `!config set`, which saves it to the file. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
 
