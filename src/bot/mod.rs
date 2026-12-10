@@ -81,6 +81,7 @@ pub struct Bot {
     /// stops it.
     running_searches: HashMap<String, Running>,
     /// Lets `sources.max_parallel_lookups` lookups run at once, the others wait in order.
+    /// Shared by the bots of the fleet.
     lookup_slots: Arc<Semaphore>,
     /// From the client: chat messages with commands.
     teamspeak_events: mpsc::Receiver<TeamspeakEvent>,
@@ -124,6 +125,7 @@ pub struct BotChannels {
 
 impl Bot {
     /// `location` is where `!config reload` and SIGHUP read the config again.
+    /// `lookup_slots` is shared by the bots of the fleet, see `sources.max_parallel_lookups`.
     pub fn new(
         BotChannels {
             teamspeak_events,
@@ -136,6 +138,7 @@ impl Bot {
         }: BotChannels,
         launcher: Box<dyn Launcher>,
         location: ConfigLocation,
+        lookup_slots: Arc<Semaphore>,
     ) -> Self {
         let current = Arc::clone(&config.borrow());
         let (early_sender, early_parts) = mpsc::unbounded_channel();
@@ -155,7 +158,7 @@ impl Bot {
             results: HashMap::new(),
             searches: JoinSet::new(),
             running_searches: HashMap::new(),
-            lookup_slots: Arc::new(Semaphore::new(current.sources.max_parallel_lookups.get())),
+            lookup_slots,
             teamspeak_events,
             client_events,
             teamspeak_requests,

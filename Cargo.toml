@@ -41,6 +41,10 @@ tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45
 tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", version = "0.1.0" }
 url = "2.5.8"
 
+[dev-dependencies]
+# Paused time in the tests of the fleet, which wait seconds.
+tokio = { version = "1.54.1", features = ["test-util"] }
+
 [lints.rust]
 # The only unsafe code is allowed where it stands, with its reason (`#[expect]`).
 unsafe_code = "deny"
