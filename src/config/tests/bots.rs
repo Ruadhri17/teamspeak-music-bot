@@ -4,7 +4,7 @@ use tempfile::TempDir;
 
 use super::cause;
 use crate::config::{
-    BotNumber, ChannelRef, ConfigError, Destination, Edit, Reach, Set, Sound,
+    BotNumber, ChannelRef, ConfigError, Destination, Edit, GroupRef, Reach, Set, Sound, bots,
     location::ConfigLocation,
 };
 
@@ -46,10 +46,63 @@ fn the_file_of_a_bot_is_in_the_folder_of_bots() {
 #[test]
 fn a_bot_without_its_file_has_the_config_file() {
     let (_dir, location) = setup("[teamspeak]\nnickname = \"Music\"\n", &[]);
-    assert_eq!(
-        location.for_bot(bot(2)).load().unwrap(),
-        location.load().unwrap()
+    let mut expected = location.load().unwrap();
+    expected.teamspeak.nickname = "Music 2".into();
+    assert_eq!(location.for_bot(bot(2)).load().unwrap(), expected);
+}
+
+#[test]
+fn a_bot_after_the_first_without_its_own_nickname_gets_its_number() {
+    let (_dir, location) = setup(
+        "[teamspeak]\nnickname = \"Music\"\n",
+        &[
+            (2, "[teamspeak]\nnickname = \"Second\"\n"),
+            (3, "[audio]\ndefault_volume = 10\n"),
+        ],
     );
+    let nickname = |n| location.for_bot(bot(n)).load().unwrap().teamspeak.nickname;
+    assert_eq!(nickname(1), "Music");
+    assert_eq!(nickname(2), "Second");
+    assert_eq!(nickname(3), "Music 3");
+    assert_eq!(nickname(4), "Music 4");
+    assert_eq!(location.load().unwrap().teamspeak.nickname, "Music");
+}
+
+#[test]
+fn a_numbered_nickname_fits_the_limit() {
+    let long = "x".repeat(30);
+    let numbered = bots::numbered(&long, bot(12));
+    assert_eq!(numbered, format!("{} 12", "x".repeat(27)));
+    assert_eq!(bots::numbered("Music Bot", bot(2)), "Music Bot 2");
+    let spaced = format!("{} y", "x".repeat(26));
+    assert_eq!(
+        bots::numbered(&spaced, bot(12)),
+        format!("{} 12", "x".repeat(26))
+    );
+}
+
+#[test]
+fn the_admins_of_the_config_file_are_the_admins_of_the_fleet() {
+    let (_dir, location) = setup(
+        "[permissions]\nadmin_groups = [\"Admin\"]\n",
+        &[(2, "[permissions]\nadmin_groups = [\"DJ\"]\n")],
+    );
+    let admins = |groups: &[&str]| -> Vec<GroupRef> {
+        groups
+            .iter()
+            .map(|&name| GroupRef::Name(name.into()))
+            .collect()
+    };
+    let second = location.for_bot(bot(2)).load().unwrap().permissions;
+    assert_eq!(second.admin_groups, admins(&["DJ"]));
+    assert_eq!(second.fleet_admin_groups, admins(&["Admin"]));
+    for config in [
+        location.load().unwrap(),
+        location.for_bot(bot(1)).load().unwrap(),
+    ] {
+        assert_eq!(config.permissions.admin_groups, admins(&["Admin"]));
+        assert_eq!(config.permissions.fleet_admin_groups, admins(&["Admin"]));
+    }
 }
 
 #[test]
@@ -427,4 +480,16 @@ fn a_set_mends_a_config_file_that_does_not_load() {
         .unwrap();
     assert_eq!(set.edit.to, None);
     assert_eq!(set.config.teamspeak.nickname, "Music");
+}
+
+#[test]
+fn a_set_counts_the_bots_that_run_when_the_file_has_fewer() {
+    let (_dir, location) = setup("[fleet]\nbots = 1\n", &[(2, "")]);
+    let running = NonZeroU8::new(3).unwrap();
+    let second = location.for_bot(bot(3)).with_running(running);
+    let set = second.set("teamspeak.nickname", "DJ Bot", false).unwrap();
+    assert_eq!(set.reach, Reach::Bot(bot(3)));
+    let shared = location.for_bot(bot(1)).with_running(running);
+    let set = shared.set("audio.bitrate", "64", false).unwrap();
+    assert_eq!(set.reach, Reach::All { own_values: vec![] });
 }

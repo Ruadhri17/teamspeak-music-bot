@@ -29,15 +29,22 @@ pub struct Group<'a> {
     pub name: Option<&'a str>,
 }
 
-/// Admin takes precedence, so a blocked group cannot lock admins out by mistake.
+/// Admin takes precedence, so a blocked group cannot lock admins out by mistake. The admins
+/// of the fleet are admins of every bot.
 pub fn role(config: &PermissionsConfig, groups: &[Group]) -> Role {
-    if any_matches(&config.admin_groups, groups) {
+    if any_matches(&config.admin_groups, groups) || is_fleet_admin(config, groups) {
         Role::Admin
     } else if any_matches(&config.blocked_groups, groups) {
         Role::Blocked
     } else {
         Role::User
     }
+}
+
+/// Whether the author may change a key for all bots, see
+/// `PermissionsConfig::fleet_admin_groups`.
+pub fn is_fleet_admin(config: &PermissionsConfig, groups: &[Group]) -> bool {
+    any_matches(&config.fleet_admin_groups, groups)
 }
 
 fn any_matches(configured: &[GroupRef], groups: &[Group]) -> bool {

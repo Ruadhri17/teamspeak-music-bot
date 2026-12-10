@@ -6,11 +6,11 @@ use std::{
 };
 
 use tempfile::TempDir;
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     audio::{AudioInput, FRAME_DURATION, PlayResult},
-    bot::{Bot, BotChannels},
+    bot::{Bot, BotChannels, FleetLink},
     config::{BotNumber, Config, ConfigLocation, SourceKind},
     events::Action,
     permissions::Role,
@@ -47,6 +47,7 @@ pub struct Harness {
     control: watch::Receiver<AudioControl>,
     heard: watch::Sender<Heard>,
     pub config: watch::Receiver<Arc<Config>>,
+    pub link: FleetLink,
     _reload_requests: mpsc::Sender<()>,
     _teamspeak_events: mpsc::Sender<TeamspeakEvent>,
     _client_events: mpsc::UnboundedSender<ClientEvent>,
@@ -113,7 +114,7 @@ impl Harness {
         let (requests_tx, requests_rx) = mpsc::channel(8);
         let (control_tx, control_rx) = watch::channel(AudioControl::default());
         let (heard_tx, heard_rx) = watch::channel(Heard::default());
-        let lookup_slots = Arc::new(Semaphore::new(config.sources.max_parallel_lookups.get()));
+        let link = FleetLink::new(config.sources.max_parallel_lookups);
         let (config_tx, config_rx) = watch::channel(Arc::new(config));
         let (reload_tx, reload_rx) = mpsc::channel(1);
         let launcher = FakeLauncher::default();
@@ -129,7 +130,7 @@ impl Harness {
             },
             Box::new(launcher.clone()),
             location,
-            lookup_slots,
+            link.clone(),
         );
 
         Self {
@@ -140,6 +141,7 @@ impl Harness {
             control: control_rx,
             heard: heard_tx,
             config: config_rx,
+            link,
             _reload_requests: reload_tx,
             _teamspeak_events: events_tx,
             _client_events: client_events_tx,
@@ -369,6 +371,7 @@ pub fn author(id: u16, role: Role, in_bot_channel: bool) -> Author {
         uid: Some(format!("uid{id}")),
         name: format!("user{id}"),
         role,
+        fleet_admin: role == Role::Admin,
         in_bot_channel,
     }
 }

@@ -8,6 +8,7 @@ use toml::{Table, Value};
 use super::{
     Config,
     keys::{self, Scope},
+    validate::NICKNAME_LEN,
 };
 
 /// The folder of the files of the bots, next to the config.
@@ -29,6 +30,14 @@ impl BotNumber {
     pub fn file_name(self) -> String {
         format!("{self}.toml")
     }
+}
+
+/// `nickname` with the number of `bot`, `MusicBot 2`, cut so it stays a valid nickname.
+pub fn numbered(nickname: &str, bot: BotNumber) -> String {
+    let number = format!(" {}", bot.0);
+    let room = NICKNAME_LEN.end() - number.len();
+    let cut: String = nickname.chars().take(room).collect();
+    format!("{}{number}", cut.trim_end())
 }
 
 impl From<NonZeroU8> for BotNumber {

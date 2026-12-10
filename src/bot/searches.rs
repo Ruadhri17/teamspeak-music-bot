@@ -8,7 +8,7 @@ use tokio::{
     task::{AbortHandle, Id, JoinError},
     time::Instant,
 };
-use tracing::warn;
+use tracing::{Instrument, warn};
 
 use super::{Bot, dispatch::clock};
 use crate::{
@@ -101,13 +101,16 @@ impl Bot {
     ) {
         let slots = Arc::clone(&self.lookup_slots);
         let searcher = uid.clone();
-        let task = self.searches.spawn(async move {
-            let _slot = slots.acquire_owned().await.expect("never closed");
-            Searched {
-                uid: searcher,
-                result: search.await,
+        let task = self.searches.spawn(
+            async move {
+                let _slot = slots.acquire_owned().await.expect("never closed");
+                Searched {
+                    uid: searcher,
+                    result: search.await,
+                }
             }
-        });
+            .in_current_span(),
+        );
         if let Some(earlier) = self
             .running_searches
             .insert(uid, Running { task, reply_to })

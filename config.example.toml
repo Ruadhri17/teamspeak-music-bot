@@ -146,4 +146,4 @@ metrics_interval = "60s"            # [restart] how often they are summed up
 # `!config set` on a bot writes a [bot] key to its own file when the file exists or there
 # are more bots, a key of an event with the rest of its section from here.
 # `!config set --all` writes it here.
-bots = 1                            # [unused] 1-20, one bot runs for now. Already decides where !config set writes
+bots = 1                            # [restart] 1-20. A bot after the first without its own nickname gets the one above with its number, e.g. MusicBot 2

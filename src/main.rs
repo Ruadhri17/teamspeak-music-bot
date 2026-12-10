@@ -57,16 +57,15 @@ fn use_proxy(config: &mut Config, secrets: &Secrets) {
 }
 
 async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::Result<()> {
-    // TODO: start every bot of `fleet.bots`.
-    let location = &location.for_bot(BotNumber::FIRST);
-    let mut config = location.load()?;
+    let first = location.for_bot(BotNumber::FIRST);
+    let mut config = first.load()?;
     let log = logging::init(log_level, config.logging.level);
     info!(
         "tsmusic {}, using config file {}",
         cli::VERSION,
-        location.file_path().display()
+        first.file_path().display()
     );
-    if let Some(own) = location.own_file() {
+    if let Some(own) = first.own_file() {
         info!("bot1 has its own file {}", own.display());
     }
     for (name, version) in check_dependencies(&config)? {
@@ -88,10 +87,10 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     // `systemctl reload tsmusic`. Without a handler SIGHUP would end the bot.
     let mut sighup = signal(SignalKind::hangup())?;
 
-    let mut fleet = Fleet::start(config, location.clone(), &secrets.teamspeak)?;
+    let mut fleet = Fleet::start(config, location, &secrets.teamspeak).await?;
     tokio::spawn(logging::follow(fleet.config(), log, log_level));
 
-    loop {
+    let result = loop {
         tokio::select! {
             _ = sighup.recv() => {
                 info!("SIGHUP received, reloading the config");
@@ -99,16 +98,17 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
             }
             _ = sigint.recv() => {
                 info!("SIGINT received, shutting down");
-                break;
+                break Ok(());
             }
             _ = sigterm.recv() => {
                 info!("SIGTERM received, shutting down");
-                break;
+                break Ok(());
             }
-            result = fleet.stopped() => return result,
+            // The other bots leave the server too, so systemd starts all of them again.
+            result = fleet.stopped() => break result,
         }
-    }
+    };
 
     fleet.stop().await;
-    Ok(())
+    result
 }

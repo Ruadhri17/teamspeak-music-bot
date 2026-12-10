@@ -25,6 +25,7 @@ fn author(invoker: &Invoker) -> Author {
         uid: None,
         name: invoker.name.clone(),
         role: Role::User,
+        fleet_admin: false,
         in_bot_channel: true,
     }
 }

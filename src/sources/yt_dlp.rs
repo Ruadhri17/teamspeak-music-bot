@@ -20,7 +20,7 @@ use std::{
 use rustix::process::Signal;
 use tempfile::TempDir;
 use tokio::process::Command;
-use tracing::{debug, warn};
+use tracing::{Span, debug, warn};
 
 use crate::{
     audio::{AudioInput, read_tail_with},
@@ -448,7 +448,9 @@ fn watch_start(child: &Child, timeout: Duration) -> sync_mpsc::Sender<()> {
     let (first_byte, started) = sync_mpsc::channel::<()>();
     let attempt = Stopper::new();
     attempt.watch(child, Signal::TERM);
+    let span = Span::current();
     thread::spawn(move || {
+        let _span = span.enter();
         if let Err(RecvTimeoutError::Timeout) = started.recv_timeout(timeout) {
             warn!(
                 "yt-dlp sent no audio in {} s, stopping it",

@@ -20,12 +20,13 @@ mod settings;
 use std::{
     collections::{HashMap, VecDeque},
     mem,
+    num::NonZeroUsize,
     sync::Arc,
 };
 
 use crate::{
     chat,
-    config::{Config, ConfigLocation},
+    config::{BotNumber, Config, ConfigLocation},
     events::{Events, Trigger},
     player::{Ended, Launcher, Notice, Player},
     sources::{Found, TrackRef},
@@ -38,7 +39,7 @@ use lookups::Pending;
 use searches::{Results, Running, Searched};
 use settings::Reload;
 use tokio::{
-    sync::{Semaphore, mpsc, watch},
+    sync::{Mutex, Semaphore, broadcast, mpsc, watch},
     task::{AbortHandle, Id, JoinSet},
     time::{Instant, sleep_until},
 };
@@ -80,9 +81,17 @@ pub struct Bot {
     /// The search of each sender that runs, by the identity of who asked. A newer one
     /// stops it.
     running_searches: HashMap<String, Running>,
+    /// This bot, for the answers and the log.
+    number: BotNumber,
     /// Lets `sources.max_parallel_lookups` lookups run at once, the others wait in order.
     /// Shared by the bots of the fleet.
     lookup_slots: Arc<Semaphore>,
+    /// Tells the other bots that this one changed or read again the config file.
+    changes: broadcast::Sender<BotNumber>,
+    /// The bots that changed or read again the config file, this one among them.
+    changed: broadcast::Receiver<BotNumber>,
+    /// Held while a set reads and writes the files, see `FleetLink::writes`.
+    writes: Arc<Mutex<()>>,
     /// From the client: chat messages with commands.
     teamspeak_events: mpsc::Receiver<TeamspeakEvent>,
     /// From the client: the bot's channel, connecting and the heard streams, in order.
@@ -105,6 +114,36 @@ pub struct Bot {
     reloads: JoinSet<Reload>,
 }
 
+/// What the bots of a fleet share, and which bot this is.
+#[derive(Clone)]
+pub struct FleetLink {
+    pub number: BotNumber,
+    /// See `sources.max_parallel_lookups`, the lookups run on this machine.
+    pub lookup_slots: Arc<Semaphore>,
+    /// A bot that changed or read again the config file sends its number, the others read
+    /// it again too.
+    pub changes: broadcast::Sender<BotNumber>,
+    /// One `!config set` at a time in the fleet, two at once could each undo the other.
+    pub writes: Arc<Mutex<()>>,
+}
+
+impl FleetLink {
+    /// The link of `bot1` to a new fleet. The lookups run on this machine, so
+    /// `max_parallel_lookups` holds for all bots together.
+    pub fn new(max_parallel_lookups: NonZeroUsize) -> Self {
+        Self {
+            number: BotNumber::FIRST,
+            lookup_slots: Arc::new(Semaphore::new(max_parallel_lookups.get())),
+            changes: broadcast::channel(CHANGES).0,
+            writes: Arc::new(Mutex::new(())),
+        }
+    }
+}
+
+/// How many changes of the config file a bot may miss before it reads the file once for
+/// all of them, see `FleetLink::changes`.
+const CHANGES: usize = 16;
+
 /// The bot's ends of the channels to the client and to `main`.
 pub struct BotChannels {
     /// Chat messages from the client.
@@ -125,7 +164,6 @@ pub struct BotChannels {
 
 impl Bot {
     /// `location` is where `!config reload` and SIGHUP read the config again.
-    /// `lookup_slots` is shared by the bots of the fleet, see `sources.max_parallel_lookups`.
     pub fn new(
         BotChannels {
             teamspeak_events,
@@ -138,7 +176,12 @@ impl Bot {
         }: BotChannels,
         launcher: Box<dyn Launcher>,
         location: ConfigLocation,
-        lookup_slots: Arc<Semaphore>,
+        FleetLink {
+            number,
+            lookup_slots,
+            changes,
+            writes,
+        }: FleetLink,
     ) -> Self {
         let current = Arc::clone(&config.borrow());
         let (early_sender, early_parts) = mpsc::unbounded_channel();
@@ -158,7 +201,11 @@ impl Bot {
             results: HashMap::new(),
             searches: JoinSet::new(),
             running_searches: HashMap::new(),
+            number,
             lookup_slots,
+            changed: changes.subscribe(),
+            changes,
+            writes,
             teamspeak_events,
             client_events,
             teamspeak_requests,
@@ -197,6 +244,8 @@ impl Bot {
                 Some(()) = self.reload_requests.recv(), if !self.config_busy() => {
                     self.start_reload("SIGHUP".into(), None);
                 }
+                // Like SIGHUP, it waits while a reload or a set runs.
+                changed = self.changed.recv(), if !self.config_busy() => self.fleet_changed(changed),
                 Some(joined) = self.reloads.join_next() => self.reload_done(joined),
                 // A disabled branch still builds its future, so `unwrap` would panic without
                 // a deadline. The placeholder is never awaited.

@@ -2,7 +2,7 @@ use secrecy::SecretString;
 
 use crate::{
     config::{
-        Config, Trigger,
+        Config, GroupRef, Trigger,
         keys::{Apply, Change, KEYS, Lookup, Scope, find, get, is_section, list, reload},
         location::TEMPLATE,
     },
@@ -409,5 +409,18 @@ fn the_keys_of_a_bot_are_its_name_its_sound_and_its_rules() {
             "permissions.blocked_groups",
             "sources.default",
         ]
+    );
+}
+
+#[test]
+fn new_admins_of_the_config_file_are_taken_at_once() {
+    let old = full();
+    let mut new = full();
+    new.permissions.fleet_admin_groups = vec![GroupRef::Id(42)];
+    let reloaded = reload(&old, new).unwrap();
+    assert_eq!(reloaded.live, ["permissions.admin_groups"]);
+    assert_eq!(
+        reloaded.config.permissions.fleet_admin_groups,
+        [GroupRef::Id(42)]
     );
 }

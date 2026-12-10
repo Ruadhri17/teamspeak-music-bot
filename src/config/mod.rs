@@ -19,7 +19,7 @@ mod model;
 mod validate;
 mod values;
 
-pub use bots::BotNumber;
+pub use bots::{BOTS_DIR, BotNumber};
 pub use error::{ConfigError, ConfigResult};
 pub use location::{ConfigLocation, DEFAULT_FILE, Edit, Reach, Set, TEMPLATE};
 pub use model::*;

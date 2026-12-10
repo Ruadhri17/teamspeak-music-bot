@@ -4,14 +4,20 @@
 
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 
-use tokio::task::JoinError;
-use tracing::{info, warn};
+use tokio::{
+    sync::{
+        OwnedMutexGuard,
+        broadcast::error::{RecvError, TryRecvError},
+    },
+    task::JoinError,
+};
+use tracing::{Instrument, info, warn};
 
 use super::Bot;
 use crate::{
     chat,
     config::{
-        Config, ConfigLocation, Edit, Reach, Set, Sound,
+        BotNumber, Config, ConfigLocation, Edit, Reach, Set, Sound,
         keys::{self, Lookup},
     },
     events::Trigger,
@@ -27,7 +33,8 @@ impl Bot {
     }
 
     /// Whether a reload or a set is still being read and checked. No other one starts
-    /// meanwhile: the chat is refused, SIGHUP waits. Two at once could each undo the other.
+    /// meanwhile: the chat is refused, SIGHUP and the changes of other bots wait. Two at
+    /// once could each undo the other.
     pub(super) fn config_busy(&self) -> bool {
         !self.reloads.is_empty()
     }
@@ -42,7 +49,8 @@ impl Bot {
     /// `!config set`: the file with `key` set to `value`, checked like a reload and
     /// saved, then taken by `reload_done`. Other changes of the files come with it, as with
     /// a reload. When the file cannot be saved, the change still runs until a restart or the
-    /// next reload or set reads the files. `all` see `ConfigLocation::set`.
+    /// next reload or set reads the files. `all` see `ConfigLocation::set`. Gives the answer
+    /// at once when a set of another bot is writing the files, see `FleetLink::writes`.
     pub(super) fn start_set(
         &mut self,
         label: String,
@@ -50,16 +58,29 @@ impl Bot {
         key: String,
         value: String,
         all: bool,
-    ) {
+    ) -> Option<String> {
+        // Held until the file is saved, a set of another bot waits for none of it.
+        let Ok(writing) = Arc::clone(&self.writes).try_lock_owned() else {
+            return Some(CONFIG_BUSY.to_string());
+        };
         let request = SetRequest { key, value, all };
-        self.start_read(label, Some(reply_to), Some(request));
+        self.start_read(label, Some(reply_to), Some((request, writing)));
+        None
     }
 
-    fn start_read(&mut self, label: String, reply_to: Option<ReplyTo>, set: Option<SetRequest>) {
+    fn start_read(
+        &mut self,
+        label: String,
+        reply_to: Option<ReplyTo>,
+        set: Option<(SetRequest, OwnedMutexGuard<()>)>,
+    ) {
         let location = self.location.clone();
         let old = self.config();
+        let (set, writing) = set.unzip();
         let key = set.as_ref().map(|set| set.key.clone());
-        self.reloads.spawn(async move {
+        let read = async move {
+            // Moved in, so the lock of a set is held until the file is saved.
+            let _writing = writing;
             let read_from = location.clone();
             let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
                 let (edit, new) = match set {
@@ -98,7 +119,8 @@ impl Bot {
                 reach,
                 unsaved,
             }
-        });
+        };
+        self.reloads.spawn(read.in_current_span());
     }
 
     /// Takes a config read by `start_read`, or keeps the running one. The answer says
@@ -117,6 +139,20 @@ impl Bot {
                 warn!("a reload of the config panicked: {err}");
                 return;
             }
+        };
+        // The other bots read the config file as well after it changed or the admin asked
+        // for it. Not after SIGHUP, which reaches every bot, nor after a reload that the
+        // change of another bot started, which would send it back.
+        let others_read = reply_to.is_some()
+            && match &reach {
+                None => key.is_none(),
+                Some(Reach::Bot(_)) => false,
+                Some(Reach::Lone | Reach::All { .. }) => unsaved.is_none(),
+            };
+        // A set the file did not keep reaches only this bot, the others never read it.
+        let reach = match reach {
+            Some(Reach::All { .. }) if unsaved.is_some() => Some(Reach::Bot(self.number)),
+            reach => reach,
         };
         let answer = result
             .and_then(|new| self.take_config(new))
@@ -139,6 +175,40 @@ impl Bot {
         };
         if let Some(to) = reply_to {
             self.say(to, chat::escape(&text).into_owned());
+        }
+        if others_read {
+            // `Err` only without receivers, and this bot keeps one.
+            let _ = self.changes.send(self.number);
+        }
+    }
+
+    /// Bots changed or read again the config file: this one reads it too, once for all the
+    /// changes waiting, the answer goes to the log.
+    pub(super) fn fleet_changed(&mut self, mut changed: Result<BotNumber, RecvError>) {
+        let mut from: Vec<BotNumber> = Vec::new();
+        let mut missed = false;
+        loop {
+            match changed {
+                Ok(number) if number == self.number || from.contains(&number) => {}
+                Ok(number) => from.push(number),
+                Err(RecvError::Lagged(_)) => missed = true,
+                // Never, this bot keeps a sender.
+                Err(RecvError::Closed) => {}
+            }
+            changed = match self.changed.try_recv() {
+                Ok(number) => Ok(number),
+                Err(TryRecvError::Lagged(skipped)) => Err(RecvError::Lagged(skipped)),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            };
+        }
+        let by = if missed {
+            "other bots".to_owned()
+        } else {
+            let names: Vec<String> = from.iter().map(ToString::to_string).collect();
+            names.join(", ")
+        };
+        if missed || !from.is_empty() {
+            self.start_reload(format!("config read again by {by}"), None);
         }
     }
 
@@ -221,6 +291,9 @@ pub(super) struct Reload {
     /// Why the file of a set was not saved.
     unsaved: Option<String>,
 }
+
+/// The answer to `!config` while the files are read or written.
+pub(super) const CONFIG_BUSY: &str = "the config file is being read, try again in a moment";
 
 /// `!config set [--all] <key> <value>`, see `ConfigLocation::set`.
 struct SetRequest {

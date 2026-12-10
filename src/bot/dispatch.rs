@@ -5,10 +5,11 @@ use std::{num::NonZeroUsize, time::Duration};
 
 use tracing::debug;
 
-use super::Bot;
+use super::{Bot, settings::CONFIG_BUSY};
 use crate::{
     chat,
     commands::{Command, QueuePosition},
+    config::keys::{self, Scope},
     permissions::{self, Role},
     sources::{TrackRef, radio::NowPlaying},
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
@@ -119,13 +120,23 @@ impl Bot {
             Command::ConfigList { section } => Some(self.config_list(section.as_deref())),
             Command::ConfigGet { key } => Some(self.config_get(&key)),
             Command::ConfigSet { .. } | Command::ConfigReload if self.config_busy() => {
-                Some("the config file is being read, try again in a moment".to_string())
+                Some(CONFIG_BUSY.to_string())
+            }
+            Command::ConfigSet { key, all, .. }
+                if !author.fleet_admin && (all || is_shared(&key)) =>
+            {
+                let what = if all {
+                    "a key for all bots".to_owned()
+                } else {
+                    format!("{key}, it is the same for all bots")
+                };
+                let text = format!("only admins of admin_groups in config.toml can set {what}");
+                Some(chat::escape(&text).into_owned())
             }
             // The answers come when the file is read and checked, see `reload_done`.
             Command::ConfigSet { key, value, all } => {
                 let label = format!("!config set {key} by {}", author.name);
-                self.start_set(label, reply_to, key, value, all);
-                None
+                self.start_set(label, reply_to, key, value, all)
             }
             Command::ConfigReload => {
                 let label = format!("!config reload by {}", author.name);
@@ -225,4 +236,9 @@ fn removed_reply(track: &TrackRef) -> String {
     const PREFIX: &str = "removed: ";
     let room = chat::MAX_MESSAGE_LEN - PREFIX.len();
     PREFIX.to_string() + &chat::fit(&track.display_name(), usize::MAX, room)
+}
+
+/// Whether `key` is the same for all bots. An unknown key is not, `!config set` refuses it.
+fn is_shared(key: &str) -> bool {
+    keys::find(key).is_some_and(|(found, _)| found.scope == Scope::Fleet)
 }

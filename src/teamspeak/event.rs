@@ -40,6 +40,8 @@ pub struct Author {
     pub uid: Option<String>,
     pub name: String,
     pub role: Role,
+    /// In `admin_groups` of the config file, see `PermissionsConfig::fleet_admin_groups`.
+    pub fleet_admin: bool,
     /// `false` also when the bot cannot see the author's channel.
     pub in_bot_channel: bool,
 }

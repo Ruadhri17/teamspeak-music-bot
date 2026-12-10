@@ -21,7 +21,7 @@ const MAX_SEARCH_RESULTS: usize = 10;
 pub const MAX_BOTS: u8 = 20;
 
 /// TeamSpeak refuses nicknames outside this length (in characters).
-const NICKNAME_LEN: RangeInclusive<usize> = 3..=30;
+pub(super) const NICKNAME_LEN: RangeInclusive<usize> = 3..=30;
 
 const EMPTY: &str = "must not be empty";
 const EMPTY_OPTIONAL: &str = "must not be empty, remove the line to turn it off";

@@ -127,7 +127,7 @@ pub const KEYS: &[Key] = &[
     live("paths.yt_dlp_path").file_only(),
     live("logging.level"),
     restart("logging.metrics_interval"),
-    unused("fleet.bots"),
+    restart("fleet.bots"),
 ];
 
 /// The key `name` belongs to, with `name` cut to its length: a part of a value, like
@@ -181,8 +181,10 @@ pub struct Reload {
 }
 
 /// `new`, read from the file, with the keys that need a restart taken from `old`, and the
-/// values that do not come from the file, the proxy of `secrets.toml`, kept from `old`.
+/// values that do not come from the file kept from `old`: the proxy of `secrets.toml`. The
+/// admins of the fleet, also not in the file, come from `new`, they are live.
 pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
+    let fleet_admins = new.permissions.fleet_admin_groups.clone();
     let old_tree = tree(old);
     let mut new_tree = tree(&new);
     let (old_values, new_values) = (flatten(&old_tree), flatten(&new_tree));
@@ -215,8 +217,13 @@ pub fn reload(old: &Config, new: Config) -> Result<Reload, toml::de::Error> {
         }
         Value::Table(new_tree).try_into()?
     };
-    // Not in the TOML tree, so not compared above, and lost when it is built again.
+    // These two are not in the TOML tree, so not compared above, and lost when it is built
+    // again.
     config.sources.youtube.proxy = old.sources.youtube.proxy.clone();
+    if old.permissions.fleet_admin_groups != fleet_admins {
+        live.insert("permissions.admin_groups".to_owned());
+    }
+    config.permissions.fleet_admin_groups = fleet_admins;
     Ok(Reload {
         config,
         live: live.into_iter().collect(),
