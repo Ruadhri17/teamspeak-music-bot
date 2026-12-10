@@ -2,10 +2,12 @@
 #
 #   docker compose -f dev/docker-compose.yml up -d
 #   docker compose -f dev/docker-compose.yml logs ts3   # admin token on first start
-#   docker compose -f dev/docker-compose.yml down       # stop (data stays in the volume)
-#   docker compose -f dev/docker-compose.yml down -v    # stop and delete server data
+#   docker compose -f dev/docker-compose.yml --profile '*' down      # stop (data stays in the volume)
+#   docker compose -f dev/docker-compose.yml --profile '*' down -v   # stop and delete server data
 #
 # The bot starts only with its profile: `just bot-up`, or `just bench` (dev/bench.py).
+# The test container starts only with its own: `just test-container [ref]`. Without
+# `--profile '*'`, `down` would leave them running.
 
 services:
   ts3:
@@ -26,6 +28,12 @@ services:
       - "127.0.0.1:30033:30033"     # file transfer
     volumes:
       - ts3-data:/var/ts3server
+    # A name with a dot: the bot looks up a name without one as a server nickname first,
+    # gets another server for it and spends about 10 seconds there before it tries the
+    # container.
+    networks:
+      default:
+        aliases: [teamspeak.test]
 
   # Connects to ts3 inside the compose network, with dev/bot/config.toml.
   bot:
@@ -44,6 +52,22 @@ services:
     volumes:
       - ./bot/config.toml:/bot/config.toml:ro
       - bot-state:/bot/state
+
+  # A server with systemd for trying a commit or a pull request, built by
+  # `just test-container [ref]`. The bot reaches the TeamSpeak server as `teamspeak.test`.
+  # Privileged: without it systemd does not start in the container, and the unit of
+  # `tsmusic setup` sandboxes the bot with namespaces (226/NAMESPACE otherwise).
+  # The code under test runs as root with access to the host, so only code you trust.
+  # Without volumes or tmpfs: every `just test-container` recreates it as a fresh server,
+  # a setup made in it is gone. systemd mounts /run itself.
+  test-container:
+    image: tsmusic-dev-test
+    pull_policy: never
+    container_name: tsmusic-dev-test
+    hostname: tsmusic-test
+    profiles: [test]
+    depends_on: [ts3]
+    privileged: true
 
 volumes:
   ts3-data:
