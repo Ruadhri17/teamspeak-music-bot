@@ -316,7 +316,7 @@ impl Client {
                     Some(Ok(item)) => self.handle_item(item),
                     Some(Err(source)) if is_unreachable(&source) => self.retry_later(&source),
                     Some(Err(source)) => return Err(TeamspeakError::Connection(source.into())),
-                    // Only `shutdown` ends the bot normally, an error lets systemd restart it.
+                    // Only `shutdown` ends the bot normally, after an error the fleet starts it again.
                     None => return Err(TeamspeakError::Closed(self.left.take().unwrap_or_else(
                         || "no reason given".to_owned(),
                     ))),
@@ -354,9 +354,10 @@ impl Client {
     }
 
     /// The server could not be reached: no answer, or its name did not resolve. Tried
-    /// again here, with a longer wait each time: a restart by systemd would count against
-    /// its start limit, which gives up within minutes while the server or the network may
-    /// be down for longer. A refusal by the server (a ban, a wrong password) ends the bot.
+    /// again here, with a longer wait each time: a restart of the bot would count against
+    /// its limit of restarts, which gives up within minutes while the server or the network
+    /// may be down for longer. A refusal by the server (a ban, a wrong password) ends the
+    /// bot, see `fleet::supervisor`.
     fn retry_later(&mut self, err: &tsclientlib::Error) {
         let wait = retry_wait(self.retries);
         self.retries = self.retries.saturating_add(1);

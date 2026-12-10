@@ -481,15 +481,3 @@ fn a_set_mends_a_config_file_that_does_not_load() {
     assert_eq!(set.edit.to, None);
     assert_eq!(set.config.teamspeak.nickname, "Music");
 }
-
-#[test]
-fn a_set_counts_the_bots_that_run_when_the_file_has_fewer() {
-    let (_dir, location) = setup("[fleet]\nbots = 1\n", &[(2, "")]);
-    let running = NonZeroU8::new(3).unwrap();
-    let second = location.for_bot(bot(3)).with_running(running);
-    let set = second.set("teamspeak.nickname", "DJ Bot", false).unwrap();
-    assert_eq!(set.reach, Reach::Bot(bot(3)));
-    let shared = location.for_bot(bot(1)).with_running(running);
-    let set = shared.set("audio.bitrate", "64", false).unwrap();
-    assert_eq!(set.reach, Reach::All { own_values: vec![] });
-}

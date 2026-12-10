@@ -626,7 +626,8 @@ pub fn systemd_version(text: &str) -> Option<u32> {
         .ok()
 }
 
-/// The systemd unit. Restarts after a kick, gives up when every start fails (a ban).
+/// The systemd unit. Restarts after a crash, not when every bot stays off after too many
+/// restarts of its own (a ban), see `NoBotLeft`.
 /// The bot may write only the state directory and the config directory, the second for
 /// `!config set`.
 pub fn unit_file() -> String {
@@ -652,6 +653,8 @@ ExecReload=/bin/kill -HUP $MAINPID
 Environment=MALLOC_ARENA_MAX=2
 Restart=on-failure
 RestartSec=10s
+# Every bot stays off after too many restarts of its own, a ban for example.
+RestartPreventExitStatus={NO_BOT_LEFT}
 StateDirectory={SERVICE}
 StateDirectoryMode=0700
 NoNewPrivileges=yes
@@ -676,7 +679,8 @@ SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
-"
+",
+        NO_BOT_LEFT = crate::fleet::NoBotLeft::EXIT_CODE,
     )
 }
 
