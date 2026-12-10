@@ -374,6 +374,15 @@ fn show_page_size_is_at_most_thirty() {
 }
 
 #[test]
+fn a_fleet_has_at_most_twenty_bots() {
+    let mut config = Config::default();
+    config.fleet.bots = std::num::NonZeroU8::new(20).unwrap();
+    assert!(validate(&config).is_ok());
+    config.fleet.bots = std::num::NonZeroU8::new(21).unwrap();
+    assert_eq!(broken_field(&config), "fleet.bots");
+}
+
+#[test]
 fn every_event_names_its_own_fields() {
     for trigger in Trigger::ALL {
         let mut config = Config::default();

@@ -33,36 +33,43 @@ pub enum Change {
     FileOnly,
 }
 
+/// Where a key is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// In `config.toml`, the same for all bots.
+    Fleet,
+    /// In `config.toml` for all bots, and in the file of a bot for that bot.
+    Bot,
+}
+
 /// A key of the config file. `*` in a name stands for the section of a `Trigger`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     pub name: &'static str,
     pub apply: Apply,
     pub change: Change,
+    pub scope: Scope,
+}
+
+const fn key(name: &'static str, apply: Apply) -> Key {
+    Key {
+        name,
+        apply,
+        change: Change::Chat,
+        scope: Scope::Fleet,
+    }
 }
 
 const fn live(name: &'static str) -> Key {
-    Key {
-        name,
-        apply: Apply::Live,
-        change: Change::Chat,
-    }
+    key(name, Apply::Live)
 }
 
 const fn unused(name: &'static str) -> Key {
-    Key {
-        name,
-        apply: Apply::Unused,
-        change: Change::Chat,
-    }
+    key(name, Apply::Unused)
 }
 
 const fn restart(name: &'static str) -> Key {
-    Key {
-        name,
-        apply: Apply::Restart,
-        change: Change::Chat,
-    }
+    key(name, Apply::Restart)
 }
 
 impl Key {
@@ -72,35 +79,42 @@ impl Key {
             ..self
         }
     }
+
+    const fn per_bot(self) -> Key {
+        Key {
+            scope: Scope::Bot,
+            ..self
+        }
+    }
 }
 
 /// Every key, in the order of `config.example.toml`. A test keeps both in step.
 pub const KEYS: &[Key] = &[
     restart("teamspeak.address"),
-    live("teamspeak.nickname"),
-    live("teamspeak.description"),
+    live("teamspeak.nickname").per_bot(),
+    live("teamspeak.description").per_bot(),
     restart("teamspeak.identity_file").file_only(),
-    live("teamspeak.home_channel"),
+    live("teamspeak.home_channel").per_bot(),
     live("audio.bitrate"),
     live("audio.complexity"),
     restart("audio.start_buffer"),
     restart("audio.max_buffer"),
-    live("audio.default_volume"),
-    live("audio.max_volume"),
+    live("audio.default_volume").per_bot(),
+    live("audio.max_volume").per_bot(),
     unused("audio.pause_release_after"),
-    live("events.on_disconnect.message"),
-    live("events.*.delay"),
-    live("events.*.set_volume"),
-    live("events.*.message"),
-    live("events.*.sound").file_only(),
-    live("events.*.move_to"),
-    live("events.*.description"),
-    live("events.*.nickname"),
-    live("queue.max_len"),
-    live("queue.show_page_size"),
-    live("permissions.admin_groups"),
-    live("permissions.blocked_groups"),
-    live("sources.default"),
+    live("events.on_disconnect.message").per_bot(),
+    live("events.*.delay").per_bot(),
+    live("events.*.set_volume").per_bot(),
+    live("events.*.message").per_bot(),
+    live("events.*.sound").file_only().per_bot(),
+    live("events.*.move_to").per_bot(),
+    live("events.*.description").per_bot(),
+    live("events.*.nickname").per_bot(),
+    live("queue.max_len").per_bot(),
+    live("queue.show_page_size").per_bot(),
+    live("permissions.admin_groups").per_bot(),
+    live("permissions.blocked_groups").per_bot(),
+    live("sources.default").per_bot(),
     live("sources.max_playlist_len"),
     restart("sources.max_parallel_lookups"),
     live("sources.search_results"),
@@ -113,6 +127,7 @@ pub const KEYS: &[Key] = &[
     live("paths.yt_dlp_path").file_only(),
     live("logging.level"),
     restart("logging.metrics_interval"),
+    unused("fleet.bots"),
 ];
 
 /// The key `name` belongs to, with `name` cut to its length: a part of a value, like

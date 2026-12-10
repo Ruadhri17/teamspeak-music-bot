@@ -11,7 +11,7 @@ use super::Bot;
 use crate::{
     chat,
     config::{
-        Config, ConfigLocation, Sound,
+        Config, ConfigLocation, Edit, Reach, Set, Sound,
         keys::{self, Lookup},
     },
     events::Trigger,
@@ -40,60 +40,62 @@ impl Bot {
     }
 
     /// `!config set`: the file with `key` set to `value`, checked like a reload and
-    /// saved, then taken by `reload_done`. Other changes of the file come with it, as with a
-    /// reload. When the file cannot be saved, the change still runs until a restart or the
-    /// next reload or set reads the file.
+    /// saved, then taken by `reload_done`. Other changes of the files come with it, as with
+    /// a reload. When the file cannot be saved, the change still runs until a restart or the
+    /// next reload or set reads the files. `all` see `ConfigLocation::set`.
     pub(super) fn start_set(
         &mut self,
         label: String,
         reply_to: ReplyTo,
         key: String,
         value: String,
+        all: bool,
     ) {
-        self.start_read(label, Some(reply_to), Some((key, value)));
+        let request = SetRequest { key, value, all };
+        self.start_read(label, Some(reply_to), Some(request));
     }
 
-    fn start_read(
-        &mut self,
-        label: String,
-        reply_to: Option<ReplyTo>,
-        set: Option<(String, String)>,
-    ) {
+    fn start_read(&mut self, label: String, reply_to: Option<ReplyTo>, set: Option<SetRequest>) {
         let location = self.location.clone();
         let old = self.config();
-        let key = set.as_ref().map(|(key, _)| key.clone());
+        let key = set.as_ref().map(|set| set.key.clone());
         self.reloads.spawn(async move {
             let read_from = location.clone();
             let read = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                let (text, new) = match set {
-                    Some((key, value)) => {
-                        let (text, new) = read_from.set(&key, &value)?;
-                        (Some(text), new)
+                let (edit, new) = match set {
+                    Some(SetRequest { key, value, all }) => {
+                        let Set {
+                            edit,
+                            config,
+                            reach,
+                        } = read_from.set(&key, &value, all)?;
+                        (Some((edit, reach)), config)
                     }
                     None => (None, read_from.load()?),
                 };
                 crate::deps::check_cookies(&new)?;
-                Ok((text, new))
+                Ok((edit, new))
             });
-            let (result, unsaved) = match read.await {
-                Ok(Ok((text, new))) => match check_programs(&old, &new).await {
-                    Ok(()) => {
-                        let unsaved = match text {
-                            Some(text) => save(location, text).await,
-                            None => None,
-                        };
-                        (Ok(new), unsaved)
-                    }
-                    Err(reason) => (Err(reason), None),
+            let (result, reach, unsaved) = match read.await {
+                Ok(Ok((edit, new))) => match check_programs(&old, &new).await {
+                    Ok(()) => match edit {
+                        Some((edit, reach)) => {
+                            let unsaved = save(location, edit).await;
+                            (Ok(new), Some(reach), unsaved)
+                        }
+                        None => (Ok(new), None, None),
+                    },
+                    Err(reason) => (Err(reason), None, None),
                 },
-                Ok(Err(err)) => (Err(format!("{err:#}")), None),
-                Err(err) => (Err(format!("reading the config failed: {err}")), None),
+                Ok(Err(err)) => (Err(format!("{err:#}")), None, None),
+                Err(err) => (Err(format!("reading the config failed: {err}")), None, None),
             };
             Reload {
                 label,
                 reply_to,
                 key,
                 result,
+                reach,
                 unsaved,
             }
         });
@@ -107,6 +109,7 @@ impl Bot {
             reply_to,
             key,
             result,
+            reach,
             unsaved,
         } = match joined {
             Ok(reload) => reload,
@@ -117,7 +120,7 @@ impl Bot {
         };
         let answer = result
             .and_then(|new| self.take_config(new))
-            .map(|changes| changes.describe(key.as_deref(), unsaved.as_deref()))
+            .map(|changes| changes.describe(key.as_deref(), reach.as_ref(), unsaved.as_deref()))
             .map_err(|reason| match &key {
                 Some(key) => format!("{key} was not set: {reason}"),
                 None => {
@@ -213,8 +216,17 @@ pub(super) struct Reload {
     /// The key of `!config set`, `None` for a reload.
     key: Option<String>,
     result: Result<Config, String>,
+    /// The bots a set reaches.
+    reach: Option<Reach>,
     /// Why the file of a set was not saved.
     unsaved: Option<String>,
+}
+
+/// `!config set [--all] <key> <value>`, see `ConfigLocation::set`.
+struct SetRequest {
+    key: String,
+    value: String,
+    all: bool,
 }
 
 /// The keys a reload or a set changed, sorted.
@@ -231,11 +243,24 @@ impl Changes {
 
     /// The answer: what a reload, or a set of `key`, changed. Keys that need a restart are
     /// not applied at all when the file was not saved, see `unsaved`.
-    fn describe(&self, key: Option<&str>, unsaved: Option<&str>) -> String {
-        let mut parts = vec![match key {
-            Some(key) => format!("{key} set"),
-            None => "config reloaded".to_string(),
+    fn describe(&self, key: Option<&str>, reach: Option<&Reach>, unsaved: Option<&str>) -> String {
+        let mut parts = vec![match (key, reach) {
+            (Some(key), Some(Reach::All { .. })) => format!("{key} set for all bots"),
+            (Some(key), Some(Reach::Bot(bot))) => format!("{key} set for {bot}"),
+            (Some(key), Some(Reach::Lone) | None) => format!("{key} set"),
+            (None, _) => "config reloaded".to_string(),
         }];
+        match reach {
+            Some(Reach::All { own_values }) => match own_values.as_slice() {
+                [] => {}
+                [bot] => parts.push(format!("{bot} keeps its own value")),
+                bots => {
+                    let names: Vec<String> = bots.iter().map(ToString::to_string).collect();
+                    parts.push(format!("{} keep their own value", names.join(", ")));
+                }
+            },
+            Some(Reach::Lone | Reach::Bot(_)) | None => {}
+        }
         if self.is_empty() {
             parts.push("nothing changed".to_string());
         }
@@ -263,8 +288,8 @@ impl Changes {
 }
 
 /// Writes the file of a set. Gives why it was not saved.
-async fn save(location: ConfigLocation, text: String) -> Option<String> {
-    match tokio::task::spawn_blocking(move || location.save(&text)).await {
+async fn save(location: ConfigLocation, edit: Edit) -> Option<String> {
+    match tokio::task::spawn_blocking(move || location.save(&edit)).await {
         Ok(Ok(())) => None,
         Ok(Err(err)) => Some(format!("{:#}", anyhow::Error::from(err))),
         Err(err) => Some(format!("saving the config failed: {err}")),

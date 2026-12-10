@@ -36,16 +36,31 @@ fn config_set_keeps_spaces_in_value() {
         ok("!config set teamspeak.description drag me to your channel"),
         Command::ConfigSet {
             key: "teamspeak.description".into(),
-            value: "drag me to your channel".into()
+            value: "drag me to your channel".into(),
+            all: false
         }
     );
 }
 
 #[test]
 fn config_set_needs_key_and_value() {
-    let usage = CommandError::Usage("!config set <section.key> <value>");
+    let usage = CommandError::Usage("!config set [--all] <section.key> <value>");
     assert_eq!(err("!config set"), usage);
     assert_eq!(err("!config set audio.bitrate"), usage);
+    assert_eq!(err("!config set --all"), usage);
+    assert_eq!(err("!config set --all teamspeak.nickname"), usage);
+}
+
+#[test]
+fn config_set_all_sets_the_key_for_every_bot() {
+    assert_eq!(
+        ok("!config set --all teamspeak.nickname Music Bot"),
+        Command::ConfigSet {
+            key: "teamspeak.nickname".into(),
+            value: "Music Bot".into(),
+            all: true
+        }
+    );
 }
 
 #[test]

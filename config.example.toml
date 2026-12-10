@@ -8,27 +8,28 @@
 # `!config set` (admins) changes a key in this file and applies it like a reload. It
 # keeps the comments. Paths to files and programs are changed only here.
 # [unused]  = accepted and checked, but the bot does not use it yet
+# [bot]     = a bot's own file may set it too, see [fleet]
 # Durations are written as text: "30s", "1m", "10m", "1h 30m".
 # Secrets do NOT belong in this file: keep them in secrets.toml.
 
 [teamspeak]
 address = "localhost"               # [restart] host, host:port, IP or server nickname (default port 9987)
-nickname = "MusicBot"               # [live]
+nickname = "MusicBot"               # [live] [bot]
 # The bot needs the server permission b_client_modify_own_description to set it.
-description = "Exemplary description"   # [live]
+description = "Exemplary description"   # [live] [bot]
 identity_file = "identity.toml"     # [restart] relative to paths.state_dir
 # Bot's home channel: ID or name/path ("Parent/Channel").
 # Not set = server's default channel. Not on the server = the channel the bot joined,
 # a reload that names a missing channel keeps the old home and logs a warning.
-# home_channel = 22                 # [live]
+# home_channel = 22                 # [live] [bot]
 
 [audio]
 bitrate = 96                        # [live] Opus kb/s, range 32-192. Also chooses the quality of an HLS radio
 complexity = 10                     # [live] 0-10
 start_buffer = "3s"                 # [restart] gathered before the bot starts speaking, also after the buffer ran dry. A shorter sound starts once it is all in
 max_buffer = "15s"                  # [restart] upper limit of the frame buffer, at most 60s. The next song opens this long before the end of the current one: opening a YouTube song takes about 10s, a shorter buffer leaves a gap
-default_volume = 50                 # [live] 0-100, volume after start (logarithmic scale, 50 is about -21 dB)
-max_volume = 100                    # [live] 0-100, highest value allowed for `!volume`
+default_volume = 50                 # [live] [bot] 0-100, volume after start (logarithmic scale, 50 is about -21 dB)
+max_volume = 100                    # [live] [bot] 0-100, highest value allowed for `!volume`
 pause_release_after = "5m"          # [unused] release the stream after being paused this long, not implemented yet
 
 # Events. Each one except on_disconnect may do any of these, every action is optional
@@ -61,46 +62,46 @@ pause_release_after = "5m"          # [unused] release the stream after being pa
 # after on_alone's delay.
 
 [events.on_connect]                 # bot connected to the server, also after a reconnect
-# message = "Hello!"                # [live]
-# nickname = "{default}"            # [live]
+# message = "Hello!"                # [live] [bot]
+# nickname = "{default}"            # [live] [bot]
 
 [events.on_disconnect]              # bot disconnects on shutdown, no other actions, no placeholders
-# message = "See you later"         # [live] disconnect reason shown to users
+# message = "See you later"         # [live] [bot] disconnect reason shown to users
 
 [events.on_idle]                    # nothing played for `delay` away from home (pause counts as idle)
-delay = "10m"                       # [live] must be more than 0
-# set_volume = "{default}"          # [live] the next people start from the default volume
-# message = "Nothing is playing, going back home"      # [live]
-# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live]
-move_to = "home"                    # [live]
+delay = "10m"                       # [live] [bot] must be more than 0
+# set_volume = "{default}"          # [live] [bot] the next people start from the default volume
+# message = "Nothing is playing, going back home"      # [live] [bot]
+# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live] [bot]
+move_to = "home"                    # [live] [bot]
 
 [events.on_alone]                   # bot alone in its channel for `delay`, away from home
-delay = "1m"                        # [live] must be more than 0
-# set_volume = "{default}"          # [live]
-# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live]
-move_to = "home"                    # [live]
+delay = "1m"                        # [live] [bot] must be more than 0
+# set_volume = "{default}"          # [live] [bot]
+# sound = "/srv/tsmusic/sounds/goodbye.wav"   # [live] [bot]
+move_to = "home"                    # [live] [bot]
 
 [events.on_party]                   # someone is in the bot's channel and nothing plays (not at home)
-# set_volume = 70                   # [live] the welcome and the music after it
-# sound = "/srv/tsmusic/sounds/welcome.wav"   # [live] played before the queue
-# description = "Playing music, drag me to your channel when I am home"   # [live]
+# set_volume = 70                   # [live] [bot] the welcome and the music after it
+# sound = "/srv/tsmusic/sounds/welcome.wav"   # [live] [bot] played before the queue
+# description = "Playing music, drag me to your channel when I am home"   # [live] [bot]
 
 [events.on_song_start]              # a song from the queue started, every action except sound
-# message = "Now playing: {song}"   # [live]
-# description = "{default} | now: {song}"             # [live]
+# message = "Now playing: {song}"   # [live] [bot]
+# description = "{default} | now: {song}"             # [live] [bot]
 
 [queue]
-# max_len = 1000                    # [live] not set = unlimited
-show_page_size = 15                 # [live] entries per page in !queue, 1-30
+# max_len = 1000                    # [live] [bot] not set = unlimited
+show_page_size = 15                 # [live] [bot] entries per page in !queue, 1-30
 
 [permissions]
 # Server groups by name (case-insensitive) or ID, e.g. ["Admin", 6].
 # Everyone in the bot's channel controls it. Who may drag the bot is set on the server.
-admin_groups = []                   # [live] !config, summon while the bot is busy elsewhere, empty = no admins
-blocked_groups = []                 # [live] e.g. ["No Bot"], cannot control or summon, admin takes precedence
+admin_groups = []                   # [live] [bot] !config, summon while the bot is busy elsewhere, empty = no admins
+blocked_groups = []                 # [live] [bot] e.g. ["No Bot"], cannot control or summon, admin takes precedence
 
 [sources]
-default = "youtube"                 # [live] youtube | soundcloud | local
+default = "youtube"                 # [live] [bot] youtube | soundcloud | local
 max_playlist_len = 500              # [live] most songs one playlist link adds, the rest is left out
 max_parallel_lookups = 2            # [restart] lookups of !play, !search and !pick running at once (one yt-dlp each), the rest wait their turn. Raise it on a stronger machine
 search_results = 5                  # [live] results !search lists, at most 10
@@ -133,3 +134,16 @@ level = "info"                      # [live] error | warn | info | debug | trace
 # Logged at debug, and at warn when the buffer ran dry or the audio clock had to start
 # over, the gaps listeners may hear.
 metrics_interval = "60s"            # [restart] how often they are summed up
+
+[fleet]
+# The bots are bot1, bot2 and so on. Bot N may have its own file bots/botN.toml next to
+# this one, with keys tagged [bot] that override the values here for that bot, e.g.
+#   [teamspeak]
+#   nickname = "MusicBot 2"
+# Other keys are the same for all bots and are set only here. A relative path in a bot's
+# file, like a sound, is relative to this file's folder. An event section in a bot's file
+# replaces the whole section here.
+# `!config set` on a bot writes a [bot] key to its own file when the file exists or there
+# are more bots, a key of an event with the rest of its section from here.
+# `!config set --all` writes it here.
+bots = 1                            # [unused] 1-20, one bot runs for now. Already decides where !config set writes

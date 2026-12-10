@@ -34,7 +34,7 @@ const REMOVE_USAGE: &str = "!queue remove <number>|<from>..<to>|last|<name>";
 const JUMP_USAGE: &str = "!queue jump <number>";
 const LIST_USAGE: &str = "!config list [section]";
 const GET_USAGE: &str = "!config get <section.key>";
-const SET_USAGE: &str = "!config set <section.key> <value>";
+const SET_USAGE: &str = "!config set [--all] <section.key> <value>";
 
 // Help texts repeat the `*_USAGE` lines, a test checks that they stay the same.
 // One line per command, well under the 1024 character limit of a TeamSpeak message.
@@ -74,8 +74,8 @@ const CONFIG_HELP: &str = "\
 Available commands:
 !config list [section] - show the settings
 !config get <section.key> - show one setting
-!config set <section.key> <value> - change a setting and save it
-!config reload - read the config file again";
+!config set [--all] <section.key> <value> - change a setting and save it, with --all for every bot that has no value of its own
+!config reload - read the config files again";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -124,8 +124,13 @@ pub enum Command {
     ConfigList { section: Option<String> },
     /// `!config get <section.key>`.
     ConfigGet { key: String },
-    /// `!config set <section.key> <value>`, the value may contain spaces.
-    ConfigSet { key: String, value: String },
+    /// `!config set [--all] <section.key> <value>`, the value may contain spaces. `all`
+    /// sets a key of a bot in the config file, for every bot without its own value.
+    ConfigSet {
+        key: String,
+        value: String,
+        all: bool,
+    },
     /// `!config reload`.
     ConfigReload,
 }
@@ -416,13 +421,22 @@ fn parse_config(words: &[&str]) -> CommandResult {
             key: key.to_string(),
         }),
         ["get", ..] => Err(CommandError::Usage(GET_USAGE)),
-        ["set", key, value @ ..] if !value.is_empty() => Ok(Command::ConfigSet {
-            key: key.to_string(),
-            value: value.join(" "),
-        }),
-        ["set", ..] => Err(CommandError::Usage(SET_USAGE)),
+        ["set", "--all", rest @ ..] => parse_set(rest, true),
+        ["set", rest @ ..] => parse_set(rest, false),
         ["reload"] => Ok(Command::ConfigReload),
         _ => Err(CommandError::UnknownCommand(CONFIG_COMMANDS)),
+    }
+}
+
+/// The key and the value of `!config set`, after `--all`.
+fn parse_set(words: &[&str], all: bool) -> CommandResult {
+    match words {
+        [key, value @ ..] if !value.is_empty() => Ok(Command::ConfigSet {
+            key: key.to_string(),
+            value: value.join(" "),
+            all,
+        }),
+        _ => Err(CommandError::Usage(SET_USAGE)),
     }
 }
 

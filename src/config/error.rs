@@ -37,9 +37,21 @@ pub enum ConfigError {
         source: toml::de::Error,
     },
 
+    #[error("{key} in {path} is the same for all bots, set it in the config file")]
+    Shared { path: PathBuf, key: String },
+
     #[error("invalid config file {path}")]
     Invalid {
         path: PathBuf,
+        #[source]
+        source: ValidationError,
+    },
+
+    /// The file of a bot and the config file are valid alone, but not together.
+    #[error("invalid config file {path} with {base}")]
+    InvalidTogether {
+        path: PathBuf,
+        base: PathBuf,
         #[source]
         source: ValidationError,
     },

@@ -16,6 +16,10 @@ const MAX_PAGE_SIZE: usize = 30;
 /// The most results of `!search`, ten lines of titles fit in one chat message.
 const MAX_SEARCH_RESULTS: usize = 10;
 
+/// Each bot is a TeamSpeak client with its own audio, a process this size is enough for a
+/// large server.
+pub const MAX_BOTS: u8 = 20;
+
 /// TeamSpeak refuses nicknames outside this length (in characters).
 const NICKNAME_LEN: RangeInclusive<usize> = 3..=30;
 
@@ -58,6 +62,10 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
         "queue.show_page_size",
         || format!("must be at most {MAX_PAGE_SIZE}, a page is one chat message"),
     )?;
+
+    ensure(config.fleet.bots.get() <= MAX_BOTS, "fleet.bots", || {
+        format!("must be at most {MAX_BOTS}")
+    })?;
 
     // `tokio::time::interval` panics on a zero period.
     positive("logging.metrics_interval", config.logging.metrics_interval)
