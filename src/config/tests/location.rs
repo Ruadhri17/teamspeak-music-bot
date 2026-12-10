@@ -6,10 +6,11 @@ use std::{
 
 use tempfile::TempDir;
 
+use super::cause;
 use crate::{
     config::{
         Config, ConfigError, Sound,
-        location::{ConfigLocation, SetError, TEMPLATE},
+        location::{ConfigLocation, Edit, Set, SetError, TEMPLATE},
     },
     secrets::file::FileError,
 };
@@ -28,12 +29,6 @@ fn setup_with(content: &str) -> (TempDir, ConfigLocation) {
 
 fn read(location: &ConfigLocation) -> String {
     fs::read_to_string(location.file_path()).expect("read config")
-}
-
-fn cause(err: &ConfigError) -> String {
-    std::error::Error::source(err)
-        .map(ToString::to_string)
-        .unwrap_or_default()
 }
 
 fn resolved_default(dir: &Path) -> Config {
@@ -334,7 +329,11 @@ sound = "https://youtu.be/dQw4w9WgXcQ"
 fn set_changes_one_key_and_keeps_the_rest_of_the_file() {
     let text = "# Note.\n[queue]\nshow_page_size = 15  # mine\n\n[audio]\nbitrate = 64\n";
     let (_dir, location) = setup_with(text);
-    let (edited, config) = location.set("queue.show_page_size", "5").unwrap();
+    let Set {
+        edit: Edit { text: edited, .. },
+        config,
+        ..
+    } = location.set("queue.show_page_size", "5", false).unwrap();
     assert_eq!(
         edited,
         "# Note.\n[queue]\nshow_page_size = 5  # mine\n\n[audio]\nbitrate = 64\n"
@@ -347,7 +346,13 @@ fn set_changes_one_key_and_keeps_the_rest_of_the_file() {
 #[test]
 fn set_takes_a_word_as_text() {
     let (_dir, location) = setup_with("");
-    let (edited, config) = location.set("teamspeak.nickname", "Music Bot").unwrap();
+    let Set {
+        edit: Edit { text: edited, .. },
+        config,
+        ..
+    } = location
+        .set("teamspeak.nickname", "Music Bot", false)
+        .unwrap();
     assert_eq!(edited, "[teamspeak]\nnickname = \"Music Bot\"\n");
     assert_eq!(config.teamspeak.nickname, "Music Bot");
 }
@@ -355,10 +360,10 @@ fn set_takes_a_word_as_text() {
 #[test]
 fn set_takes_text_when_the_toml_value_does_not_fit() {
     let (_dir, location) = setup_with("");
-    let (_, config) = location.set("teamspeak.nickname", "1234").unwrap();
+    let Set { config, .. } = location.set("teamspeak.nickname", "1234", false).unwrap();
     assert_eq!(config.teamspeak.nickname, "1234");
-    let (_, config) = location
-        .set("events.on_connect.set_volume", "{default}")
+    let Set { config, .. } = location
+        .set("events.on_connect.set_volume", "{default}", false)
         .unwrap();
     assert_eq!(read(&location), "");
     assert!(config.events.on_connect.set_volume.is_some());
@@ -368,8 +373,11 @@ fn set_takes_text_when_the_toml_value_does_not_fit() {
 fn set_changes_a_part_of_a_value() {
     let (_dir, location) =
         setup_with("[events.on_idle]\ndelay = \"5m\"\nmove_to = { channel = 22 }\n");
-    let (edited, _) = location
-        .set("events.on_idle.move_to.channel", "Lobby")
+    let Set {
+        edit: Edit { text: edited, .. },
+        ..
+    } = location
+        .set("events.on_idle.move_to.channel", "Lobby", false)
         .unwrap();
     assert_eq!(
         edited,
@@ -380,7 +388,7 @@ fn set_changes_a_part_of_a_value() {
 #[test]
 fn set_refuses_what_is_not_a_key_it_may_change() {
     let (_dir, location) = setup_with("");
-    let refused = |key: &str| location.set(key, "1").unwrap_err();
+    let refused = |key: &str| location.set(key, "1", false).unwrap_err();
     assert!(matches!(refused("queue.colour"), SetError::Unknown(key) if key == "queue.colour"));
     assert!(matches!(refused("queue"), SetError::Section(key) if key == "queue"));
     assert!(matches!(
@@ -400,17 +408,20 @@ fn set_refuses_what_is_not_a_key_it_may_change() {
 #[test]
 fn set_refuses_a_key_inside_a_plain_value() {
     let (_dir, location) = setup_with("[logging]\nlevel = \"info\"\n");
-    let err = location.set("logging.level.x", "1").unwrap_err();
+    let err = location.set("logging.level.x", "1", false).unwrap_err();
     assert_eq!(
         format!("{:#}", anyhow::Error::from(err)),
-        "logging.level.x cannot be set: level holds a value, not a section"
+        format!(
+            "logging.level.x cannot be set in {}: level holds a value, not a section",
+            location.file_path().display()
+        )
     );
 }
 
 #[test]
 fn set_says_why_a_value_of_the_right_type_is_refused() {
     let (_dir, location) = setup_with("");
-    let err = location.set("teamspeak.nickname", "15").unwrap_err();
+    let err = location.set("teamspeak.nickname", "15", false).unwrap_err();
     let SetError::Config(err) = err else {
         panic!("{err:?}");
     };
@@ -420,7 +431,7 @@ fn set_says_why_a_value_of_the_right_type_is_refused() {
         "{}",
         cause(&err)
     );
-    let err = location.set("audio.bitrate", "500").unwrap_err();
+    let err = location.set("audio.bitrate", "500", false).unwrap_err();
     let SetError::Config(err) = err else {
         panic!("{err:?}");
     };
@@ -430,7 +441,9 @@ fn set_says_why_a_value_of_the_right_type_is_refused() {
 #[test]
 fn set_refuses_a_value_that_breaks_the_config() {
     let (_dir, location) = setup_with("[queue]\nshow_page_size = 15\n");
-    let err = location.set("queue.show_page_size", "0").unwrap_err();
+    let err = location
+        .set("queue.show_page_size", "0", false)
+        .unwrap_err();
     assert!(
         matches!(err, SetError::Config(ConfigError::Parse { .. })),
         "{err:?}"
@@ -441,7 +454,9 @@ fn set_refuses_a_value_that_breaks_the_config() {
 #[test]
 fn set_needs_the_file() {
     let (_dir, location) = setup();
-    let err = location.set("queue.show_page_size", "5").unwrap_err();
+    let err = location
+        .set("queue.show_page_size", "5", false)
+        .unwrap_err();
     assert!(
         matches!(err, SetError::Config(ConfigError::NotFound { .. })),
         "{err:?}"
@@ -451,9 +466,12 @@ fn set_needs_the_file() {
 #[test]
 fn save_writes_the_file_for_the_group_to_read() {
     let (_dir, location) = setup_with("[queue]\nshow_page_size = 15\n");
-    let (edited, _) = location.set("queue.show_page_size", "5").unwrap();
-    location.save(&edited).unwrap();
-    assert_eq!(read(&location), edited);
+    let edit = location
+        .set("queue.show_page_size", "5", false)
+        .unwrap()
+        .edit;
+    location.save(&edit).unwrap();
+    assert_eq!(read(&location), edit.text);
     let mode = fs::metadata(location.file_path())
         .unwrap()
         .permissions()
@@ -468,11 +486,14 @@ fn save_writes_through_a_symlink_and_keeps_it() {
     let real = dir.path().join("real.toml");
     fs::write(&real, "[queue]\nshow_page_size = 15\n").unwrap();
     std::os::unix::fs::symlink(&real, location.file_path()).unwrap();
-    let (edited, _) = location.set("queue.show_page_size", "5").unwrap();
-    location.save(&edited).unwrap();
+    let edit = location
+        .set("queue.show_page_size", "5", false)
+        .unwrap()
+        .edit;
+    location.save(&edit).unwrap();
     let link = fs::symlink_metadata(location.file_path()).unwrap();
     assert!(link.file_type().is_symlink());
-    assert_eq!(fs::read_to_string(&real).unwrap(), edited);
+    assert_eq!(fs::read_to_string(&real).unwrap(), edit.text);
 }
 
 #[test]
@@ -481,7 +502,11 @@ fn save_does_not_replace_a_symlink_it_cannot_follow() {
     let other = dir.path().join("other.toml");
     std::os::unix::fs::symlink(location.file_path(), &other).unwrap();
     std::os::unix::fs::symlink(&other, location.file_path()).unwrap();
-    let err = location.save("[queue]\n").unwrap_err();
+    let edit = Edit {
+        to: None,
+        text: "[queue]\n".into(),
+    };
+    let err = location.save(&edit).unwrap_err();
     assert!(matches!(err, FileError::Write { .. }), "{err:?}");
     let link = fs::symlink_metadata(location.file_path()).unwrap();
     assert!(link.file_type().is_symlink());

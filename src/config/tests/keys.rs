@@ -3,7 +3,7 @@ use secrecy::SecretString;
 use crate::{
     config::{
         Config, Trigger,
-        keys::{Apply, Change, KEYS, Lookup, find, get, is_section, list, reload},
+        keys::{Apply, Change, KEYS, Lookup, Scope, find, get, is_section, list, reload},
         location::TEMPLATE,
     },
     secrets::{Proxy, Secret},
@@ -80,6 +80,9 @@ yt_dlp_path = "/usr/local/bin/yt-dlp"
 [logging]
 level = "debug"
 metrics_interval = "30s"
+
+[fleet]
+bots = 3
 "#;
 
 fn full() -> Config {
@@ -90,7 +93,7 @@ fn parse(text: &str) -> Config {
     toml::from_str(text).unwrap()
 }
 
-fn template_tags() -> Vec<(String, Apply)> {
+fn template_tags() -> Vec<(String, Apply, Scope)> {
     let mut section = String::new();
     let mut tags = Vec::new();
     for line in TEMPLATE.lines() {
@@ -111,7 +114,12 @@ fn template_tags() -> Vec<(String, Apply)> {
         } else {
             continue;
         };
-        tags.push((format!("{section}.{}", key.trim()), apply));
+        let scope = if rest.contains("] [bot]") {
+            Scope::Bot
+        } else {
+            Scope::Fleet
+        };
+        tags.push((format!("{section}.{}", key.trim()), apply, scope));
     }
     tags
 }
@@ -120,10 +128,11 @@ fn template_tags() -> Vec<(String, Apply)> {
 fn every_key_of_the_template_has_its_tag_in_the_table() {
     let tags = template_tags();
     assert!(tags.len() > 30, "{tags:?}");
-    for (name, apply) in tags {
+    for (name, apply, scope) in tags {
         let (key, cut) = find(&name).unwrap_or_else(|| panic!("{name} is not in KEYS"));
         assert_eq!(cut, name);
         assert_eq!(key.apply, apply, "{name}");
+        assert_eq!(key.scope, scope, "{name}");
     }
 }
 
@@ -153,7 +162,7 @@ fn every_key_of_the_table_is_used() {
     for key in KEYS {
         let used = tags
             .iter()
-            .any(|(name, _)| find(name).is_some_and(|(found, _)| found.name == key.name));
+            .any(|(name, ..)| find(name).is_some_and(|(found, _)| found.name == key.name));
         assert!(used, "{} is not in config.example.toml", key.name);
     }
 }
@@ -369,4 +378,36 @@ fn a_restart_key_keeps_its_value_at_any_depth() {
     let reloaded = reload(&full(), new).unwrap();
     assert_eq!(reloaded.restart, ["audio.max_buffer", "paths.state_dir"]);
     assert_eq!(reloaded.config, full());
+}
+
+#[test]
+fn the_keys_of_a_bot_are_its_name_its_sound_and_its_rules() {
+    let per_bot: Vec<&str> = KEYS
+        .iter()
+        .filter(|key| key.scope == Scope::Bot)
+        .map(|key| key.name)
+        .collect();
+    assert_eq!(
+        per_bot,
+        [
+            "teamspeak.nickname",
+            "teamspeak.description",
+            "teamspeak.home_channel",
+            "audio.default_volume",
+            "audio.max_volume",
+            "events.on_disconnect.message",
+            "events.*.delay",
+            "events.*.set_volume",
+            "events.*.message",
+            "events.*.sound",
+            "events.*.move_to",
+            "events.*.description",
+            "events.*.nickname",
+            "queue.max_len",
+            "queue.show_page_size",
+            "permissions.admin_groups",
+            "permissions.blocked_groups",
+            "sources.default",
+        ]
+    );
 }

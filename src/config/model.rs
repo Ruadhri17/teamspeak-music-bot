@@ -3,7 +3,11 @@
 //! Missing fields fall back to `Default`, unknown keys are rejected.
 //! Defaults must match `config.example.toml`.
 
-use std::{num::NonZeroUsize, path::PathBuf, time::Duration};
+use std::{
+    num::{NonZeroU8, NonZeroUsize},
+    path::PathBuf,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -26,6 +30,7 @@ pub struct Config {
     pub sources: SourcesConfig,
     pub paths: PathsConfig,
     pub logging: LoggingConfig,
+    pub fleet: FleetConfig,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
@@ -461,6 +466,23 @@ impl Default for LoggingConfig {
         Self {
             level: LogLevel::Info,
             metrics_interval: Duration::from_secs(60),
+        }
+    }
+}
+
+/// The bots of this process. Each bot `botN` may have a file `bots/botN.toml` next to the
+/// config, with its own values of the keys of `keys::Scope::Bot`.
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct FleetConfig {
+    /// At most `validate::MAX_BOTS`.
+    pub bots: NonZeroU8,
+}
+
+impl Default for FleetConfig {
+    fn default() -> Self {
+        Self {
+            bots: NonZeroU8::MIN,
         }
     }
 }

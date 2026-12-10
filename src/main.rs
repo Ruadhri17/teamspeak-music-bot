@@ -24,7 +24,7 @@ mod test_util;
 use clap::Parser;
 
 use cli::{Cli, Command};
-use config::{Config, ConfigLocation, LogLevel};
+use config::{BotNumber, Config, ConfigLocation, LogLevel};
 use deps::{MIN_FFMPEG_MAJOR, check_cookies, check_dependencies, ffmpeg_too_old};
 use fleet::Fleet;
 use secrets::Secrets;
@@ -57,6 +57,8 @@ fn use_proxy(config: &mut Config, secrets: &Secrets) {
 }
 
 async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::Result<()> {
+    // TODO: start every bot of `fleet.bots`.
+    let location = &location.for_bot(BotNumber::FIRST);
     let mut config = location.load()?;
     let log = logging::init(log_level, config.logging.level);
     info!(
@@ -64,6 +66,9 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
         cli::VERSION,
         location.file_path().display()
     );
+    if let Some(own) = location.own_file() {
+        info!("bot1 has its own file {}", own.display());
+    }
     for (name, version) in check_dependencies(&config)? {
         info!("{name}: {version}");
         if name == "ffmpeg" && ffmpeg_too_old(&version) {

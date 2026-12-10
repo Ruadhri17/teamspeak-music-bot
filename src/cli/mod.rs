@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::config::{ConfigLocation, DEFAULT_FILE, LogLevel};
+use crate::config::{BotNumber, ConfigLocation, DEFAULT_FILE, LogLevel};
 
 /// The version of this build. A build of main gets `TSMUSIC_BUILD_VERSION` from CI, e.g.
 /// `0.4.1-main.214+g1a2b3c4`, any other build has the version in Cargo.toml.
@@ -93,11 +93,18 @@ impl Cli {
     }
 }
 
-/// `tsmusic check-config`: reads and checks the config like `run`, without connecting.
-/// `tsmusic update` asks the new version this before installing it.
+/// `tsmusic check-config`: reads and checks the config and the files of its bots like
+/// `run`, without connecting. `tsmusic update` asks the new version this before installing it.
 pub fn check_config(location: &ConfigLocation) -> anyhow::Result<()> {
-    location.load()?;
+    let config = location.load()?;
     println!("{} is valid", location.file_path().display());
+    for bot in BotNumber::all(config.fleet.bots) {
+        let location = location.for_bot(bot);
+        location.load()?;
+        if let Some(path) = location.own_file() {
+            println!("{} is valid", path.display());
+        }
+    }
     Ok(())
 }
 
@@ -106,6 +113,19 @@ mod tests {
     use clap::CommandFactory;
 
     use super::*;
+
+    #[test]
+    fn check_config_checks_the_files_of_the_bots() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = ConfigLocation::new(dir.path().join("config.toml")).unwrap();
+        std::fs::write(location.file_path(), "[fleet]\nbots = 2\n").unwrap();
+        check_config(&location).unwrap();
+        let bots = dir.path().join("bots");
+        std::fs::create_dir(&bots).unwrap();
+        std::fs::write(bots.join("bot2.toml"), "[audio]\nbitrate = 64\n").unwrap();
+        let err = check_config(&location).unwrap_err();
+        assert!(err.to_string().contains("bot2.toml"), "{err:#}");
+    }
 
     #[test]
     fn cli_definition_is_valid() {

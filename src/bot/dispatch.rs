@@ -122,9 +122,9 @@ impl Bot {
                 Some("the config file is being read, try again in a moment".to_string())
             }
             // The answers come when the file is read and checked, see `reload_done`.
-            Command::ConfigSet { key, value } => {
+            Command::ConfigSet { key, value, all } => {
                 let label = format!("!config set {key} by {}", author.name);
-                self.start_set(label, reply_to, key, value);
+                self.start_set(label, reply_to, key, value, all);
                 None
             }
             Command::ConfigReload => {

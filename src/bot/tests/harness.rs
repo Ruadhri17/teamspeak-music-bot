@@ -11,7 +11,7 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use crate::{
     audio::{AudioInput, FRAME_DURATION, PlayResult},
     bot::{Bot, BotChannels},
-    config::{Config, ConfigLocation, SourceKind},
+    config::{BotNumber, Config, ConfigLocation, SourceKind},
     events::Action,
     permissions::Role,
     player::{Ended, Launcher, PlaybackId},
@@ -100,7 +100,9 @@ impl Harness {
         config.sources.local.music_dir = Some(dir.path().to_path_buf());
         config.paths.yt_dlp_path = dir.path().join("no-yt-dlp");
         edit(&mut config, dir.path());
-        let location = ConfigLocation::new(dir.path().join("config.toml")).unwrap();
+        let location = ConfigLocation::new(dir.path().join("config.toml"))
+            .unwrap()
+            .for_bot(BotNumber::FIRST);
         fs::write(location.file_path(), toml::to_string(&config).unwrap()).unwrap();
         let proxy = config.sources.youtube.proxy.take();
         let mut config = location.load().unwrap();

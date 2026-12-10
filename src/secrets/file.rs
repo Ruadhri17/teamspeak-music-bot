@@ -29,6 +29,13 @@ pub enum FileError {
         #[source]
         source: io::Error,
     },
+
+    #[error("cannot create the folder {path}")]
+    CreateDir {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
 /// Reads a file that must be private to the bot's user. `None` when it does not exist.

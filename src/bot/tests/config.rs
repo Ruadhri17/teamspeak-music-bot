@@ -1,6 +1,6 @@
 use std::{
     fs,
-    num::NonZeroUsize,
+    num::{NonZeroU8, NonZeroUsize},
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     time::{Duration, Instant},
@@ -215,6 +215,63 @@ async fn a_set_is_applied_and_saved() {
     assert_eq!(
         set(&mut h, "queue.show_page_size 1").await,
         "queue.show_page_size set, nothing changed"
+    );
+}
+
+async fn fleet_of_two(h: &mut Harness) -> PathBuf {
+    write(h, |config| config.fleet.bots = NonZeroU8::new(2).unwrap());
+    reload(h).await;
+    let bots = h.dir.path().join("bots");
+    fs::create_dir(&bots).unwrap();
+    fs::write(
+        bots.join("bot2.toml"),
+        "[teamspeak]\nnickname = \"Second\"\n",
+    )
+    .unwrap();
+    bots
+}
+
+#[tokio::test]
+async fn a_set_of_a_key_of_a_bot_in_a_fleet_is_for_this_bot() {
+    let mut h = Harness::new();
+    let bots = fleet_of_two(&mut h).await;
+    assert_eq!(
+        set(&mut h, "teamspeak.nickname First").await,
+        "teamspeak.nickname set for bot1, applied: teamspeak.nickname"
+    );
+    assert_eq!(
+        fs::read_to_string(bots.join("bot1.toml")).unwrap(),
+        "[teamspeak]\nnickname = \"First\"\n"
+    );
+    assert_eq!(
+        set(&mut h, "--all teamspeak.nickname Music").await,
+        "teamspeak.nickname set for all bots, bot1, bot2 keep their own value, nothing changed"
+    );
+    assert_eq!(running(&h).teamspeak.nickname, "First");
+}
+
+#[tokio::test]
+async fn a_set_for_all_bots_names_the_one_bot_that_keeps_its_own() {
+    let mut h = Harness::new();
+    fleet_of_two(&mut h).await;
+    assert_eq!(
+        set(&mut h, "--all teamspeak.nickname Music").await,
+        "teamspeak.nickname set for all bots, bot2 keeps its own value, applied: teamspeak.nickname"
+    );
+    assert_eq!(running(&h).teamspeak.nickname, "Music");
+}
+
+#[tokio::test]
+async fn a_set_of_a_shared_key_in_a_fleet_is_for_all_bots() {
+    let mut h = Harness::new();
+    fleet_of_two(&mut h).await;
+    assert_eq!(
+        set(&mut h, "queue.show_page_size 3").await,
+        "queue.show_page_size set for bot1, applied: queue.show_page_size"
+    );
+    assert_eq!(
+        set(&mut h, "audio.bitrate 64").await,
+        "audio.bitrate set for all bots, applied: audio.bitrate"
     );
 }
 
