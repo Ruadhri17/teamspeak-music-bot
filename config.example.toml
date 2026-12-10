@@ -146,6 +146,9 @@ metrics_interval = "60s"            # [restart] how often they are summed up
 # replaces the whole section here.
 # bot1 keeps identity_file, bot N has its identity in bots/botN/identity.toml in
 # paths.state_dir.
+# A bot that is kicked, banned or loses the server joins again after 10 s. After 5 times
+# in 5 minutes it stays off until systemctl reload tsmusic (not !config reload). When
+# every bot stays off, the service stops and systemd does not start it again.
 # `!config set` on a bot writes a [bot] key to its own file when the file exists or there
 # are more bots, a key of an event with the rest of its section from here.
 # `!config set --all` writes it here. The admins of admin_groups here are admins of every
