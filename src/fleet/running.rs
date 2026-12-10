@@ -47,7 +47,6 @@ pub(super) struct Running {
     /// Until when `leave` waits for the client, set by its first call.
     leave_by: Option<Instant>,
     reload: mpsc::Sender<()>,
-    config: watch::Receiver<Arc<Config>>,
     shutdown: CancellationToken,
     /// Of the bot, also for what `stopped` and `stop` log.
     span: Span,
@@ -65,12 +64,12 @@ impl Running {
     /// channel closes.
     pub(super) fn start(
         Plan {
-            number: _,
             config,
             location,
             identity,
             link,
             span,
+            fleet_config,
         }: Plan,
         secrets: &TeamspeakSecrets,
         shutdown: CancellationToken,
@@ -115,11 +114,11 @@ impl Running {
             location,
             link,
         );
+        tokio::spawn(forward(config_rx, fleet_config).instrument(span.clone()));
         Ok(Self::new(
             tokio::spawn(client.run().instrument(span.clone())),
             tokio::spawn(bot.run().instrument(span.clone())),
             reload_tx,
-            config_rx,
             shutdown,
             span,
         ))
@@ -129,7 +128,6 @@ impl Running {
         client: JoinHandle<TeamspeakResult<()>>,
         bot: JoinHandle<()>,
         reload: mpsc::Sender<()>,
-        config: watch::Receiver<Arc<Config>>,
         shutdown: CancellationToken,
         span: Span,
     ) -> Self {
@@ -140,14 +138,9 @@ impl Running {
             outcome: None,
             leave_by: None,
             reload,
-            config,
             shutdown,
             span,
         }
-    }
-
-    pub(super) fn config(&self) -> watch::Receiver<Arc<Config>> {
-        self.config.clone()
     }
 
     /// Asks the bot to read its config again. `false` when the bot is no longer running.
@@ -281,6 +274,21 @@ impl Running {
                 }
             }
             self.bot = None;
+        }
+    }
+}
+
+/// Hands the running config of a bot and every change of it on to `fleet`, see
+/// `Plan::fleet_config`. Ends with the bot.
+pub(super) async fn forward(
+    mut config: watch::Receiver<Arc<Config>>,
+    fleet: watch::Sender<Arc<Config>>,
+) {
+    loop {
+        let running = Arc::clone(&config.borrow_and_update());
+        fleet.send_replace(running);
+        if config.changed().await.is_err() {
+            return;
         }
     }
 }

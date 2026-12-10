@@ -1,176 +1,217 @@
 //! Fleet: the bots of this process and what they share.
 //!
-//! - `mod.rs`: starting the bots of `fleet.bots`, what they share, reloading and stopping
-//!   all of them
+//! - `mod.rs`: the handle `main` keeps, what a bot starts with and reading the files of the
+//!   bots
+//! - `supervisor`: the task that starts the bots of `fleet.bots`, starts a stopped bot again
+//!   and follows the changes of `fleet.bots`
 //! - `running`: one bot, its TeamSpeak client and its bot actor as two tasks
 
 mod running;
+mod supervisor;
 #[cfg(test)]
 mod tests;
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, future::pending, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
-use futures::future::{join_all, select_all};
-use tokio::sync::watch;
+use tokio::{
+    sync::{
+        mpsc::{self, error::TrySendError},
+        watch,
+    },
+    task::JoinHandle,
+};
 use tokio_util::sync::CancellationToken;
 use tracing::{Span, info, info_span, warn};
 
 use crate::{
     bot::FleetLink,
     config::{BOTS_DIR, BotNumber, Config, ConfigLocation},
-    secrets::TeamspeakSecrets,
+    secrets::{Proxy, TeamspeakSecrets},
 };
 use running::Running;
+use supervisor::{Command, Starter, Supervisor};
 
-pub struct Fleet {
-    /// From `bot1`, in order, never empty.
-    bots: Vec<(BotNumber, Running)>,
-    /// Each bot runs with a child of it, so a bot can be stopped alone and this stops all.
-    shutdown: CancellationToken,
+/// The context of the error of a fleet whose every bot stays off. `main` exits with
+/// `NoBotLeft::EXIT_CODE` then, which the unit does not restart.
+#[derive(Debug, thiserror::Error)]
+#[error("every bot stays off")]
+pub struct NoBotLeft;
+
+impl NoBotLeft {
+    /// See `RestartPreventExitStatus` in the unit written by setup.
+    pub const EXIT_CODE: u8 = 3;
 }
 
-/// What a bot starts with, see `Fleet::launch`.
+/// The bots, run by a task of their own, see `Supervisor`.
+pub struct Fleet {
+    commands: mpsc::Sender<Command>,
+    /// `None` once its result was taken, a finished task must never be polled again.
+    task: Option<JoinHandle<anyhow::Result<()>>>,
+    config: watch::Receiver<Arc<Config>>,
+}
+
+/// What a bot starts with, see `Launcher::plan`.
 pub(super) struct Plan {
-    pub number: BotNumber,
     pub config: Config,
     /// Where the bot reads and writes its config.
     pub location: ConfigLocation,
     /// The file of its TeamSpeak identity, see `identity_file`.
     pub identity: PathBuf,
     pub link: FleetLink,
-    /// Its log lines carry its name, unless it is the only bot.
+    /// Its log lines carry its name.
     pub span: Span,
+    /// Gets the running config of the bot and every change of it, see `Fleet::config`.
+    pub fleet_config: watch::Sender<Arc<Config>>,
 }
 
 impl Fleet {
     /// Starts the bots of `fleet.bots`. `config` is the config of `bot1` with the proxy of
     /// the secrets, the other bots read their files from `location` and get the same proxy.
-    /// All files are read before the first bot connects.
+    /// All files are read before the first bot connects. When a bot does not start, the
+    /// bots started before it leave the server again.
     pub async fn start(
         config: Config,
         location: &ConfigLocation,
-        secrets: &TeamspeakSecrets,
+        secrets: TeamspeakSecrets,
     ) -> anyhow::Result<Self> {
-        let plans = plans(config, location)?;
-        Self::launch(plans, |plan, shutdown| {
-            Ok(Running::start(plan, secrets, shutdown)?)
-        })
-        .await
+        let bots = config.fleet.bots;
+        let (fleet_config, config_rx) = watch::channel(Arc::new(config.clone()));
+        let launcher = Launcher::new(config, location, secrets, fleet_config)?;
+        let supervisor = Supervisor::start(Box::new(launcher), bots, config_rx.clone()).await?;
+        Ok(Self::spawn(supervisor, config_rx))
     }
 
-    /// Starts the bots of `plans` with `start`. When a bot does not start, the bots started
-    /// before it leave the server again.
-    async fn launch(
-        plans: Vec<Plan>,
-        mut start: impl FnMut(Plan, CancellationToken) -> anyhow::Result<Running>,
-    ) -> anyhow::Result<Self> {
-        let lone = plans.len() == 1;
-        let mut fleet = Self {
-            bots: Vec::with_capacity(plans.len()),
-            shutdown: CancellationToken::new(),
-        };
-        for plan in plans {
-            let number = plan.number;
-            let started = start(plan, fleet.shutdown.child_token());
-            // A lone bot tells its errors as before, without its name.
-            let started = if lone {
-                started
-            } else {
-                started.with_context(|| format!("{number} did not start"))
-            };
-            match started {
-                Ok(running) => fleet.bots.push((number, running)),
-                Err(err) => {
-                    fleet.stop().await;
-                    return Err(err);
-                }
-            }
+    fn spawn(supervisor: Supervisor, config: watch::Receiver<Arc<Config>>) -> Self {
+        // One waiting command is enough, a second SIGHUP before it ran reads the same files.
+        let (commands, commands_rx) = mpsc::channel(1);
+        Self {
+            commands,
+            task: Some(tokio::spawn(supervisor.run(commands_rx))),
+            config,
         }
-        Ok(fleet)
     }
 
-    /// The running config of `bot1`, the log level follows it. The level is the same for
-    /// all bots.
+    /// The running config of the bot that changed it last. The keys of the fleet, like the
+    /// log level and `fleet.bots`, are the same for all bots.
     pub fn config(&self) -> watch::Receiver<Arc<Config>> {
-        self.bots[0].1.config()
+        self.config.clone()
     }
 
-    /// SIGHUP: every bot reads its config again.
+    /// SIGHUP: every bot reads its config again, and a bot that stopped for good tries again.
     pub fn reload(&self) {
-        for (number, bot) in &self.bots {
-            if !bot.reload() {
-                warn!("{number} is not running, its config is not reloaded");
-            }
+        match self.commands.try_send(Command::Reload) {
+            // A reload already waits, it reads the same files.
+            Ok(()) | Err(TrySendError::Full(_)) => {}
+            Err(TrySendError::Closed(_)) => warn!("no bot runs, there is nothing to reload"),
         }
     }
 
-    /// Waits until a bot stops on its own and tells why, see `Running::stopped`. Safe to
-    /// drop at any `await`, like `Running::stopped`.
-    /// TODO: keep the other bots running when one is kicked or banned.
+    /// Waits until no bot is left and tells why. Safe to drop at any `await`, `main` waits
+    /// for it in `select!` with the signals. Once it has returned, it never returns again.
     pub async fn stopped(&mut self) -> anyhow::Result<()> {
-        if let [(_, bot)] = self.bots.as_mut_slice() {
-            return bot.stopped().await;
-        }
-        let stopped = self.bots.iter_mut().map(|(number, bot)| {
-            let number = *number;
-            Box::pin(async move {
-                bot.stopped()
-                    .await
-                    .with_context(|| format!("{number} stopped"))
-            })
-        });
-        // Never empty, see `bots`.
-        select_all(stopped).await.0
+        let Some(task) = self.task.as_mut() else {
+            return pending().await;
+        };
+        let result = task.await;
+        self.task = None;
+        result.context("the fleet task")?
     }
 
     /// Stops the bots and waits a while for their clients to leave the server, all at once.
     pub async fn stop(self) {
-        self.shutdown.cancel();
-        join_all(self.bots.into_iter().map(|(_, bot)| bot.stop())).await;
+        let Self { commands, task, .. } = self;
+        // The supervisor stops the bots when the channel closes.
+        drop(commands);
+        let Some(task) = task else {
+            return;
+        };
+        match task.await {
+            Ok(Ok(())) => {}
+            // It ended before `stopped` told it.
+            Ok(Err(err)) => warn!("the fleet stopped: {err:#}"),
+            Err(err) => warn!("the fleet task panicked: {err}"),
+        }
     }
 }
 
-/// What each bot of `fleet.bots` starts with. `first` is the config of `bot1`, the others
-/// read their files from `location`. Every bot shares one `FleetLink`, with its own number.
-fn plans(first: Config, location: &ConfigLocation) -> anyhow::Result<Vec<Plan>> {
-    let bots = first.fleet.bots;
-    let lone = bots.get() == 1;
-    let link = FleetLink::new(first.sources.max_parallel_lookups);
-    let mut plans = Vec::with_capacity(bots.get().into());
-    for number in BotNumber::all(bots) {
-        let location = location.for_bot(number).with_running(bots);
-        let config = if number == BotNumber::FIRST {
-            first.clone()
-        } else {
-            let mut config = location
-                .load()
+/// Starts the bots for the supervisor: reads the files of a bot and connects it.
+struct Launcher {
+    location: ConfigLocation,
+    /// The configs read before the first bot connected, each taken by the first start of
+    /// its bot. Later starts read the files again.
+    prepared: BTreeMap<BotNumber, Config>,
+    /// From the secrets, each bot gets it.
+    proxy: Option<Proxy>,
+    secrets: TeamspeakSecrets,
+    link: FleetLink,
+    fleet_config: watch::Sender<Arc<Config>>,
+}
+
+impl Launcher {
+    /// Reads the files of every bot of `fleet.bots` but `bot1`, whose config is `first`.
+    fn new(
+        first: Config,
+        location: &ConfigLocation,
+        secrets: TeamspeakSecrets,
+        fleet_config: watch::Sender<Arc<Config>>,
+    ) -> anyhow::Result<Self> {
+        let mut launcher = Self {
+            location: location.clone(),
+            prepared: BTreeMap::new(),
+            proxy: first.sources.youtube.proxy.clone(),
+            secrets,
+            link: FleetLink::new(first.sources.max_parallel_lookups),
+            fleet_config,
+        };
+        for number in BotNumber::all(first.fleet.bots).skip(1) {
+            let config = launcher
+                .read(number)
                 .with_context(|| format!("{number} did not start"))?;
-            if let Some(own) = location.own_file() {
-                info!("{number} has its own file {}", own.display());
-            }
-            config.sources.youtube.proxy = first.sources.youtube.proxy.clone();
-            config
+            launcher.prepared.insert(number, config);
+        }
+        launcher.prepared.insert(BotNumber::FIRST, first);
+        Ok(launcher)
+    }
+
+    /// The config of `number` from its files, with the proxy of the secrets, checked like
+    /// at the start of the service.
+    fn read(&self, number: BotNumber) -> anyhow::Result<Config> {
+        let location = self.location.for_bot(number);
+        let mut config = location.load()?;
+        if let Some(own) = location.own_file() {
+            info!("{number} has its own file {}", own.display());
+        }
+        config.sources.youtube.proxy = self.proxy.clone();
+        crate::deps::check_cookies(&config)?;
+        Ok(config)
+    }
+
+    /// What `number` starts with.
+    fn plan(&mut self, number: BotNumber) -> anyhow::Result<Plan> {
+        let config = match self.prepared.remove(&number) {
+            Some(config) => config,
+            None => self.read(number)?,
         };
-        // A lone bot logs as before, without its name on every line.
-        let span = if lone {
-            Span::none()
-        } else {
-            info_span!("bot", name = %number)
-        };
-        plans.push(Plan {
-            number,
+        Ok(Plan {
             identity: identity_file(&config, number),
             config,
-            location,
+            location: self.location.for_bot(number),
             link: FleetLink {
                 number,
-                ..link.clone()
+                ..self.link.clone()
             },
-            span,
-        });
+            span: info_span!("bot", name = %number),
+            fleet_config: self.fleet_config.clone(),
+        })
     }
-    Ok(plans)
+}
+
+impl Starter for Launcher {
+    fn start(&mut self, number: BotNumber, shutdown: CancellationToken) -> anyhow::Result<Running> {
+        let plan = self.plan(number)?;
+        Ok(Running::start(plan, &self.secrets, shutdown)?)
+    }
 }
 
 /// The identity of `bot`: `teamspeak.identity_file` for `bot1`, as before the fleet, and

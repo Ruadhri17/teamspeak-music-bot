@@ -21,18 +21,35 @@ mod template;
 #[cfg(test)]
 mod test_util;
 
+use std::process::ExitCode;
+
 use clap::Parser;
 
 use cli::{Cli, Command};
 use config::{BotNumber, Config, ConfigLocation, LogLevel};
 use deps::{MIN_FFMPEG_MAJOR, check_cookies, check_dependencies, ffmpeg_too_old};
-use fleet::Fleet;
+use fleet::{Fleet, NoBotLeft};
 use secrets::Secrets;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::{info, warn};
 
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
+    match command().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            // As `anyhow` prints it when `main` returns the error.
+            eprintln!("Error: {err:?}");
+            if err.downcast_ref::<NoBotLeft>().is_some() {
+                ExitCode::from(NoBotLeft::EXIT_CODE)
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+    }
+}
+
+async fn command() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let location = ConfigLocation::new(cli.config_file()?)?;
 
@@ -87,7 +104,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     // `systemctl reload tsmusic`. Without a handler SIGHUP would end the bot.
     let mut sighup = signal(SignalKind::hangup())?;
 
-    let mut fleet = Fleet::start(config, location, &secrets.teamspeak).await?;
+    let mut fleet = Fleet::start(config, location, secrets.teamspeak).await?;
     tokio::spawn(logging::follow(fleet.config(), log, log_level));
 
     let result = loop {
@@ -104,7 +121,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
                 info!("SIGTERM received, shutting down");
                 break Ok(());
             }
-            // The other bots leave the server too, so systemd starts all of them again.
+            // Every bot stays off, see `NoBotLeft`.
             result = fleet.stopped() => break result,
         }
     };

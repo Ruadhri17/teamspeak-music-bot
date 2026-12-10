@@ -88,9 +88,6 @@ pub struct ConfigLocation {
     base_dir: PathBuf,
     /// `None` reads only the config file.
     bot: Option<BotNumber>,
-    /// The bots that run, which `fleet.bots` in the file may not say yet before a restart.
-    /// `set` counts the larger of the two.
-    running: NonZeroU8,
 }
 
 impl ConfigLocation {
@@ -116,7 +113,6 @@ impl ConfigLocation {
             file_path,
             base_dir,
             bot: None,
-            running: NonZeroU8::MIN,
         })
     }
 
@@ -124,14 +120,6 @@ impl ConfigLocation {
     pub fn for_bot(&self, bot: BotNumber) -> Self {
         Self {
             bot: Some(bot),
-            ..self.clone()
-        }
-    }
-
-    /// The same config, with `running` bots running.
-    pub fn with_running(&self, running: NonZeroU8) -> Self {
-        Self {
-            running,
             ..self.clone()
         }
     }
@@ -193,10 +181,8 @@ impl ConfigLocation {
         let own = self.read_own()?;
         // A config file that does not load counts as one bot, the change may mend it.
         let bots = |text: &str| {
-            let written = self
-                .parse(text)
-                .map_or(NonZeroU8::MIN, |config| config.fleet.bots);
-            written.max(self.running)
+            self.parse(text)
+                .map_or(NonZeroU8::MIN, |config| config.fleet.bots)
         };
         let to = match self.bot {
             Some(bot) if scope == Scope::Bot && !all => {

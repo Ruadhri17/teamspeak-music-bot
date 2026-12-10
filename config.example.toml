@@ -151,4 +151,4 @@ metrics_interval = "60s"            # [restart] how often they are summed up
 # `!config set --all` writes it here. The admins of admin_groups here are admins of every
 # bot and only they may set keys for all bots, the admins of a bot's own file only its
 # [bot] keys.
-bots = 1                            # [restart] 1-20. A bot after the first without its own nickname gets the one above with its number, e.g. MusicBot 2
+bots = 1                            # [live] 1-20, new bots join and the last ones leave at once. A bot after the first without its own nickname gets the one above with its number, e.g. MusicBot 2

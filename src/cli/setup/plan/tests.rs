@@ -465,6 +465,7 @@ fn unit_runs_the_bot_as_its_own_user() {
     assert!(unit.contains("\nExecReload=/bin/kill -HUP $MAINPID\n"));
     assert!(unit.contains("\nEnvironment=MALLOC_ARENA_MAX=2\n"));
     assert!(unit.contains("\nRestart=on-failure\n"));
+    assert!(unit.contains("\nRestartPreventExitStatus=3\n"));
     assert!(unit.contains("\nStateDirectory=tsmusic\n"));
     assert!(unit.contains("\nReadWritePaths=/etc/tsmusic\n"));
     assert!(unit.contains("\nWantedBy=multi-user.target\n"));

@@ -127,7 +127,7 @@ pub const KEYS: &[Key] = &[
     live("paths.yt_dlp_path").file_only(),
     live("logging.level"),
     restart("logging.metrics_interval"),
-    restart("fleet.bots"),
+    live("fleet.bots"),
 ];
 
 /// The key `name` belongs to, with `name` cut to its length: a part of a value, like
