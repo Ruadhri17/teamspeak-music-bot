@@ -402,3 +402,35 @@ async fn a_wrong_summon_or_bot_on_the_server_chat_gets_its_usage() {
         [(ReplyTo::Client(7), "usage: !bot list".to_owned())]
     );
 }
+
+#[tokio::test]
+async fn when_no_bot_is_free_the_one_that_joins_is_on_its_way() {
+    let mut h = Harness::new();
+    let _me = join(&h, 1);
+    let mut other = join(&h, 2);
+    be_in(&h, 1, GAMING);
+
+    assert_eq!(h.send("!summon"), reply("bot2 is on its way"));
+
+    assert!(matches!(
+        other.try_recv().unwrap(),
+        TeamspeakRequest::Summon { relayed: true, .. }
+    ));
+}
+
+#[tokio::test]
+async fn the_fleet_knows_while_the_bot_looks_up_songs_or_has_a_queue() {
+    let mut h = Harness::new();
+    let _me = join(&h, 1);
+    let working = |h: &Harness| h.link.roster.members()[&bot(1)].working;
+
+    assert_eq!(h.send("!play a.mp3"), None);
+    assert!(working(&h));
+    h.settle().await;
+    assert!(!working(&h));
+    h.add(&["b.mp3"]).await;
+    assert!(working(&h));
+    h.send("!queue clear");
+
+    assert!(!working(&h));
+}

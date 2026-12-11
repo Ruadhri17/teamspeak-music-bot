@@ -383,6 +383,15 @@ fn a_fleet_has_at_most_twenty_bots() {
 }
 
 #[test]
+fn at_most_twenty_bots_wait_at_home() {
+    let mut config = Config::default();
+    config.fleet.ready = std::num::NonZeroU8::new(20).unwrap();
+    assert!(validate(&config).is_ok());
+    config.fleet.ready = std::num::NonZeroU8::new(21).unwrap();
+    assert_eq!(broken_field(&config), "fleet.ready");
+}
+
+#[test]
 fn every_event_names_its_own_fields() {
     for trigger in Trigger::ALL {
         let mut config = Config::default();

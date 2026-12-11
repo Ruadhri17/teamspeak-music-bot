@@ -1,4 +1,5 @@
 mod launcher;
+mod pool;
 mod running;
 mod supervisor;
 

@@ -46,6 +46,7 @@ use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
 use frames::{Frames, Streams};
 use home::ChannelInfo;
 use metrics::AudioMetrics;
+use request::WaitingSummons;
 
 use crate::{
     audio::{self, FRAME_DURATION, Frame, Output},
@@ -224,6 +225,8 @@ pub struct Client {
     /// tsclientlib reconnects: it joins the channel the bot was in, not the home one. It
     /// keeps every move of the bot in its options, so `connect_again` leaves this set too.
     rejoining: bool,
+    /// Done once the home channel is known, see `execute`.
+    waiting_summons: WaitingSummons,
     /// Where the bots of the fleet are, this one tells where it is.
     roster: Roster,
     number: BotNumber,
@@ -298,6 +301,7 @@ impl Client {
             retry_at: None,
             retries: 0,
             rejoining: false,
+            waiting_summons: WaitingSummons::default(),
             roster,
             number,
             shutdown,
@@ -417,6 +421,7 @@ impl Client {
                 self.on_connected();
                 self.report_channel();
                 self.report_connected();
+                self.summon_waiting();
             }
             StreamItem::IdentityLevelIncreased => self.save_identity(),
             StreamItem::MessageResult(handle, result) => self.command_done(handle, result),
@@ -622,10 +627,28 @@ impl Client {
 
     /// Only logged on failure, a broken connection is reported by the `events()` branch.
     fn execute(&mut self, request: TeamspeakRequest) {
+        // Another bot sent the summon to a bot that joins the server, and told the sender
+        // it comes: it comes once it is there.
+        let relayed_summon = matches!(request, TeamspeakRequest::Summon { relayed: true, .. });
+        if relayed_summon && self.home.is_none() {
+            debug!("!summon before the home channel is known, done once it is");
+            self.waiting_summons.push(Instant::now(), request);
+            return;
+        }
         let request = self.check_relayed(request);
         match request::execute(&mut self.connection, self.home, request) {
             Ok(sent) => self.track(sent),
             Err(err) => warn!("{:#}", anyhow::Error::from(err)),
+        }
+    }
+
+    /// The summons passed on while the bot joined, see `WaitingSummons::take`.
+    fn summon_waiting(&mut self) {
+        if self.home.is_none() {
+            return;
+        }
+        for request in self.waiting_summons.take(Instant::now()) {
+            self.execute(request);
         }
     }
 

@@ -426,3 +426,106 @@ fn a_bot_that_starts_again_runs_and_is_not_on_the_server_yet() {
     assert_eq!(member.status, Status::Running);
     assert!(member.online.is_none() && member.requests.is_some());
 }
+
+fn joining() -> Member {
+    Member {
+        joining: true,
+        ..Member::default()
+    }
+}
+
+#[test]
+fn a_bot_is_joining_from_its_start_until_its_client_tells_where_it_is() {
+    let roster = Roster::default();
+    let (requests, _keep) = mpsc::channel(1);
+
+    roster.started(bot(2), requests.clone());
+    assert!(roster.members()[&bot(2)].joining);
+    roster.seen(bot(2), Some(seen(2, HOME)));
+    assert!(!roster.members()[&bot(2)].joining);
+    roster.started(bot(2), requests);
+    roster.seen(bot(2), None);
+    assert!(!roster.members()[&bot(2)].joining);
+}
+
+#[test]
+fn a_bot_seen_away_from_home_stays_away_while_it_reconnects() {
+    let roster = Roster::default();
+    let (requests, _keep) = mpsc::channel(1);
+    roster.started(bot(2), requests);
+
+    roster.seen(bot(2), Some(seen(2, GAMING)));
+    roster.seen(bot(2), None);
+    assert!(!roster.members()[&bot(2)].is_free());
+    roster.seen(bot(2), Some(seen(2, HOME)));
+    roster.seen(bot(2), None);
+    assert!(roster.members()[&bot(2)].is_free());
+}
+
+#[test]
+fn a_bot_that_works_or_plays_is_not_idle() {
+    let roster = Roster::default();
+    let (requests, _keep) = mpsc::channel(1);
+    roster.started(bot(2), requests);
+    roster.seen(bot(2), Some(seen(2, HOME)));
+    assert!(roster.members()[&bot(2)].is_idle());
+
+    roster.working(bot(2), true);
+    assert!(!roster.members()[&bot(2)].is_idle());
+    roster.working(bot(2), false);
+    roster.playing(bot(2), song("Song"));
+    assert!(!roster.members()[&bot(2)].is_idle());
+}
+
+#[test]
+fn a_bot_that_stops_while_it_joins_is_no_longer_on_its_way() {
+    let roster = Roster::default();
+    let (requests, _keep) = mpsc::channel(1);
+    roster.started(bot(2), requests);
+
+    roster.stopped(bot(2), Status::Waiting("refused".into()));
+
+    assert!(!roster.members()[&bot(2)].joining);
+}
+
+#[test]
+fn a_parked_bot_asked_by_name_is_not_on_the_server() {
+    let members = fleet([(1, at(1, GAMING)), (2, status(Status::Parked))]);
+
+    assert_eq!(decide(&members, 1, Some(2), false), Summon::Away(bot(2)));
+}
+
+#[test]
+fn when_no_bot_is_free_the_one_that_joins_comes() {
+    let members = fleet([
+        (1, at(1, GAMING)),
+        (2, Member::default()),
+        (3, joining()),
+        (4, joining()),
+    ]);
+
+    assert_eq!(decide(&members, 1, None, false), Summon::Other(bot(3)));
+    assert_eq!(decide(&members, 1, None, true), Summon::Other(bot(3)));
+    assert_eq!(decide(&members, 1, Some(4), false), Summon::Other(bot(4)));
+    assert_eq!(decide(&members, 1, Some(2), false), Summon::Away(bot(2)));
+}
+
+#[test]
+fn a_free_bot_at_home_comes_before_one_that_joins() {
+    let members = fleet([(1, at(1, GAMING)), (2, joining()), (3, at(3, HOME))]);
+
+    assert_eq!(decide(&members, 1, None, false), Summon::Other(bot(3)));
+}
+
+#[test]
+fn the_list_says_a_parked_bot_joins_when_it_is_needed() {
+    let members = fleet([(1, at(1, HOME)), (2, status(Status::Parked))]);
+
+    for admin in [false, true] {
+        assert!(
+            list(&members, admin).ends_with("bot2: off the server until it is needed"),
+            "{}",
+            list(&members, admin)
+        );
+    }
+}

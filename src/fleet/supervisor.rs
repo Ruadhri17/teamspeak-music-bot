@@ -1,8 +1,10 @@
-//! The task that keeps the bots of `fleet.bots` running.
+//! The task that keeps the bots of `fleet.bots` running, and `fleet.ready` of them free at
+//! home, see `pool`.
 
 use std::{
     collections::{BTreeMap, VecDeque},
     future::pending,
+    mem,
     num::NonZeroU8,
     ops::Bound,
     sync::Arc,
@@ -18,10 +20,14 @@ use tokio::{
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{error, info, warn};
 
-use super::{NoBotLeft, running::Running};
+use super::{
+    NoBotLeft,
+    pool::{Place, Pool},
+    running::Running,
+};
 use crate::{
     config::{BotNumber, Config},
-    roster::{Roster, Status},
+    roster::{Members, Roster, Status},
 };
 
 /// How long a bot that stopped on its own waits before it joins again.
@@ -58,6 +64,9 @@ pub(super) struct Supervisor {
     last_error: Option<anyhow::Error>,
     /// The bots tell each other whether each runs, see `roster`.
     roster: Roster,
+    /// Wakes the supervisor when a bot is taken or comes home, for `pool`.
+    members: watch::Receiver<Members>,
+    pool: Pool,
 }
 
 /// A bot of `fleet.bots`.
@@ -65,6 +74,8 @@ struct Slot {
     state: State,
     /// When it tried to start again, within `RESTART_WINDOW`, oldest first.
     restarts: VecDeque<Instant>,
+    /// It was parked and joined because a bot was needed, see `not_joined`.
+    from_park: bool,
 }
 
 enum State {
@@ -73,11 +84,14 @@ enum State {
     Waiting(Instant),
     /// Stopped on its own too often, until SIGHUP.
     Down,
+    /// Off the server while enough bots are free, see `Pool`. It joins no sooner than this
+    /// time, which is later only after it could not join, see `not_joined`.
+    Parked(Instant),
 }
 
 impl Supervisor {
-    /// Starts the `wanted` bots. When a bot does not start, the bots started before it
-    /// leave the server again.
+    /// Starts the first `fleet.ready` of the `wanted` bots, the others wait parked. When a
+    /// bot does not start, the bots started before it leave the server again.
     pub(super) async fn start(
         starter: Box<dyn Starter>,
         wanted: NonZeroU8,
@@ -85,6 +99,7 @@ impl Supervisor {
         roster: Roster,
     ) -> anyhow::Result<Self> {
         let shutdown = CancellationToken::new();
+        let pool = Pool::new(&config.borrow().fleet);
         let mut supervisor = Self {
             bots: BTreeMap::new(),
             wanted,
@@ -93,9 +108,15 @@ impl Supervisor {
             _stop_on_drop: shutdown.clone().drop_guard(),
             shutdown,
             last_error: None,
+            members: roster.subscribe(),
             roster,
+            pool,
         };
-        for number in BotNumber::all(wanted) {
+        let first = supervisor.pool.at_start(wanted);
+        for number in BotNumber::all(wanted).skip(first) {
+            supervisor.park(number);
+        }
+        for number in BotNumber::all(wanted).take(first) {
             let shutdown = supervisor.shutdown.child_token();
             let started = supervisor.starter.start(number, shutdown);
             // A lone bot tells its errors as before, without its name.
@@ -124,6 +145,7 @@ impl Supervisor {
     /// then tells why the last one stopped, see `NoBotLeft`.
     pub(super) async fn run(mut self, mut commands: mpsc::Receiver<Command>) -> anyhow::Result<()> {
         loop {
+            let leave_at = self.balance().await;
             if self
                 .bots
                 .values()
@@ -146,7 +168,11 @@ impl Supervisor {
                 (number, result) = first_stopped(&mut self.bots) => self.stopped(number, result),
                 () = sleep_until(restart_at.unwrap_or_else(Instant::now)),
                     if restart_at.is_some() => self.restart_due(),
-                Ok(()) = self.config.changed() => self.resize().await,
+                Ok(()) = self.config.changed() => self.follow_config().await,
+                // `balance` reads what changed.
+                Ok(()) = self.members.changed() => {}
+                () = sleep_until(leave_at.unwrap_or_else(Instant::now)),
+                    if leave_at.is_some() => {}
             }
         }
     }
@@ -162,7 +188,9 @@ impl Supervisor {
             .values()
             .filter_map(|slot| match slot.state {
                 State::Waiting(at) => Some(at),
-                State::Running(_) | State::Down => None,
+                // So `balance` sees it may join again.
+                State::Parked(at) if at > Instant::now() => Some(at),
+                State::Running(_) | State::Down | State::Parked(_) => None,
             })
             .min()
     }
@@ -172,7 +200,35 @@ impl Supervisor {
         let err = result
             .err()
             .unwrap_or_else(|| anyhow!("it ended without an error"));
-        self.failed(number, "stopped", err);
+        let from_park = self.bots.get(&number).is_some_and(|slot| slot.from_park);
+        let joining = self
+            .roster
+            .members()
+            .get(&number)
+            .is_some_and(|member| member.joining);
+        if from_park && joining {
+            self.not_joined(number, err);
+        } else {
+            self.failed(number, "stopped", err);
+        }
+    }
+
+    /// A parked bot that was needed did not get on the server, e.g. it is full or refuses
+    /// this identity. It does not count against `MAX_RESTARTS`, joining is routine for the
+    /// pool, and a full server would put every parked bot off until SIGHUP. It stays parked
+    /// for `RESTART_AFTER`, the pool asks the next parked bot meanwhile.
+    fn not_joined(&mut self, number: BotNumber, err: anyhow::Error) {
+        let Some(slot) = self.bots.get_mut(&number) else {
+            return;
+        };
+        warn!(
+            "{number} did not get on the server: {err:#}. It stays parked, the next bot that \
+             is needed after {} s may be it",
+            RESTART_AFTER.as_secs()
+        );
+        slot.state = State::Parked(Instant::now() + RESTART_AFTER);
+        slot.from_park = false;
+        self.roster.stopped(number, Status::Parked);
     }
 
     /// `number` stopped on its own or did not start, `what` says which: it starts again
@@ -233,17 +289,28 @@ impl Supervisor {
     }
 
     fn start_bot(&mut self, number: BotNumber) {
+        self.launch(number, false);
+    }
+
+    /// A parked bot joins because a bot is needed.
+    fn join_parked(&mut self, number: BotNumber) {
+        self.launch(number, true);
+    }
+
+    fn launch(&mut self, number: BotNumber, from_park: bool) {
         let started = self.starter.start(number, self.shutdown.child_token());
         let slot = self
             .bots
             .entry(number)
             .or_insert_with(|| Slot::new(State::Down));
+        slot.from_park = from_park;
         match started {
             Ok(running) => {
                 info!("{number} joins the server");
                 slot.state = State::Running(running);
                 self.roster.running(number);
             }
+            Err(err) if from_park => self.not_joined(number, err),
             Err(err) => self.failed(number, "did not start", err),
         }
     }
@@ -264,15 +331,70 @@ impl Supervisor {
                     slot.state = State::Waiting(Instant::now());
                     self.roster.revived(*number);
                 }
-                State::Waiting(_) => {}
+                State::Waiting(_) | State::Parked(_) => {}
             }
         }
     }
 
-    /// `fleet.bots` of the running config changed: the bots above it leave the server, the
-    /// new ones join.
-    async fn resize(&mut self) {
-        let wanted = self.config.borrow_and_update().fleet.bots;
+    /// Keeps `fleet.ready` free bots at home, see `Pool::balance`. Returns when the next free
+    /// bot beyond them leaves.
+    async fn balance(&mut self) -> Option<Instant> {
+        let now = Instant::now();
+        let places = self
+            .bots
+            .iter()
+            .map(|(number, slot)| (*number, slot.state.place(now)))
+            .collect();
+        let moves = {
+            let members = self.members.borrow_and_update();
+            self.pool.balance(&places, &members, now)
+        };
+        for number in moves.join {
+            self.join_parked(number);
+        }
+        let mut parked = Vec::new();
+        let mut stops = Vec::new();
+        for number in moves.leave {
+            if let Some(slot) = self.bots.get_mut(&number)
+                && matches!(slot.state, State::Running(_))
+                && let State::Running(bot) = mem::replace(&mut slot.state, State::Parked(now))
+            {
+                info!("{number} leaves the server, more than fleet.ready bots are free");
+                // At once, so no `!summon` is passed on to it while it leaves.
+                self.roster.stopped(number, Status::Parked);
+                parked.push(number);
+                stops.push(bot.stop());
+            }
+        }
+        join_all(stops).await;
+        // Again after the client is gone, so what it wrote last does not stay.
+        for number in parked {
+            self.roster.stopped(number, Status::Parked);
+        }
+        moves.next
+    }
+
+    /// `number` waits off the server.
+    fn park(&mut self, number: BotNumber) {
+        info!("{number} waits off the server until it is needed");
+        self.bots
+            .insert(number, Slot::new(State::Parked(Instant::now())));
+        self.roster.stopped(number, Status::Parked);
+    }
+
+    /// The running config changed, maybe a key of `[fleet]`.
+    async fn follow_config(&mut self) {
+        let wanted = {
+            let config = self.config.borrow_and_update();
+            self.pool.configure(&config.fleet);
+            config.fleet.bots
+        };
+        self.resize(wanted).await;
+    }
+
+    /// `fleet.bots` is now `wanted`: the bots above it leave the server, the new ones wait
+    /// parked until `balance` lets them join.
+    async fn resize(&mut self, wanted: NonZeroU8) {
         if wanted == self.wanted {
             return;
         }
@@ -289,7 +411,7 @@ impl Supervisor {
                         info!("{number} leaves the server");
                         Some(bot.stop())
                     }
-                    State::Waiting(_) | State::Down => {
+                    State::Waiting(_) | State::Down | State::Parked(_) => {
                         info!("{number} is no longer part of the fleet");
                         None
                     }
@@ -299,7 +421,7 @@ impl Supervisor {
         join_all(leaving).await;
         for number in BotNumber::all(wanted) {
             if !self.bots.contains_key(&number) {
-                self.start_bot(number);
+                self.park(number);
             }
         }
         if self
@@ -318,9 +440,20 @@ impl Supervisor {
         self.shutdown.cancel();
         join_all(self.bots.into_values().filter_map(|slot| match slot.state {
             State::Running(bot) => Some(bot.stop()),
-            State::Waiting(_) | State::Down => None,
+            State::Waiting(_) | State::Down | State::Parked(_) => None,
         }))
         .await;
+    }
+}
+
+impl State {
+    /// A parked bot that could not join lately is neither free nor parked.
+    fn place(&self, now: Instant) -> Place {
+        match self {
+            State::Running(_) => Place::Running,
+            State::Parked(at) if *at <= now => Place::Parked,
+            State::Waiting(_) | State::Down | State::Parked(_) => Place::Stopped,
+        }
     }
 }
 
@@ -329,6 +462,7 @@ impl Slot {
         Self {
             state,
             restarts: VecDeque::new(),
+            from_park: false,
         }
     }
 }
@@ -343,7 +477,7 @@ async fn first_stopped(bots: &mut BTreeMap<BotNumber, Slot>) -> (BotNumber, anyh
                 let number = *number;
                 Some(async move { (number, bot.stopped().await) })
             }
-            State::Waiting(_) | State::Down => None,
+            State::Waiting(_) | State::Down | State::Parked(_) => None,
         })
         .collect();
     match stopped.next().await {

@@ -1,6 +1,7 @@
 //! What the bots of a fleet know about each other: whether each runs, where it is on the
 //! server and what it plays. The supervisor, the client and the bot actor of each bot
-//! write their parts, the bots read it for `!bot list`, `!summon` and the server chat.
+//! write their parts, the bots read it for `!bot list`, `!summon` and the server chat, and
+//! the supervisor follows it to keep `fleet.ready` free bots at home.
 //!
 //! The decisions are plain functions of what the roster holds, so they are tested without
 //! a server.
@@ -17,8 +18,9 @@ use crate::{chat, config::BotNumber, teamspeak::TeamspeakRequest};
 /// Every bot of the fleet by its number.
 pub type Members = BTreeMap<BotNumber, Member>;
 
-/// The members of the fleet, shared by all its bots. Nothing waits for its changes yet,
-/// the bots read it when they need it, `watch` is a lock that never poisons.
+/// The members of the fleet, shared by all its bots. The bots read it when they need it,
+/// the supervisor waits for its changes, see `subscribe`. `watch` is also a lock that never
+/// poisons.
 #[derive(Clone)]
 pub struct Roster(watch::Sender<Members>);
 
@@ -31,6 +33,27 @@ pub struct Member {
     pub playing: Option<Song>,
     /// To its client, for a `!summon` that another bot passes on. Set when the bot starts.
     pub requests: Option<mpsc::Sender<TeamspeakRequest>>,
+    /// It started and its client has not told where it is yet. It joins at home, so it
+    /// takes a `!summon` and comes once it is on the server.
+    pub joining: bool,
+    /// Its client saw it away from home last, also while it reconnects to that channel.
+    pub away: bool,
+    /// It looks up songs or has songs queued, from the bot actor. It does not leave the
+    /// server then, see `is_idle`.
+    pub working: bool,
+}
+
+impl Member {
+    /// Free for the pool of `fleet.ready`: at home, or on its way there while it joins or
+    /// reconnects.
+    pub fn is_free(&self) -> bool {
+        !self.away
+    }
+
+    /// At home with nothing to play, also no paused song, so it may leave the server.
+    pub fn is_idle(&self) -> bool {
+        self.playing.is_none() && !self.working && self.online.as_ref().is_some_and(Online::at_home)
+    }
 }
 
 /// From the supervisor.
@@ -42,6 +65,9 @@ pub enum Status {
     Waiting(String),
     /// It stopped too often and stays off until SIGHUP, with why it stopped last.
     Down(String),
+    /// Off the server while enough bots are free, it joins when one is taken, see
+    /// `fleet.ready`.
+    Parked,
 }
 
 /// The song of a bot, as `!current` names it.
@@ -88,6 +114,11 @@ impl Roster {
         self.0.borrow()
     }
 
+    /// Wakes on every change of the roster.
+    pub fn subscribe(&self) -> watch::Receiver<Members> {
+        self.0.subscribe()
+    }
+
     /// `number` started, its client takes requests through `requests`.
     pub fn started(&self, number: BotNumber, requests: mpsc::Sender<TeamspeakRequest>) {
         self.0.send_modify(|members| {
@@ -95,6 +126,7 @@ impl Roster {
                 number,
                 Member {
                     requests: Some(requests),
+                    joining: true,
                     ..Member::default()
                 },
             );
@@ -152,12 +184,31 @@ impl Roster {
                 };
                 Online { seen, since }
             });
-            if member.online == online {
+            let away = online
+                .as_ref()
+                .map_or(member.away, |online| !online.at_home());
+            if (&member.online, member.away, member.joining) == (&online, away, false) {
                 return false;
             }
             member.online = online;
+            member.away = away;
+            // On the server, or it could not get there, either way it is no longer on its
+            // way for a `!summon`.
+            member.joining = false;
             true
         });
+    }
+
+    /// Whether `number` looks up songs or has songs queued.
+    pub fn working(&self, number: BotNumber, working: bool) {
+        self.0
+            .send_if_modified(|members| match members.get_mut(&number) {
+                Some(member) if member.working != working => {
+                    member.working = working;
+                    true
+                }
+                _ => false,
+            });
     }
 
     /// The song `number` plays now.
@@ -205,8 +256,9 @@ pub struct Summoner {
 }
 
 /// `!summon [botN]` sent to `me`. The bot sent to comes when it is free, else the first
-/// free one. An admin of the fleet takes `botN` from any channel, an admin of `me` takes
-/// `me` when no bot is free. A bot never joins a channel with another bot of the fleet in it.
+/// free one, else the first one that joins the server. An admin of the fleet takes `botN`
+/// from any channel, an admin of `me` takes `me` when no bot is free. A bot never joins a
+/// channel with another bot of the fleet in it.
 pub fn summon(
     members: &Members,
     me: BotNumber,
@@ -233,17 +285,35 @@ pub fn summon(
         Some(number) if number == me => Summon::Me,
         Some(number) if !members.contains_key(&number) => Summon::Unknown(number),
         Some(number) => match online(number) {
+            None if joining(members, number) => Summon::Other(number),
             None => Summon::Away(number),
             Some(online) if online.at_home() || summoner.fleet_admin => Summon::Other(number),
             Some(online) => Summon::Busy(number, online.seen.channel_name.clone()),
         },
         None if mine.is_some_and(Online::at_home) => Summon::Me,
-        None => match others_online(members, me).find(|(_, online)| online.at_home()) {
-            Some((free, _)) => Summon::Other(free),
-            None if summoner.admin || others_online(members, me).next().is_none() => Summon::Me,
-            None => Summon::AllBusy,
-        },
+        None => {
+            let free = others_online(members, me)
+                .find(|(_, online)| online.at_home())
+                .map(|(number, _)| number)
+                .or_else(|| others_joining(members, me).next());
+            match free {
+                Some(number) => Summon::Other(number),
+                None if summoner.admin || others_online(members, me).next().is_none() => Summon::Me,
+                None => Summon::AllBusy,
+            }
+        }
     }
+}
+
+fn others_joining(members: &Members, me: BotNumber) -> impl Iterator<Item = BotNumber> {
+    members
+        .iter()
+        .filter(move |(number, member)| **number != me && member.joining)
+        .map(|(number, _)| *number)
+}
+
+fn joining(members: &Members, number: BotNumber) -> bool {
+    members.get(&number).is_some_and(|member| member.joining)
 }
 
 fn others_online(members: &Members, me: BotNumber) -> impl Iterator<Item = (BotNumber, &Online)> {
@@ -317,6 +387,7 @@ fn describe(number: BotNumber, member: &Member, admin: bool) -> String {
             format!("{number}: off until a reload of the service, it stopped too often: {why}")
         }
         (Status::Down(_), _) => format!("{number}: off"),
+        (Status::Parked, _) => format!("{number}: off the server until it is needed"),
     }
 }
 

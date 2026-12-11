@@ -83,6 +83,8 @@ metrics_interval = "30s"
 
 [fleet]
 bots = 3
+ready = 2
+leave_after = "10m"
 "#;
 
 fn full() -> Config {

@@ -71,6 +71,7 @@ fn every_bot_has_its_own_files_and_number_and_the_shared_link() {
 #[test]
 fn a_bot_that_starts_again_reads_its_files_again() {
     let (dir, location) = fleet_files(2, "[teamspeak]\nnickname = \"Second\"\n");
+    fs::write(location.file_path(), "[fleet]\nbots = 2\nready = 2\n").unwrap();
     let mut launcher = launcher(&location).unwrap();
     launcher.plan(bot(2)).unwrap();
     fs::write(
@@ -119,4 +120,29 @@ fn the_first_bot_keeps_its_identity_and_the_others_get_their_own() {
         identity_file(&config, bot(3)),
         Path::new("/state/bots/bot3/identity.toml")
     );
+}
+
+#[test]
+fn a_parked_bot_reads_its_files_again_when_it_joins() {
+    let (dir, location) = fleet_files(3, "[teamspeak]\nnickname = \"Second\"\n");
+    fs::write(location.file_path(), "[fleet]\nbots = 3\nready = 2\n").unwrap();
+    fs::write(
+        dir.path().join("bots/bot3.toml"),
+        "[teamspeak]\nnickname = \"Third\"\n",
+    )
+    .unwrap();
+    let mut launcher = launcher(&location).unwrap();
+    for (number, nickname) in [("bot2", "Again"), ("bot3", "Later")] {
+        fs::write(
+            dir.path().join(format!("bots/{number}.toml")),
+            format!("[teamspeak]\nnickname = \"{nickname}\"\n"),
+        )
+        .unwrap();
+    }
+
+    let second = launcher.plan(bot(2)).unwrap();
+    let third = launcher.plan(bot(3)).unwrap();
+
+    assert_eq!(second.config.teamspeak.nickname, "Second");
+    assert_eq!(third.config.teamspeak.nickname, "Later");
 }
