@@ -23,6 +23,7 @@ pub use bots::{BOTS_DIR, BotNumber};
 pub use error::{ConfigError, ConfigResult};
 pub use location::{ConfigLocation, DEFAULT_FILE, Edit, Reach, Set, TEMPLATE};
 pub use model::*;
+pub use validate::MAX_BOTS;
 pub use values::{Bitrate, Complexity, Volume};
 
 #[cfg(test)]

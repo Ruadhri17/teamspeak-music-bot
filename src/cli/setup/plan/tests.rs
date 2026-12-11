@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{num::NonZeroU8, path::Path};
 
 use secrecy::{ExposeSecret, SecretString};
 
@@ -123,6 +123,7 @@ fn server(home_channel: Option<&str>) -> Server {
         address: "ts.example.com:9988".to_owned(),
         nickname: "DJ \"Quote\" \\ Bot".to_owned(),
         home_channel: home_channel.map(str::to_owned),
+        bots: NonZeroU8::MIN,
     }
 }
 
@@ -151,6 +152,7 @@ fn answers_that_look_like_the_template_change_only_their_own_line() {
         address: "x # home_channel = 22".to_owned(),
         nickname: "nickname = \"MusicBot\"".to_owned(),
         home_channel: Some("5".to_owned()),
+        bots: NonZeroU8::MIN,
     };
     let config = load(&config_file(TEMPLATE, Some(&server)));
     assert_eq!(config.teamspeak.address, "x # home_channel = 22");
@@ -661,4 +663,40 @@ fn a_candidate_is_parsed_once_from_its_tag() {
     assert_eq!(main.tag, "main-build");
     assert!(main.is_main_build());
     assert_eq!(main.version.to_string(), "0.4.1-main.214+g1a2b3c4");
+}
+
+#[test]
+fn the_number_of_bots_goes_into_the_config() {
+    let more = Server {
+        bots: NonZeroU8::new(20).unwrap(),
+        ..server(None)
+    };
+
+    let one = config_file(TEMPLATE, Some(&server(None)));
+    let twenty = config_file(TEMPLATE, Some(&more));
+
+    assert_eq!(load(&one).fleet.bots, NonZeroU8::MIN);
+    assert!(one.contains("\nbots = 1  "), "{one}");
+    assert_eq!(load(&twenty).fleet.bots.get(), 20);
+    let column = |text: &str| {
+        text.lines()
+            .find(|l| l.starts_with("bots = "))
+            .unwrap()
+            .find('#')
+    };
+    assert_eq!(column(&twenty), column(&one));
+}
+
+#[test]
+fn the_number_of_bots_is_from_one_to_twenty() {
+    assert_eq!(parse_bots("1"), Ok(NonZeroU8::MIN));
+    assert_eq!(parse_bots(" 3 "), Ok(NonZeroU8::new(3).unwrap()));
+    assert_eq!(parse_bots("20"), Ok(NonZeroU8::new(20).unwrap()));
+    for wrong in ["0", "21", "", "two", "-1", "300"] {
+        assert_eq!(
+            parse_bots(wrong),
+            Err("a number from 1 to 20".to_owned()),
+            "{wrong}"
+        );
+    }
 }

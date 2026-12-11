@@ -1,11 +1,11 @@
 //! The decisions of `tsmusic setup` without any I/O: where things go, what each program needs,
 //! the commands of each package manager and the files setup writes.
 
-use std::{cmp::Ordering, fmt};
+use std::{cmp::Ordering, fmt, num::NonZeroU8};
 
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::secrets::CREDENTIAL_NAME;
+use crate::{config::MAX_BOTS, secrets::CREDENTIAL_NAME};
 
 /// The bot binary.
 pub const BIN: &str = "/usr/local/bin/tsmusic";
@@ -411,6 +411,7 @@ pub fn config_file(template: &str, server: Option<&Server>) -> String {
                 &format!("home_channel = {value}"),
             );
         }
+        text = replace_line(&text, "bots = 1 ", &format!("bots = {:<2}", server.bots));
     }
     text
 }
@@ -440,6 +441,17 @@ pub struct Server {
     pub nickname: String,
     /// An ID or a name, `None` for the default channel of the server.
     pub home_channel: Option<String>,
+    /// `fleet.bots`.
+    pub bots: NonZeroU8,
+}
+
+/// The answer to how many bots run, `fleet.bots`.
+pub fn parse_bots(text: &str) -> Result<NonZeroU8, String> {
+    text.trim()
+        .parse::<NonZeroU8>()
+        .ok()
+        .filter(|bots| bots.get() <= MAX_BOTS)
+        .ok_or_else(|| format!("a number from 1 to {MAX_BOTS}"))
 }
 
 /// The passwords of the first setup, `None` when left empty.
