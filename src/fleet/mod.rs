@@ -4,8 +4,11 @@
 //!   bots
 //! - `supervisor`: the task that starts the bots of `fleet.bots`, starts a stopped bot again
 //!   and follows the changes of `fleet.bots`
+//! - `pool`: which bots join and leave the server, so that `fleet.ready` free bots wait at
+//!   home
 //! - `running`: one bot, its TeamSpeak client and its bot actor as two tasks
 
+mod pool;
 mod running;
 mod supervisor;
 #[cfg(test)]
@@ -140,8 +143,8 @@ impl Fleet {
 /// Starts the bots for the supervisor: reads the files of a bot and connects it.
 struct Launcher {
     location: ConfigLocation,
-    /// The configs read before the first bot connected, each taken by the first start of
-    /// its bot. Later starts read the files again.
+    /// The configs read before the first bot connected, of the bots that join at once, each
+    /// taken by the first start of its bot. Later starts read the files again.
     prepared: BTreeMap<BotNumber, Config>,
     /// From the secrets, each bot gets it.
     proxy: Option<Proxy>,
@@ -151,7 +154,8 @@ struct Launcher {
 }
 
 impl Launcher {
-    /// Reads the files of every bot of `fleet.bots` but `bot1`, whose config is `first`.
+    /// Reads the files of every bot of `fleet.bots` but `bot1`, whose config is `first`. A
+    /// bot that waits parked reads them again when it joins, they may change until then.
     fn new(
         first: Config,
         location: &ConfigLocation,
@@ -166,11 +170,15 @@ impl Launcher {
             link: FleetLink::new(first.sources.max_parallel_lookups),
             fleet_config,
         };
+        // The bots that join at once, see `Pool::at_start`.
+        let last_ready = BotNumber::from(first.fleet.ready);
         for number in BotNumber::all(first.fleet.bots).skip(1) {
             let config = launcher
                 .read(number)
                 .with_context(|| format!("{number} did not start"))?;
-            launcher.prepared.insert(number, config);
+            if number <= last_ready {
+                launcher.prepared.insert(number, config);
+            }
         }
         launcher.prepared.insert(BotNumber::FIRST, first);
         Ok(launcher)

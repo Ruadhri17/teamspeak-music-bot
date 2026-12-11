@@ -278,6 +278,8 @@ impl Bot {
             paused: current.paused,
         });
         self.roster.playing(self.number, song);
+        let working = !self.pending.is_empty() || !self.player.queue_is_empty();
+        self.roster.working(self.number, working);
     }
 
     /// The one place that starts the songs that waited for a welcome, once it is over:

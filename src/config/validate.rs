@@ -66,6 +66,9 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
     ensure(config.fleet.bots.get() <= MAX_BOTS, "fleet.bots", || {
         format!("must be at most {MAX_BOTS}")
     })?;
+    ensure(config.fleet.ready.get() <= MAX_BOTS, "fleet.ready", || {
+        format!("must be at most {MAX_BOTS}")
+    })?;
 
     // `tokio::time::interval` panics on a zero period.
     positive("logging.metrics_interval", config.logging.metrics_interval)

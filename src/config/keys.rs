@@ -128,6 +128,8 @@ pub const KEYS: &[Key] = &[
     live("logging.level"),
     restart("logging.metrics_interval"),
     live("fleet.bots"),
+    live("fleet.ready"),
+    live("fleet.leave_after"),
 ];
 
 /// The key `name` belongs to, with `name` cut to its length: a part of a value, like

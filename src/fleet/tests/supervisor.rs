@@ -21,7 +21,7 @@ use crate::{
         running::Running,
         supervisor::{Command, Starter, Supervisor},
     },
-    roster::{Roster, Status},
+    roster::{Online, Roster, Seen, Song, Status},
 };
 
 #[derive(Clone, Copy)]
@@ -49,6 +49,12 @@ impl Starter for Starts {
     fn start(&mut self, number: BotNumber, shutdown: CancellationToken) -> anyhow::Result<Running> {
         let mut log = self.0.lock().unwrap();
         log.started.push(number);
+        if !matches!(
+            log.next.get(&number).and_then(|next| next.front()),
+            Some(Behaviour::NoStart)
+        ) {
+            log.roster.started(number, mpsc::channel(1).0);
+        }
         let behaviour = log
             .next
             .get_mut(&number)
@@ -125,9 +131,36 @@ fn kicked() -> Behaviour {
 }
 
 fn config(bots: u8) -> Arc<Config> {
+    config_ready(bots, bots)
+}
+
+fn config_ready(bots: u8, ready: u8) -> Arc<Config> {
     let mut config = Config::default();
     config.fleet.bots = NonZeroU8::new(bots).unwrap();
+    config.fleet.ready = NonZeroU8::new(ready).unwrap();
     Arc::new(config)
+}
+
+const LEAVE_AFTER: Duration = Duration::from_secs(5 * 60);
+
+const HOME: u64 = 1;
+const GAMING: u64 = 5;
+
+impl Starts {
+    fn seen(&self, number: u8, channel: u64) {
+        let seen = Seen {
+            uid: None,
+            nickname: format!("DJ Bot {number}"),
+            channel,
+            channel_name: "Room".to_owned(),
+            home: HOME,
+        };
+        self.roster().seen(bot(number), Some(seen));
+    }
+
+    fn online(&self, number: u8) -> Option<Online> {
+        self.roster().members()[&bot(number)].online.clone()
+    }
 }
 
 struct Handle {
@@ -143,8 +176,12 @@ async fn start(starts: &Starts, bots: u8) -> anyhow::Result<Supervisor> {
 }
 
 async fn run(starts: &Starts, bots: u8) -> Handle {
-    let (config_tx, config_rx) = watch::channel(config(bots));
-    let wanted = NonZeroU8::new(bots).unwrap();
+    run_with(starts, config(bots)).await
+}
+
+async fn run_with(starts: &Starts, config: Arc<Config>) -> Handle {
+    let wanted = config.fleet.bots;
+    let (config_tx, config_rx) = watch::channel(config);
     let supervisor =
         Supervisor::start(Box::new(starts.clone()), wanted, config_rx, starts.roster())
             .await
@@ -564,4 +601,243 @@ async fn the_bots_above_a_smaller_fleet_leave_the_roster() {
     assert_eq!(starts.status(1), Some(Status::Running));
     assert_eq!(starts.status(2), None);
     assert_eq!(starts.status(3), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_the_ready_bots_join_with_the_service_and_the_others_wait_parked() {
+    let starts = Starts::default();
+
+    let _fleet = run_with(&starts, config_ready(3, 1)).await;
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1)]);
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert_eq!(starts.status(3), Some(Status::Parked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_free_bot_is_taken_the_next_one_joins() {
+    let starts = Starts::default();
+    let _fleet = run_with(&starts, config_ready(3, 1)).await;
+    starts.seen(1, HOME);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(starts.started(), vec![bot(1)]);
+
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1), bot(2)]);
+    assert_eq!(starts.status(2), Some(Status::Running));
+    assert_eq!(starts.status(3), Some(Status::Parked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_free_bot_beyond_ready_leaves_after_leave_after_at_home() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(2, 2)).await;
+    starts.seen(1, HOME);
+    starts.seen(2, HOME);
+    fleet.config.send_replace(config_ready(2, 1));
+
+    sleep(LEAVE_AFTER - Duration::from_secs(1)).await;
+    assert!(!starts.stopped(2));
+    sleep(Duration::from_secs(2)).await;
+
+    assert!(starts.stopped(2));
+    assert!(!starts.stopped(1));
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(starts.online(2).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_that_plays_at_home_does_not_leave() {
+    let starts = Starts::default();
+    let _fleet = run_with(&starts, config_ready(2, 1)).await;
+    starts.seen(1, HOME);
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+    starts.seen(2, HOME);
+    let song = Song {
+        name: "Song".to_owned(),
+        paused: true,
+    };
+    starts.roster().playing(bot(2), Some(song));
+    starts.seen(1, HOME);
+
+    sleep(Duration::from_secs(60 * 60)).await;
+
+    assert!(!starts.stopped(2));
+    assert!(starts.stopped(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_new_bots_of_a_larger_fleet_wait_parked_until_needed() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(1, 1)).await;
+    starts.seen(1, HOME);
+
+    fleet.config.send_replace(config_ready(3, 1));
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(starts.started(), vec![bot(1)]);
+    assert_eq!(starts.status(3), Some(Status::Parked));
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1), bot(2)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_parked_bot_joins_at_once_when_the_free_one_stops() {
+    let starts = Starts::default();
+    starts.then(1, kicked(), 1);
+
+    let _fleet = run_with(&starts, config_ready(2, 1)).await;
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1), bot(2)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_larger_ready_brings_the_parked_bots_at_once() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(3, 1)).await;
+
+    fleet.config.send_replace(config_ready(3, 3));
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1), bot(2), bot(3)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_that_left_joins_again_when_the_free_one_is_taken() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(2, 2)).await;
+    starts.seen(1, HOME);
+    starts.seen(2, HOME);
+    fleet.config.send_replace(config_ready(2, 1));
+    sleep(LEAVE_AFTER + Duration::from_secs(1)).await;
+    assert!(starts.stopped(2));
+
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.starts_of(2), 2);
+    assert!(!starts.stopped(2));
+    assert_eq!(starts.status(2), Some(Status::Running));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bot_that_joined_again_waits_the_whole_leave_after_before_it_leaves() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(2, 2)).await;
+    starts.seen(1, HOME);
+    starts.seen(2, HOME);
+    fleet.config.send_replace(config_ready(2, 1));
+    sleep(LEAVE_AFTER + Duration::from_secs(1)).await;
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+    starts.seen(2, HOME);
+    starts.seen(1, HOME);
+
+    sleep(LEAVE_AFTER - Duration::from_secs(1)).await;
+    assert!(!starts.stopped(2));
+    sleep(Duration::from_secs(2)).await;
+
+    assert!(starts.stopped(2));
+    assert!(!starts.stopped(1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_leaving_bot_is_parked_in_the_roster_before_its_client_is_gone() {
+    let starts = Starts::default();
+    starts.then(2, Behaviour::LeavesAfter(Duration::from_secs(3)), 1);
+    let fleet = run_with(&starts, config_ready(2, 2)).await;
+    starts.seen(1, HOME);
+    starts.seen(2, HOME);
+    fleet.config.send_replace(config_ready(2, 1));
+
+    sleep(LEAVE_AFTER + Duration::from_secs(1)).await;
+
+    assert!(starts.stopped(2));
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(starts.online(2).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_parked_bot_that_does_not_start_stays_parked_and_the_next_one_joins() {
+    let starts = Starts::default();
+    starts.then(2, Behaviour::NoStart, 1);
+    let _fleet = run_with(&starts, config_ready(3, 1)).await;
+
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.started(), vec![bot(1), bot(2), bot(3)]);
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert_eq!(starts.status(3), Some(Status::Running));
+    sleep(Duration::from_secs(60)).await;
+    assert_eq!(starts.starts_of(2), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_parked_bot_the_server_refuses_is_tried_again_and_never_goes_down() {
+    let starts = Starts::default();
+    starts.then(2, kicked(), 100);
+    let fleet = run_with(&starts, config_ready(2, 1)).await;
+
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    sleep(Duration::from_secs(10 * 60)).await;
+
+    assert!(starts.starts_of(2) > 6, "{}", starts.starts_of(2));
+    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(!starts.stopped(1));
+    assert!(!fleet.task.is_finished());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_parked_bot_that_was_on_the_server_counts_its_restarts_again() {
+    let starts = Starts::default();
+    starts.then(2, Behaviour::KickedAfter(Duration::from_secs(5)), 1);
+    let _fleet = run_with(&starts, config_ready(2, 1)).await;
+
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+    starts.seen(2, HOME);
+    sleep(Duration::from_secs(5)).await;
+
+    assert!(matches!(starts.status(2), Some(Status::Waiting(_))));
+}
+
+#[tokio::test(start_paused = true)]
+async fn once_the_stopped_bot_is_back_the_extra_one_leaves_again() {
+    let starts = Starts::default();
+    starts.then(1, kicked(), 1);
+    let _fleet = run_with(&starts, config_ready(2, 1)).await;
+    sleep(Duration::from_secs(1)).await;
+    starts.seen(2, HOME);
+    sleep(Duration::from_secs(10)).await;
+    starts.seen(1, HOME);
+
+    sleep(LEAVE_AFTER).await;
+
+    assert!(starts.stopped(2));
+    assert!(!starts.stopped(1));
+    assert_eq!(starts.status(2), Some(Status::Parked));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_parked_bots_above_a_smaller_fleet_leave_the_roster_and_never_join() {
+    let starts = Starts::default();
+    let fleet = run_with(&starts, config_ready(3, 1)).await;
+
+    fleet.config.send_replace(config_ready(1, 1));
+    sleep(Duration::from_millis(1)).await;
+    starts.seen(1, GAMING);
+    sleep(Duration::from_secs(1)).await;
+
+    assert_eq!(starts.status(2), None);
+    assert_eq!(starts.status(3), None);
+    assert_eq!(starts.started(), vec![bot(1)]);
 }

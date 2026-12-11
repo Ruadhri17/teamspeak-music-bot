@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use tokio::time::Instant;
 use tracing::{debug, warn};
 use tsclientlib::{
     ChannelId, ClientId, Connection, MessageHandle, OutCommandExt,
@@ -64,6 +67,75 @@ impl Sent {
 /// a password, a full channel or too little join power.
 const SUMMON_REFUSED: &str = "I cannot join your channel";
 
+/// How long a `!summon` passed on to a bot that joins the server may wait for it, see
+/// `WaitingSummons`.
+const SUMMON_WAIT: Duration = Duration::from_secs(30);
+
+/// The reply to a `!summon` passed on to a bot that cannot come.
+const SUMMON_LATER: &str = "I cannot come now, try again";
+
+/// The `!summon`s another bot passed on before this one knew its home, while it joined the
+/// server or reconnected. The other bot told each sender this one comes.
+#[derive(Debug, Default)]
+pub struct WaitingSummons(Vec<(Instant, TeamspeakRequest)>);
+
+impl WaitingSummons {
+    /// Keeps `request` until the bot knows its home. The ones that waited too long are
+    /// dropped, the bot cannot answer before it is on the server.
+    pub fn push(&mut self, now: Instant, request: TeamspeakRequest) {
+        let before = self.0.len();
+        self.0
+            .retain(|(at, _)| now.saturating_duration_since(*at) <= SUMMON_WAIT);
+        let dropped = before - self.0.len();
+        if dropped > 0 {
+            warn!("{dropped} !summon waited too long for the bot to join the server, dropped");
+        }
+        self.0.push((now, request));
+    }
+
+    /// The bot knows its home: the first summon that did not wait too long brings it, the
+    /// other senders hear it cannot come, it would be in two channels at once. The first
+    /// sender's later summons get nothing, the bot comes to them.
+    #[must_use]
+    pub fn take(&mut self, now: Instant) -> Vec<TeamspeakRequest> {
+        let mut first: Option<u16> = None;
+        let mut done = Vec::new();
+        for (at, request) in std::mem::take(&mut self.0) {
+            let TeamspeakRequest::Summon {
+                sender_id,
+                reply_to,
+                ..
+            } = request
+            else {
+                done.push(request);
+                continue;
+            };
+            if first.is_none() && now.saturating_duration_since(at) <= SUMMON_WAIT {
+                first = Some(sender_id);
+                done.push(request);
+            } else if first != Some(sender_id) {
+                done.push(TeamspeakRequest::SendMessage {
+                    to: reply_to,
+                    text: SUMMON_LATER.to_owned(),
+                });
+            }
+        }
+        done
+    }
+}
+
+impl Drop for WaitingSummons {
+    /// The client ends before it knew its home, e.g. the server refused it.
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            warn!(
+                "{} !summon got no answer, the bot left before it reached its home",
+                self.0.len()
+            );
+        }
+    }
+}
+
 /// A `!summon` passed on by another bot, whose sender has `role` by the permissions of this
 /// bot: a blocked sender is refused, an admin of this bot takes it from any channel.
 pub fn relayed(role: Role, sender_id: u16, reply_to: ReplyTo) -> TeamspeakRequest {
@@ -126,7 +198,7 @@ fn summon(
         if !relayed {
             return Ok(None);
         }
-        return send_message(connection, reply_to, "I cannot come now, try again").map(Some);
+        return send_message(connection, reply_to, SUMMON_LATER).map(Some);
     };
     let state = state(connection)?;
     let (Some(bot), Some(sender)) = (

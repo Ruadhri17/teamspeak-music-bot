@@ -483,12 +483,21 @@ impl Default for LoggingConfig {
 pub struct FleetConfig {
     /// At most `validate::MAX_BOTS`.
     pub bots: NonZeroU8,
+    /// How many free bots wait at home. The other free bots leave the server after
+    /// `leave_after` and join again when a bot is taken. As many as `bots` or more keeps
+    /// every bot on the server. At most `validate::MAX_BOTS`.
+    pub ready: NonZeroU8,
+    /// How long a free bot beyond `ready` stays at home before it leaves the server.
+    #[serde(with = "crate::config::duration")]
+    pub leave_after: Duration,
 }
 
 impl Default for FleetConfig {
     fn default() -> Self {
         Self {
             bots: NonZeroU8::MIN,
+            ready: NonZeroU8::MIN,
+            leave_after: Duration::from_secs(5 * 60),
         }
     }
 }
