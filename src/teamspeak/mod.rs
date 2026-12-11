@@ -22,7 +22,7 @@ mod tests;
 
 pub use error::{TeamspeakError, TeamspeakResult};
 pub use event::{Author, ClientEvent, CurrentChannel, ReplyTo, TeamspeakEvent};
-pub use request::TeamspeakRequest;
+pub use request::{TeamspeakRequest, relayed};
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -49,8 +49,9 @@ use metrics::AudioMetrics;
 
 use crate::{
     audio::{self, FRAME_DURATION, Frame, Output},
-    config::{Config, GroupRef, PermissionsConfig, Volume},
+    config::{BotNumber, Config, Destination, GroupRef, PermissionsConfig, Volume},
     permissions::{self, Group},
+    roster::{self, Roster, Seen},
     secrets::{TeamspeakSecrets, identity},
 };
 
@@ -223,6 +224,9 @@ pub struct Client {
     /// tsclientlib reconnects: it joins the channel the bot was in, not the home one. It
     /// keeps every move of the bot in its options, so `connect_again` leaves this set too.
     rejoining: bool,
+    /// Where the bots of the fleet are, this one tells where it is.
+    roster: Roster,
+    number: BotNumber,
     shutdown: CancellationToken,
 }
 
@@ -242,6 +246,9 @@ pub struct ClientChannels {
     pub heard: watch::Sender<Heard>,
     /// The running config, replaced by a reload.
     pub config: watch::Receiver<Arc<Config>>,
+    /// The bots of the fleet, and which one this is.
+    pub roster: Roster,
+    pub number: BotNumber,
 }
 
 impl Client {
@@ -259,6 +266,8 @@ impl Client {
             control,
             heard,
             config: running,
+            roster,
+            number,
         }: ClientChannels,
         shutdown: CancellationToken,
     ) -> TeamspeakResult<Self> {
@@ -289,6 +298,8 @@ impl Client {
             retry_at: None,
             retries: 0,
             rejoining: false,
+            roster,
+            number,
             shutdown,
         })
     }
@@ -367,9 +378,18 @@ impl Client {
             unreachable_reason(err)
         );
         self.retry_at = Some(Instant::now() + wait);
+        self.connection_lost();
+    }
+
+    /// The bot is off the server for a while: the home, the channel and the commands of the
+    /// old connection are forgotten, and the fleet learns it is gone.
+    fn connection_lost(&mut self) {
         self.home = None;
+        // After the reconnect the channel is sent again, even if it is the same.
         self.last_channel = None;
+        // Commands of the old connection get no answer.
         self.sent.clear();
+        self.roster.seen(self.number, None);
     }
 
     /// A new connection with the options of the last one, its identity, nickname and last
@@ -404,11 +424,7 @@ impl Client {
             StreamItem::DisconnectedTemporarily(reason) => {
                 warn!("disconnected from the server ({reason:?}), reconnecting");
                 self.rejoining = true;
-                self.home = None;
-                // After the reconnect the channel is sent again, even if it is the same.
-                self.last_channel = None;
-                // Commands of the old connection get no answer.
-                self.sent.clear();
+                self.connection_lost();
             }
             _ => {}
         }
@@ -606,10 +622,34 @@ impl Client {
 
     /// Only logged on failure, a broken connection is reported by the `events()` branch.
     fn execute(&mut self, request: TeamspeakRequest) {
+        let request = self.check_relayed(request);
         match request::execute(&mut self.connection, self.home, request) {
             Ok(sent) => self.track(sent),
             Err(err) => warn!("{:#}", anyhow::Error::from(err)),
         }
+    }
+
+    /// A `!summon` another bot passed on: the sender's role comes from the permissions of
+    /// this bot, not of the bot they wrote to.
+    fn check_relayed(&self, request: TeamspeakRequest) -> TeamspeakRequest {
+        let TeamspeakRequest::Summon {
+            sender_id,
+            reply_to,
+            relayed: true,
+            ..
+        } = request
+        else {
+            return request;
+        };
+        let Ok(state) = self.connection.get_state() else {
+            return request;
+        };
+        // `summon` tells the sender it cannot see them.
+        let Some(client) = state.clients.get(&ClientId(sender_id)) else {
+            return request;
+        };
+        let role = permissions::role(&self.applied.permissions, &groups(state, client));
+        relayed(role, sender_id, reply_to)
     }
 
     /// Never waits for the bot: while a branch of `run` waits, no audio frame goes out,
@@ -657,7 +697,8 @@ impl Client {
     }
 
     /// The bot's channel as it is now: the bot moved, or someone came or left. Waits for
-    /// the home channel, `at_home` needs it.
+    /// the home channel, `at_home` needs it. The fleet learns where the bot is, and a bot
+    /// that came to a channel with another bot of the fleet in it goes home.
     fn report_channel(&mut self) {
         let Some(home) = self.home else {
             return;
@@ -668,10 +709,31 @@ impl Client {
         let Some(current) = current_channel(state, home) else {
             return;
         };
-        if self.last_channel != Some(current) {
-            self.last_channel = Some(current);
-            self.send_client_event(ClientEvent::Channel(current));
+        self.roster.seen(self.number, seen(state, home));
+        if self.last_channel == Some(current) {
+            return;
         }
+        let moved = self.last_channel.is_none_or(|last| last.id != current.id);
+        self.last_channel = Some(current);
+        self.send_client_event(ClientEvent::Channel(current));
+        if moved {
+            self.leave_if_taken();
+        }
+    }
+
+    /// Two bots of the fleet in one channel would play over each other: the one that came
+    /// later says so and goes home.
+    fn leave_if_taken(&mut self) {
+        let Some(other) = roster::came_before(&self.roster.members(), self.number) else {
+            return;
+        };
+        let channel = self.last_channel.map_or(0, |channel| channel.id);
+        info!("{other} is in channel {channel} already, going home");
+        self.execute(TeamspeakRequest::SendMessage {
+            to: ReplyTo::Channel,
+            text: format!("{other} is already in this channel, I am going home"),
+        });
+        self.execute(TeamspeakRequest::Move(Destination::Home));
     }
 
     /// The connection is ready, for `on_connect`. Only once the home channel is known,
@@ -750,6 +812,7 @@ impl Client {
 
     /// Disconnects cleanly, so the server does not wait for a timeout.
     async fn disconnect(mut self) -> TeamspeakResult<()> {
+        self.roster.seen(self.number, None);
         // Not on the server, and the connection is done.
         if self.retry_at.is_some() {
             return Ok(());
@@ -791,17 +854,8 @@ fn send_audio(connection: &mut Connection, data: &[u8]) {
 fn author(state: &data::Connection, config: &PermissionsConfig, invoker: &Invoker) -> Author {
     let client = state.clients.get(&invoker.id);
     let bot_channel = state.clients.get(&state.own_client).map(|bot| bot.channel);
-    let groups: Vec<Group> = client
-        .map(|client| {
-            client
-                .server_groups
-                .iter()
-                .map(|id| Group {
-                    id: id.0,
-                    name: state.server_groups.get(id).map(|group| group.name.as_str()),
-                })
-                .collect()
-        })
+    let groups = client
+        .map(|client| groups(state, client))
         .unwrap_or_default();
     Author {
         id: invoker.id.0,
@@ -810,7 +864,20 @@ fn author(state: &data::Connection, config: &PermissionsConfig, invoker: &Invoke
         role: permissions::role(config, &groups),
         fleet_admin: permissions::is_fleet_admin(config, &groups),
         in_bot_channel: in_bot_channel(client.map(|client| client.channel), bot_channel),
+        channel: client.map(|client| client.channel.0),
     }
+}
+
+/// The server groups of `client`, with their names when the bot can see them.
+fn groups<'a>(state: &'a data::Connection, client: &data::Client) -> Vec<Group<'a>> {
+    client
+        .server_groups
+        .iter()
+        .map(|id| Group {
+            id: id.0,
+            name: state.server_groups.get(id).map(|group| group.name.as_str()),
+        })
+        .collect()
 }
 
 /// The identity of the client that sent a message, as TeamSpeak shows it, `None` when the
@@ -870,6 +937,24 @@ fn current_channel(state: &data::Connection, home: ChannelId) -> Option<CurrentC
         id: channel.0,
         at_home: channel == home,
         others: others(state.own_client, channel, clients),
+    })
+}
+
+/// Where the bot is, for the other bots of the fleet. `None` while the bot itself is not in
+/// the state yet.
+fn seen(state: &data::Connection, home: ChannelId) -> Option<Seen> {
+    let bot = state.clients.get(&state.own_client)?;
+    let channel_name = state
+        .channels
+        .get(&bot.channel)
+        .map(|channel| channel.name.clone())
+        .unwrap_or_default();
+    Some(Seen {
+        uid: bot.uid.as_deref().map(ToString::to_string),
+        nickname: bot.name.clone(),
+        channel: bot.channel.0,
+        channel_name,
+        home: home.0,
     })
 }
 

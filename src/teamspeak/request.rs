@@ -8,7 +8,11 @@ use super::{
     ReplyTo, TeamspeakError, TeamspeakResult, channel_infos,
     home::{self, Summon},
 };
-use crate::{chat, config::Destination};
+use crate::{
+    chat,
+    config::Destination,
+    permissions::{Denied, Role},
+};
 
 /// What the rest of the bot asks the client to do on the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +26,10 @@ pub enum TeamspeakRequest {
         sender_id: u16,
         reply_to: ReplyTo,
         admin: bool,
+        /// Passed on by another bot of the fleet, which told the sender this bot comes.
+        /// This bot checks the sender against its own permissions, see `relayed`, and
+        /// answers when it cannot come.
+        relayed: bool,
     },
     /// `move_to` of an event.
     Move(Destination),
@@ -56,6 +64,23 @@ impl Sent {
 /// a password, a full channel or too little join power.
 const SUMMON_REFUSED: &str = "I cannot join your channel";
 
+/// A `!summon` passed on by another bot, whose sender has `role` by the permissions of this
+/// bot: a blocked sender is refused, an admin of this bot takes it from any channel.
+pub fn relayed(role: Role, sender_id: u16, reply_to: ReplyTo) -> TeamspeakRequest {
+    match role {
+        Role::Blocked => TeamspeakRequest::SendMessage {
+            to: reply_to,
+            text: Denied::Blocked.to_string(),
+        },
+        Role::Admin | Role::User => TeamspeakRequest::Summon {
+            sender_id,
+            reply_to,
+            admin: role == Role::Admin,
+            relayed: true,
+        },
+    }
+}
+
 /// `home` is `None` until the client knows its home channel after connecting.
 /// `Err` only when the command cannot leave the client, e.g. while tsclientlib reconnects.
 /// A rejection by the server (missing permissions, flood protection) arrives later for each
@@ -71,7 +96,8 @@ pub fn execute(
             sender_id,
             reply_to,
             admin,
-        } => summon(connection, home, sender_id, reply_to, admin),
+            relayed,
+        } => summon(connection, home, sender_id, reply_to, admin, relayed),
         TeamspeakRequest::Move(destination) => move_bot(connection, destination, home),
         TeamspeakRequest::SetDescription(text) => set_description(connection, &text),
         TeamspeakRequest::SetNickname(name) => set_nickname(connection, &name),
@@ -92,10 +118,15 @@ fn summon(
     sender_id: u16,
     reply_to: ReplyTo,
     admin: bool,
+    relayed: bool,
 ) -> TeamspeakResult<Option<Sent>> {
+    // Another bot told the sender this one comes, so it hears why not.
     let Some(home) = home else {
         warn!("!summon before the home channel is known, ignored");
-        return Ok(None);
+        if !relayed {
+            return Ok(None);
+        }
+        return send_message(connection, reply_to, "I cannot come now, try again").map(Some);
     };
     let state = state(connection)?;
     let (Some(bot), Some(sender)) = (
@@ -105,7 +136,10 @@ fn summon(
         debug!(
             "!summon from a client the bot cannot see (left, or in an unsubscribed channel), ignored"
         );
-        return Ok(None);
+        if !relayed {
+            return Ok(None);
+        }
+        return send_message(connection, reply_to, "I cannot see your channel").map(Some);
     };
 
     let decision = home::summon(bot.channel.0, home.0, sender.channel.0, admin);

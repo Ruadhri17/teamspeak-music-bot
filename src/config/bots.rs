@@ -1,7 +1,7 @@
 //! The file of one bot, `bots/botN.toml` next to the config. The keys of `Scope::Bot` it
 //! sets override `config.toml` for that bot.
 
-use std::{fmt, num::NonZeroU8};
+use std::{fmt, num::NonZeroU8, str::FromStr};
 
 use toml::{Table, Value};
 
@@ -49,6 +49,22 @@ impl From<NonZeroU8> for BotNumber {
 impl fmt::Display for BotNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "bot{}", self.0)
+    }
+}
+
+/// `bot2`, in any case, or `2`.
+impl FromStr for BotNumber {
+    type Err = ();
+
+    fn from_str(name: &str) -> Result<Self, ()> {
+        let digits = match name.get(..3) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("bot") => &name[3..],
+            _ => name,
+        };
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(());
+        }
+        digits.parse().map(Self).map_err(|_| ())
     }
 }
 

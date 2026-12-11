@@ -11,15 +11,15 @@ pub use error::CommandError;
 use std::{num::NonZeroUsize, ops::RangeInclusive};
 
 use crate::{
-    config::{SourceKind, Volume},
+    config::{BotNumber, SourceKind, Volume},
     sources::{QueryType, SearchKind, parse_query},
 };
 
 pub type CommandResult = Result<Command, CommandError>;
 
-const COMMANDS: [&str; 14] = [
+const COMMANDS: [&str; 15] = [
     "!play", "!search", "!pick", "!pause", "!resume", "!next", "!skip", "!current", "!queue",
-    "!volume", "!summon", "!ping", "!config", "!help",
+    "!volume", "!summon", "!bot", "!ping", "!config", "!help",
 ];
 
 const QUEUE_COMMANDS: &str = "!queue [page]|remove|jump|clear|help";
@@ -29,6 +29,8 @@ const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source 
 const SEARCH_USAGE: &str = "!search [--source <name>] <phrase>";
 const PICK_USAGE: &str = "!pick <number>";
 const VOLUME_USAGE: &str = "!volume [0-100]";
+const SUMMON_USAGE: &str = "!summon [botN]";
+const BOT_USAGE: &str = "!bot list";
 const SHOW_USAGE: &str = "!queue [page]";
 const REMOVE_USAGE: &str = "!queue remove <number>|<from>..<to>|last|<name>";
 const JUMP_USAGE: &str = "!queue jump <number>";
@@ -53,7 +55,8 @@ Available commands:
 !queue jump <number> - skip to that song, the ones before it leave the queue
 !queue clear - remove everything
 !volume [0-100] - show or set the volume
-!summon - move the bot to your channel
+!summon [botN] - bring the bot to your channel, another free one when it is busy, or botN
+!bot list - show the bots, where they are and what they play
 !ping - check that the bot answers
 !config list|get|set|reload - settings, admins only, see !config help";
 
@@ -118,8 +121,10 @@ pub enum Command {
     QueueJump { position: NonZeroUsize },
     /// `!queue clear`.
     QueueClear,
-    /// `!summon`.
-    Summon,
+    /// `!summon [botN]`, `None` for the bot sent to, or a free one.
+    Summon(Option<BotNumber>),
+    /// `!bot list`.
+    BotList,
     /// `!config list [section]`.
     ConfigList { section: Option<String> },
     /// `!config get <section.key>`.
@@ -164,7 +169,8 @@ impl Command {
             "!current" => bare(rest, Command::Current, "!current"),
             "!queue" => parse_queue(rest),
             "!volume" => parse_volume(rest),
-            "!summon" => bare(rest, Command::Summon, "!summon"),
+            "!summon" => parse_summon(rest),
+            "!bot" => parse_bot(rest),
             "!ping" => bare(rest, Command::Ping, "!ping"),
             "!config" => parse_config(rest),
             // Extra words are ignored, `!help me` should still help.
@@ -181,6 +187,25 @@ fn bare(words: &[&str], command: Command, usage: &'static str) -> CommandResult 
         Ok(command)
     } else {
         Err(CommandError::Usage(usage))
+    }
+}
+
+/// `!summon`, `!summon bot2` or `!summon 2`.
+fn parse_summon(words: &[&str]) -> CommandResult {
+    match words {
+        [] => Ok(Command::Summon(None)),
+        [name] => name
+            .parse::<BotNumber>()
+            .map(|number| Command::Summon(Some(number)))
+            .map_err(|()| CommandError::Usage(SUMMON_USAGE)),
+        _ => Err(CommandError::Usage(SUMMON_USAGE)),
+    }
+}
+
+fn parse_bot(words: &[&str]) -> CommandResult {
+    match words {
+        ["list"] => Ok(Command::BotList),
+        _ => Err(CommandError::Usage(BOT_USAGE)),
     }
 }
 

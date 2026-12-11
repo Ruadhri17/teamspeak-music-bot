@@ -21,6 +21,7 @@ use crate::{
         running::Running,
         supervisor::{Command, Starter, Supervisor},
     },
+    roster::{Roster, Status},
 };
 
 #[derive(Clone, Copy)]
@@ -34,6 +35,7 @@ enum Behaviour {
 
 #[derive(Default)]
 struct Log {
+    roster: Roster,
     started: Vec<BotNumber>,
     tokens: BTreeMap<BotNumber, CancellationToken>,
     reloads: BTreeMap<BotNumber, mpsc::Receiver<()>>,
@@ -88,6 +90,18 @@ impl Starts {
         log.started.iter().filter(|n| **n == bot(number)).count()
     }
 
+    fn roster(&self) -> Roster {
+        self.0.lock().unwrap().roster.clone()
+    }
+
+    fn status(&self, number: u8) -> Option<Status> {
+        let roster = self.roster();
+        let members = roster.members();
+        members
+            .get(&bot(number))
+            .map(|member| member.status.clone())
+    }
+
     fn started(&self) -> Vec<BotNumber> {
         self.0.lock().unwrap().started.clone()
     }
@@ -125,15 +139,16 @@ struct Handle {
 async fn start(starts: &Starts, bots: u8) -> anyhow::Result<Supervisor> {
     let (_, config) = watch::channel(config(bots));
     let wanted = NonZeroU8::new(bots).unwrap();
-    Supervisor::start(Box::new(starts.clone()), wanted, config).await
+    Supervisor::start(Box::new(starts.clone()), wanted, config, starts.roster()).await
 }
 
 async fn run(starts: &Starts, bots: u8) -> Handle {
     let (config_tx, config_rx) = watch::channel(config(bots));
     let wanted = NonZeroU8::new(bots).unwrap();
-    let supervisor = Supervisor::start(Box::new(starts.clone()), wanted, config_rx)
-        .await
-        .unwrap();
+    let supervisor =
+        Supervisor::start(Box::new(starts.clone()), wanted, config_rx, starts.roster())
+            .await
+            .unwrap();
     let (commands, commands_rx) = mpsc::channel(1);
     Handle {
         task: tokio::spawn(supervisor.run(commands_rx)),
@@ -145,9 +160,14 @@ async fn run(starts: &Starts, bots: u8) -> Handle {
 async fn fleet(starts: &Starts, bots: u8) -> Fleet {
     let (_, config) = watch::channel(config(bots));
     let wanted = NonZeroU8::new(bots).unwrap();
-    let supervisor = Supervisor::start(Box::new(starts.clone()), wanted, config.clone())
-        .await
-        .unwrap();
+    let supervisor = Supervisor::start(
+        Box::new(starts.clone()),
+        wanted,
+        config.clone(),
+        starts.roster(),
+    )
+    .await
+    .unwrap();
     Fleet::spawn(supervisor, config)
 }
 
@@ -490,4 +510,58 @@ async fn a_reload_of_the_fleet_reaches_its_bots() {
 
     assert!(starts.reloaded(1));
     assert!(starts.reloaded(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_roster_tells_that_a_bot_waits_and_why_until_it_runs_again() {
+    let starts = Starts::default();
+    starts.then(2, kicked(), 1);
+    let _fleet = run(&starts, 2).await;
+    sleep(Duration::from_secs(1)).await;
+
+    let Some(Status::Waiting(why)) = starts.status(2) else {
+        panic!("{:?}", starts.status(2));
+    };
+    assert!(why.contains("kicked by Admin"), "{why}");
+    assert_eq!(starts.status(1), Some(Status::Running));
+    sleep(Duration::from_secs(10)).await;
+
+    assert_eq!(starts.status(2), Some(Status::Running));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_roster_tells_that_a_bot_stays_off_and_waits_again_after_a_reload() {
+    let starts = Starts::default();
+    starts.then(2, kicked(), 6).then(2, Behaviour::NoStart, 1);
+    let fleet = run(&starts, 2).await;
+    sleep(Duration::from_secs(10 * 60)).await;
+    assert!(
+        matches!(starts.status(2), Some(Status::Down(_))),
+        "{:?}",
+        starts.status(2)
+    );
+
+    fleet.commands.send(Command::Reload).await.unwrap();
+    sleep(Duration::from_millis(1)).await;
+
+    assert!(
+        matches!(starts.status(2), Some(Status::Waiting(_))),
+        "{:?}",
+        starts.status(2)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_bots_above_a_smaller_fleet_leave_the_roster() {
+    let starts = Starts::default();
+    starts.then(3, kicked(), 1);
+    let fleet = run(&starts, 3).await;
+    sleep(Duration::from_secs(1)).await;
+
+    fleet.config.send_replace(config(1));
+    sleep(Duration::from_millis(1)).await;
+
+    assert_eq!(starts.status(1), Some(Status::Running));
+    assert_eq!(starts.status(2), None);
+    assert_eq!(starts.status(3), None);
 }

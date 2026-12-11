@@ -28,6 +28,9 @@ pub enum TeamspeakEvent {
         author: Author,
         text: String,
     },
+    /// Chat message on the server chat, which every bot of the fleet sees. The first bot on
+    /// the server answers it, in private, see `roster::answers_server_chat`.
+    ServerMessage { author: Author, text: String },
 }
 
 /// Who sent a message, as the client sees them when it arrives.
@@ -44,6 +47,8 @@ pub struct Author {
     pub fleet_admin: bool,
     /// `false` also when the bot cannot see the author's channel.
     pub in_bot_channel: bool,
+    /// The author's channel, `None` when the bot cannot see it.
+    pub channel: Option<u64>,
 }
 
 /// Where the bot is right now, sent again whenever it moves or someone comes or leaves.
@@ -85,16 +90,19 @@ pub fn translate(
             invoker,
             message,
         } if invoker.id != bot_id => {
+            let (author, text) = (author(invoker), message.clone());
             let reply_to = match target {
                 MessageTarget::Channel => ReplyTo::Channel,
                 // Replies to a poke go to the private chat, pokes are limited to 100 characters.
                 MessageTarget::Client(_) | MessageTarget::Poke(_) => ReplyTo::Client(invoker.id.0),
-                MessageTarget::Server => return None,
+                MessageTarget::Server => {
+                    return Some(TeamspeakEvent::ServerMessage { author, text });
+                }
             };
             Some(TeamspeakEvent::Message {
                 reply_to,
-                author: author(invoker),
-                text: message.clone(),
+                author,
+                text,
             })
         }
         _ => None,

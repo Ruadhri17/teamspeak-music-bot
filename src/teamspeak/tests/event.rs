@@ -27,12 +27,14 @@ fn author(invoker: &Invoker) -> Author {
         role: Role::User,
         fleet_admin: false,
         in_bot_channel: true,
+        channel: None,
     }
 }
 
 fn reply_to(target: MessageTarget, from: u16) -> Option<ReplyTo> {
     match translate(&message(target, from, "!ping"), BOT, author)? {
         TeamspeakEvent::Message { reply_to, .. } => Some(reply_to),
+        TeamspeakEvent::ServerMessage { .. } => None,
     }
 }
 
@@ -44,8 +46,21 @@ fn the_bot_ignores_its_own_messages() {
 }
 
 #[test]
-fn server_chat_is_ignored() {
-    assert_eq!(reply_to(MessageTarget::Server, 3), None);
+fn server_chat_goes_to_the_bot_on_its_own() {
+    let event = translate(&message(MessageTarget::Server, 3, "!bot list"), BOT, author);
+
+    let Some(TeamspeakEvent::ServerMessage { author: from, text }) = event else {
+        panic!("{event:?}");
+    };
+    assert_eq!((from.id, text.as_str()), (3, "!bot list"));
+    assert_eq!(
+        translate(
+            &message(MessageTarget::Server, BOT.0, "!bot list"),
+            BOT,
+            author
+        ),
+        None
+    );
 }
 
 #[test]

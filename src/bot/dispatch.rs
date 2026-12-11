@@ -3,20 +3,28 @@
 
 use std::{num::NonZeroUsize, time::Duration};
 
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::{Bot, settings::CONFIG_BUSY};
 use crate::{
     chat,
     commands::{Command, QueuePosition},
-    config::keys::{self, Scope},
+    config::{
+        BotNumber,
+        keys::{self, Scope},
+    },
     permissions::{self, Role},
+    roster::{self, Summon, Summoner},
     sources::{TrackRef, radio::NowPlaying},
     teamspeak::{Author, ReplyTo, TeamspeakRequest},
 };
 
 /// The longest title in `!queue`: 15 entries of this length fit in one message.
 const QUEUE_TITLE_LEN: usize = 50;
+
+/// The reply to any other command on the server chat.
+const SERVER_CHAT_HINT: &str = "on the server chat I answer only !summon [botN] and !bot list, \
+    send other commands in my channel or to me in a private message";
 
 impl Bot {
     /// Parses a chat message, checks the author's permissions and runs the command.
@@ -31,6 +39,34 @@ impl Bot {
             Ok(command) => command,
             Err(err) => return Some(err.to_string()),
         };
+        self.checked(command, reply_to, author)
+    }
+
+    /// A message on the server chat. Every bot sees it, the first one on the server answers,
+    /// in private, and only to the commands that do not need a bot in the author's channel.
+    pub(super) fn server_message(&mut self, author: &Author, text: &str) {
+        if !roster::answers_server_chat(&self.roster.members(), self.number) {
+            return;
+        }
+        let reply_to = ReplyTo::Client(author.id);
+        let reply = match Command::parse(text) {
+            None => return,
+            Some(Ok(command @ (Command::Summon(_) | Command::BotList))) => {
+                self.checked(command, reply_to, author)
+            }
+            // A wrong `!summon` or `!bot` gets its usage, like anywhere else.
+            Some(Err(err)) if matches!(first_word(text), "!summon" | "!bot") => {
+                Some(err.to_string())
+            }
+            Some(_) => Some(SERVER_CHAT_HINT.to_owned()),
+        };
+        if let Some(text) = reply {
+            self.say(reply_to, text);
+        }
+    }
+
+    /// Checks the author's permissions and runs the command, returns the chat reply.
+    fn checked(&mut self, command: Command, reply_to: ReplyTo, author: &Author) -> Option<String> {
         if let Err(denied) = permissions::check(&command, author.role, author.in_bot_channel) {
             debug!("command from {} refused: {denied}", author.name);
             return Some(denied.to_string());
@@ -108,15 +144,13 @@ impl Bot {
             }
             Command::Ping => Some("pong".to_string()),
             Command::Help(text) => Some(text.to_string()),
-            // The client knows the channels, it decides and answers.
-            Command::Summon => {
-                self.outbox.push(TeamspeakRequest::Summon {
-                    sender_id: author.id,
-                    reply_to,
-                    admin: author.role == Role::Admin,
-                });
-                None
-            }
+            Command::Summon(asked) => self.summon(asked, reply_to, author),
+            // The identities and the errors of every bot, only for an admin of all of them,
+            // and not for the whole channel.
+            Command::BotList => Some(roster::list(
+                &self.roster.members(),
+                author.fleet_admin && reply_to != ReplyTo::Channel,
+            )),
             Command::ConfigList { section } => Some(self.config_list(section.as_deref())),
             Command::ConfigGet { key } => Some(self.config_get(&key)),
             Command::ConfigSet { .. } | Command::ConfigReload if self.config_busy() => {
@@ -143,6 +177,74 @@ impl Bot {
                 self.start_reload(label, Some(reply_to));
                 None
             }
+        }
+    }
+
+    /// `!summon [botN]`: the fleet decides which bot comes, see `roster::summon`.
+    fn summon(
+        &mut self,
+        asked: Option<BotNumber>,
+        reply_to: ReplyTo,
+        author: &Author,
+    ) -> Option<String> {
+        let summoner = Summoner {
+            channel: author.channel,
+            admin: author.role == Role::Admin,
+            fleet_admin: author.fleet_admin,
+        };
+        let (decision, requests) = {
+            let members = self.roster.members();
+            let decision = roster::summon(&members, self.number, asked, summoner);
+            let requests = match &decision {
+                Summon::Other(number) => members.get(number).and_then(|m| m.requests.clone()),
+                _ => None,
+            };
+            (decision, requests)
+        };
+        debug!(
+            "!summon from {}: asked {asked:?}, sender in {:?}: {decision:?}",
+            author.name, author.channel
+        );
+        match decision {
+            // The client knows the channels, it decides and answers.
+            Summon::Me => {
+                self.outbox.push(TeamspeakRequest::Summon {
+                    sender_id: author.id,
+                    reply_to,
+                    admin: summoner.admin,
+                    relayed: false,
+                });
+                None
+            }
+            Summon::Other(number) => {
+                // The other bot is not in this channel, it answers in private. It checks the
+                // sender against its own permissions.
+                let request = TeamspeakRequest::Summon {
+                    sender_id: author.id,
+                    reply_to: ReplyTo::Client(author.id),
+                    admin: summoner.fleet_admin,
+                    relayed: true,
+                };
+                // Never waits, a client takes its requests at once while it runs.
+                let sent = match requests {
+                    Some(requests) => requests.try_send(request).map_err(|err| err.to_string()),
+                    None => Err("it takes no requests".to_owned()),
+                };
+                match sent {
+                    Ok(()) => Some(format!("{number} is on its way")),
+                    Err(err) => {
+                        warn!("!summon could not be passed on to {number}: {err}");
+                        Some(format!("{number} cannot come now"))
+                    }
+                }
+            }
+            Summon::There(number) => Some(format!("{number} is already in your channel")),
+            Summon::Away(number) => Some(format!("{number} is not on the server")),
+            Summon::Unknown(number) => Some(format!("there is no {number}")),
+            Summon::Busy(number, channel) => {
+                Some(format!("{number} is busy in {}", chat::escape(&channel)))
+            }
+            Summon::AllBusy => Some("every bot is busy".to_owned()),
         }
     }
 
@@ -236,6 +338,11 @@ fn removed_reply(track: &TrackRef) -> String {
     const PREFIX: &str = "removed: ";
     let room = chat::MAX_MESSAGE_LEN - PREFIX.len();
     PREFIX.to_string() + &chat::fit(&track.display_name(), usize::MAX, room)
+}
+
+/// The command word of a message.
+fn first_word(text: &str) -> &str {
+    text.split_whitespace().next().unwrap_or_default()
 }
 
 /// Whether `key` is the same for all bots. An unknown key is not, `!config set` refuses it.

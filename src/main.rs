@@ -14,6 +14,7 @@ mod logging;
 mod permissions;
 mod player;
 mod process;
+mod roster;
 mod secrets;
 mod sources;
 mod teamspeak;

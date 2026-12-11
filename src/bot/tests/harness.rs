@@ -373,6 +373,7 @@ pub fn author(id: u16, role: Role, in_bot_channel: bool) -> Author {
         role,
         fleet_admin: role == Role::Admin,
         in_bot_channel,
+        channel: Some(100 + u64::from(id)),
     }
 }
 

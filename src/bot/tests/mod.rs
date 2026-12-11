@@ -1,6 +1,7 @@
 mod commands;
 mod config;
 mod events;
+mod fleet;
 mod harness;
 mod lookups;
 mod outbox;
