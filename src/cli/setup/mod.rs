@@ -25,6 +25,7 @@ pub use plan::{BIN, DROP_IN_FILE, SECRETS_CRED, SERVICE};
 use std::{
     fmt::Display,
     io::{self, IsTerminal},
+    num::NonZeroU8,
     path::Path,
 };
 
@@ -150,6 +151,8 @@ struct Install {
     found: SecretsFound,
     /// The server and the passwords were asked for, not left to edit by hand.
     asked: bool,
+    /// `fleet.bots` of the new config, 1 when it was not asked.
+    bots: NonZeroU8,
     service: bool,
     encryption: Encryption,
 }
@@ -276,6 +279,7 @@ fn choose_install(options: Options) -> anyhow::Result<Option<Install>> {
         secrets,
         found,
         asked: asks,
+        bots: server.as_ref().map_or(NonZeroU8::MIN, |server| server.bots),
         service,
         encryption,
     }))
@@ -330,10 +334,15 @@ fn ask_server() -> io::Result<plan::Server> {
         .required(false)
         .interact()?;
     let home_channel = home_channel.trim();
+    let bots: String = input("How many bots: more people can listen to their own music at once")
+        .default_input("1")
+        .validate(|text: &String| plan::parse_bots(text).map(drop))
+        .interact()?;
     Ok(plan::Server {
         address: address.trim().to_owned(),
         nickname: nickname.trim().to_owned(),
         home_channel: (!home_channel.is_empty()).then(|| home_channel.to_owned()),
+        bots: plan::parse_bots(&bots).map_err(io::Error::other)?,
     })
 }
 
@@ -346,6 +355,7 @@ fn check_server(address: &str, nickname: &str) -> Result<(), String> {
         address: address.trim().to_owned(),
         nickname: nickname.trim().to_owned(),
         home_channel: None,
+        bots: NonZeroU8::MIN,
     };
     new_config(Some(&server))
         .map(drop)
@@ -702,6 +712,16 @@ fn next_steps(install: &Install) -> String {
                 .to_owned(),
         ),
     }
+    if install.bots.get() > 1 {
+        steps.push(
+            "Each bot gets its identity when it first joins the server, the log names it \
+             (created TeamSpeak identity). Put the identities of all bots in one server group \
+             with what a bot needs. To have every bot join once, set fleet.ready to the number \
+             of bots for a while. `!bot list` in a private message also shows them, to the \
+             admins of permissions.admin_groups"
+                .to_owned(),
+        );
+    }
     steps
         .into_iter()
         .enumerate()
@@ -774,9 +794,25 @@ mod tests {
             secrets: Some(SecretString::from(String::new())),
             found: SecretsFound::Nothing,
             asked,
+            bots: NonZeroU8::MIN,
             service,
             encryption,
         }
+    }
+
+    #[test]
+    fn with_more_bots_the_last_step_tells_how_to_find_their_identities() {
+        let more = Install {
+            bots: NonZeroU8::new(3).unwrap(),
+            ..install(true, true, Encryption::Plain)
+        };
+
+        let steps = next_steps(&more);
+        let one = next_steps(&install(true, true, Encryption::Plain));
+
+        assert!(steps.starts_with("1. sudo systemctl enable"), "{steps}");
+        assert!(steps.contains("\n3. Each bot gets its identity"), "{steps}");
+        assert!(!one.contains("identity"), "{one}");
     }
 
     #[test]
@@ -828,6 +864,7 @@ mod tests {
             address: "ts.example.com".to_owned(),
             nickname: "x".repeat(31),
             home_channel: None,
+            bots: NonZeroU8::MIN,
         };
         let err = format!("{:#}", new_config(Some(&server)).unwrap_err());
         assert!(
