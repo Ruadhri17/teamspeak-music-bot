@@ -58,6 +58,10 @@ pause_release_after = "5m"          # [unused] release the stream after being pa
 #                without an artist, {song} does not
 #   {source}     in on_song_start: where the song comes from, e.g. YouTube
 # A nickname with placeholders is cut to 30 characters.
+# With more bots, a nickname here without {default} would be the same for every bot, and
+# the server refuses a nickname another client has. Start it with {default}, which has the
+# number of the bot, e.g. "{default} - {song}", and keep the nickname short: the cut to 30
+# characters may take the number.
 # Arriving home always clears the queue. Music playing for nobody at home stops
 # after on_alone's delay.
 

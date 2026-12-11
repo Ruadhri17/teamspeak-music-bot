@@ -24,7 +24,7 @@ The script downloads the bot from the latest release, checks its SHA-256 sum and
    - `deno`, the latest release from GitHub. yt-dlp needs it to run the JavaScript of YouTube.
 
    Downloads from GitHub are checked against their published SHA-256 sums. The bot does not start without these three programs.
-2. **Whether to create the config and the secrets**, on the first run, and then the address of the server, the nickname of the bot, the home channel and the passwords. Empty passwords are left out. Existing files are kept and nothing is asked about them.
+2. **Whether to create the config and the secrets**, on the first run, and then the address of the server, the nickname of the bot, the home channel, how many bots run and the passwords. Empty passwords are left out. With `--yes` nothing is asked and the config has one bot. Existing files are kept and nothing is asked about them.
 3. **Whether to run the bot as a systemd service**, when systemd runs.
 4. **Whether to encrypt the secrets**, see [Encrypted secrets](#encrypted-secrets).
 
@@ -42,9 +42,19 @@ Then start the bot and enable it at boot with `sudo systemctl enable --now tsmus
 
 Every command reads `/etc/tsmusic/config.toml` unless `--config` names another file. `setup`, `update` and `secrets edit` work only with `/etc/tsmusic`.
 
-More bots: set `fleet.bots` with `!config set`, or in `config.toml` followed by a reload. When the number goes down, the last ones leave at once. Only `fleet.ready` free bots (1 by default) wait at home, the others stay off the server until they are needed: when someone takes a free bot, the next one joins, and a free bot beyond `fleet.ready` leaves after `fleet.leave_after` (5 minutes) at home with nothing to play, no paused song and no song being looked up. `fleet.ready` counts the free bots of all home channels together. Set it to the number of bots to keep every bot on the server. A parked bot that cannot get on the server, for example when it is full, stays parked and the next parked bot joins instead. It is tried again 10 seconds later when a bot is needed, and this does not count toward the 5 times below. The bots run in the one service, each with its own identity. A bot that is kicked, banned or loses the server joins again after 10 seconds, while the others keep playing. After 5 times in 5 minutes it stays off until `sudo systemctl reload tsmusic`, `!config reload` does not bring it back. When every bot stays off, the service stops and systemd does not start it again, start it with `sudo systemctl restart tsmusic`. A bot without a nickname of its own in `bots/botN.toml` is called like the first with its number, `MusicBot 2`.
-
 Later changes to the config: `sudo systemctl reload tsmusic` applies the settings marked `[live]` without a restart, admins can do the same with `!config reload`, or change one setting with `!config set`, which saves it to the file. The log says what was applied and what waits for a restart. `secrets.toml` (the passwords and the proxy) is read only at the start: after changing it, restart the bot with `sudo systemctl restart tsmusic`.
+
+### More bots
+
+Several bots can play in different channels at once, all in the one service, up to 20. On the first run setup asks how many. Later, set `fleet.bots` with `!config set`, or in `config.toml` followed by a reload. When the number goes down, the last ones leave at once. Each bot has its own identity: `bot1` keeps the one of `teamspeak.identity_file`, the others have theirs in `bots/botN/` in `/var/lib/tsmusic`, so a bot comes back the same after the number goes down and up again. A bot without a nickname of its own in `bots/botN.toml` gets the nickname of `config.toml` with its number, `MusicBot 2`.
+
+The server sees each bot as its own client. A bot gets its identity when it first joins the server, and the log names it (`created TeamSpeak identity`). Put the identities of all bots in one server group with what a bot needs (see the requirements in the [README](../README.md#quick-install)). A bot that has not joined yet has no identity, so to have every bot join once, set `fleet.ready` to the number of bots for a while. `!bot list` in a private message also shows the identities of the bots on the server, to the admins of `permissions.admin_groups` in `config.toml`.
+
+Only `fleet.ready` free bots (1 by default) wait at home, the others stay off the server until they are needed: when someone takes a free bot, the next one joins, and a free bot beyond `fleet.ready` leaves after `fleet.leave_after` (5 minutes) at home with nothing to play, no paused song and no song being looked up. `fleet.ready` counts the free bots of all home channels together. Set it to the number of bots to keep every bot on the server. A parked bot that cannot get on the server while other bots are on it, for example when it is full, stays parked and the next parked bot joins instead. It is tried again 10 seconds later when a bot is needed, and this does not count toward the 5 times below.
+
+A bot that is kicked, banned or loses the server joins again after 10 seconds, while the others keep playing. After 5 times in 5 minutes it stays off until `sudo systemctl reload tsmusic`, `!config reload` does not bring it back. When every bot stays off, the service stops and systemd does not start it again, start it with `sudo systemctl restart tsmusic`.
+
+All the bots look up songs from the one machine, so YouTube sees one address for all of them, and many bots playing YouTube make it block that address sooner. The proxy and the cookie file are the same for every bot, and `sources.max_parallel_lookups` counts the lookups of all bots together. See [YouTube on a server](youtube.md).
 
 ### Encrypted secrets
 

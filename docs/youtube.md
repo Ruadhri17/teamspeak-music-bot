@@ -9,6 +9,8 @@ YouTube often blocks the addresses of data centers, so a bot on a VPS may fail w
 
 Both apply to YouTube only. The bot does not send SoundCloud through this proxy and gives it no cookies. A proxy set for the whole system (`https_proxy` in the environment of the service) still applies to yt-dlp, for SoundCloud too.
 
+With more bots, all of them use the same address, the same proxy and the same cookies, so YouTube sees them as one: many bots playing YouTube at once make it block a server sooner.
+
 ## A proxy
 
 The bot sends only yt-dlp through the proxy, the lookups and the audio. TeamSpeak keeps its direct connection.
