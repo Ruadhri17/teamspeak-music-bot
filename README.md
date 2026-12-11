@@ -26,12 +26,13 @@ What the bot does today:
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
 - **Sound quality:** Opus Music at a configurable bitrate, 96 kb/s by default.
 - **Channels:** anyone can bring the bot from its home channel by dragging it or with `!summon`. While it plays in a channel, only admins can summon it elsewhere, and who may drag it is up to the server permissions. It returns home when nothing plays or when it is left alone, and the queue is cleared there.
+- **More bots:** up to 20 bots in one service, each with its own identity and, if wanted, its own nickname, home channel and settings. `!summon` sent to a busy bot brings a free one, and `!bot list` shows where each bot is. Only a set number of free bots waits on the server, the others join when someone takes one.
 - **Permissions:** admins and blocked users by TeamSpeak server group, by name or ID.
 - **Events:** the bot reacts when it connects or disconnects, when nothing plays, when it is left alone, when people are in its channel, and when a song starts. It can then set the volume, send a message, play a sound, move, and change its description or nickname, e.g. `Now playing: {song}`.
 - **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !play?`) and ignores words that are not close to any of its commands.
 - **Settings from the chat:** admins list, read and change the configuration with `!config` in a private message, or reload the file after editing it. Most settings apply at once, without a restart.
 - **Checked configuration:** a misspelled key or a wrong value stops the start with the line of the mistake. Passwords live in a separate file that the bot refuses to read when others can read it.
-- **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno, creates the config with the server and the passwords it asks for, and sets the bot up as a hardened systemd service, optionally with the secrets encrypted by systemd. `tsmusic update` moves it to a new release after checking the config with the new version.
+- **Installer:** `tsmusic setup` installs ffmpeg, yt-dlp and deno, creates the config with the server, the passwords and the number of bots it asks for, and sets the bot up as a hardened systemd service, optionally with the secrets encrypted by systemd. `tsmusic update` moves it to a new release after checking the config with the new version.
 
 ## Quick install
 
@@ -46,7 +47,7 @@ The script downloads the latest release, checks its SHA-256 sum and starts `tsmu
 | **System** | Linux on x86_64 or aarch64, glibc 2.35 or newer |
 | **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them: ffmpeg and Python from apt, dnf or pacman, so the system's packages must be new enough, yt-dlp and deno from their GitHub releases |
 | **Service** | systemd, optionally with the secrets encrypted by systemd credentials (systemd 250 or newer). Without it the bot runs in the foreground with `sudo -u tsmusic tsmusic run` |
-| **TeamSpeak server** | TeamSpeak 3, people may use TeamSpeak 3 or 6 clients. The bot's server group needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
+| **TeamSpeak server** | TeamSpeak 3, people may use TeamSpeak 3 or 6 clients. The bot's server group (one group for all bots) needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
 | **Sources** | YouTube, SoundCloud, Twitch, internet radio and local files |
 
 ## Contributing
