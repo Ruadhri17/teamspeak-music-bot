@@ -22,7 +22,7 @@ fn words_far_from_every_command_are_ignored() {
         "!list",
         "!vol 50",
         "!song add x",
-        "!bot summon",
+        "!music summon",
         "!so",
         "!",
         "play x",

@@ -676,6 +676,7 @@ async fn summon_is_passed_to_the_client_with_the_sender() {
             sender_id: 7,
             reply_to: sender,
             admin: false,
+            relayed: false,
         }]
     );
     assert!(h.is_idle());
@@ -692,6 +693,7 @@ async fn summon_by_an_admin_is_marked() {
             sender_id: 7,
             reply_to: ReplyTo::Client(7),
             admin: true,
+            relayed: false,
         }]
     );
 }

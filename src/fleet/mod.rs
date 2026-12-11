@@ -78,7 +78,9 @@ impl Fleet {
         let bots = config.fleet.bots;
         let (fleet_config, config_rx) = watch::channel(Arc::new(config.clone()));
         let launcher = Launcher::new(config, location, secrets, fleet_config)?;
-        let supervisor = Supervisor::start(Box::new(launcher), bots, config_rx.clone()).await?;
+        let roster = launcher.link.roster.clone();
+        let supervisor =
+            Supervisor::start(Box::new(launcher), bots, config_rx.clone(), roster).await?;
         Ok(Self::spawn(supervisor, config_rx))
     }
 

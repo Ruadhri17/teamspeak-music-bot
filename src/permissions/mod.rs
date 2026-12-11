@@ -77,15 +77,15 @@ pub enum Denied {
 }
 
 /// A command is allowed for an admin, or for a user in the bot's channel.
-/// `!help`, `!ping` and `!summon` work from anywhere, summon decides on its own
-/// whether the bot comes.
+/// `!help`, `!ping`, `!summon` and `!bot list` work from anywhere, summon decides on its
+/// own whether a bot comes.
 pub fn check(command: &Command, role: Role, in_bot_channel: bool) -> Result<(), Denied> {
     match role {
         Role::Admin => Ok(()),
         Role::Blocked => Err(Denied::Blocked),
         Role::User => match command {
             _ if command.is_config() => Err(Denied::AdminOnly),
-            Command::Help(_) | Command::Ping | Command::Summon => Ok(()),
+            Command::Help(_) | Command::Ping | Command::Summon(_) | Command::BotList => Ok(()),
             _ if in_bot_channel => Ok(()),
             _ => Err(Denied::OtherChannel),
         },

@@ -19,7 +19,10 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{error, info, warn};
 
 use super::{NoBotLeft, running::Running};
-use crate::config::{BotNumber, Config};
+use crate::{
+    config::{BotNumber, Config},
+    roster::{Roster, Status},
+};
 
 /// How long a bot that stopped on its own waits before it joins again.
 const RESTART_AFTER: Duration = Duration::from_secs(10);
@@ -53,6 +56,8 @@ pub(super) struct Supervisor {
     _stop_on_drop: DropGuard,
     /// Why the last bot stopped, the error of the fleet when none is left.
     last_error: Option<anyhow::Error>,
+    /// The bots tell each other whether each runs, see `roster`.
+    roster: Roster,
 }
 
 /// A bot of `fleet.bots`.
@@ -77,6 +82,7 @@ impl Supervisor {
         starter: Box<dyn Starter>,
         wanted: NonZeroU8,
         config: watch::Receiver<Arc<Config>>,
+        roster: Roster,
     ) -> anyhow::Result<Self> {
         let shutdown = CancellationToken::new();
         let mut supervisor = Self {
@@ -87,6 +93,7 @@ impl Supervisor {
             _stop_on_drop: shutdown.clone().drop_guard(),
             shutdown,
             last_error: None,
+            roster,
         };
         for number in BotNumber::all(wanted) {
             let shutdown = supervisor.shutdown.child_token();
@@ -99,6 +106,7 @@ impl Supervisor {
             };
             match started {
                 Ok(running) => {
+                    supervisor.roster.running(number);
                     supervisor
                         .bots
                         .insert(number, Slot::new(State::Running(running)));
@@ -182,20 +190,24 @@ impl Supervisor {
         {
             slot.restarts.pop_front();
         }
-        if slot.restarts.len() >= MAX_RESTARTS {
+        let why = format!("{err:#}");
+        let status = if slot.restarts.len() >= MAX_RESTARTS {
             error!(
-                "{number} {what}: {err:#}. It tried to start again {MAX_RESTARTS} times in {} \
+                "{number} {what}: {why}. It tried to start again {MAX_RESTARTS} times in {} \
                  minutes, it stays off until `systemctl reload tsmusic`",
                 RESTART_WINDOW.as_secs() / 60
             );
             slot.state = State::Down;
+            Status::Down(why)
         } else {
             warn!(
-                "{number} {what}: {err:#}. It tries again in {} s",
+                "{number} {what}: {why}. It tries again in {} s",
                 RESTART_AFTER.as_secs()
             );
             slot.state = State::Waiting(now + RESTART_AFTER);
-        }
+            Status::Waiting(why)
+        };
+        self.roster.stopped(number, status);
         // A lone bot tells its errors as before, without its name.
         self.last_error = Some(if lone {
             err
@@ -230,6 +242,7 @@ impl Supervisor {
             Ok(running) => {
                 info!("{number} joins the server");
                 slot.state = State::Running(running);
+                self.roster.running(number);
             }
             Err(err) => self.failed(number, "did not start", err),
         }
@@ -249,6 +262,7 @@ impl Supervisor {
                     info!("{number} tries again after the reload");
                     slot.restarts.clear();
                     slot.state = State::Waiting(Instant::now());
+                    self.roster.revived(*number);
                 }
                 State::Waiting(_) => {}
             }
@@ -268,14 +282,17 @@ impl Supervisor {
         let leaving: Vec<_> = self
             .bots
             .extract_if(above, |_, _| true)
-            .filter_map(|(number, slot)| match slot.state {
-                State::Running(bot) => {
-                    info!("{number} leaves the server");
-                    Some(bot.stop())
-                }
-                State::Waiting(_) | State::Down => {
-                    info!("{number} is no longer part of the fleet");
-                    None
+            .filter_map(|(number, slot)| {
+                self.roster.remove(number);
+                match slot.state {
+                    State::Running(bot) => {
+                        info!("{number} leaves the server");
+                        Some(bot.stop())
+                    }
+                    State::Waiting(_) | State::Down => {
+                        info!("{number} is no longer part of the fleet");
+                        None
+                    }
                 }
             })
             .collect();

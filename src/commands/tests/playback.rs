@@ -1,7 +1,9 @@
 use super::parse::{err, ok};
+use std::num::NonZeroU8;
+
 use crate::{
     commands::{Command, CommandError},
-    config::Volume,
+    config::{BotNumber, Volume},
 };
 
 #[test]
@@ -12,7 +14,7 @@ fn simple_commands() {
         ("!next", Command::Next),
         ("!skip", Command::Next),
         ("!current", Command::Current),
-        ("!summon", Command::Summon),
+        ("!summon", Command::Summon(None)),
         ("!ping", Command::Ping),
     ];
     for (text, command) in cases {
@@ -28,7 +30,6 @@ fn simple_commands_reject_extra_words_with_their_usage() {
         ("!next 2", "!next|!skip"),
         ("!skip please", "!next|!skip"),
         ("!current x", "!current"),
-        ("!summon here", "!summon"),
         ("!ping pong", "!ping"),
     ];
     for (text, usage) in cases {
@@ -56,5 +57,45 @@ fn volume_outside_the_scale_shows_the_usage() {
             CommandError::Usage("!volume [0-100]"),
             "{text}"
         );
+    }
+}
+
+#[test]
+fn summon_takes_a_bot_by_its_name_or_number() {
+    let bot2 = Some(BotNumber::from(NonZeroU8::new(2).unwrap()));
+    for text in ["!summon bot2", "!summon Bot2", "!summon BOT2", "!summon 2"] {
+        assert_eq!(ok(text), Command::Summon(bot2), "{text}");
+    }
+}
+
+#[test]
+fn summon_refuses_anything_but_one_bot() {
+    for text in [
+        "!summon here",
+        "!summon bot",
+        "!summon bot0",
+        "!summon 0",
+        "!summon bot256",
+        "!summon bot2 bot3",
+        "!summon botx",
+        "!summon +2",
+        "!summon bot+2",
+    ] {
+        assert_eq!(err(text), CommandError::Usage("!summon [botN]"), "{text}");
+    }
+}
+
+#[test]
+fn bot_list_shows_the_bots_and_anything_else_gets_its_usage() {
+    assert_eq!(ok("!bot list"), Command::BotList);
+    for text in ["!bot", "!bot help", "!bot list all", "!bot add"] {
+        assert_eq!(err(text), CommandError::Usage("!bot list"), "{text}");
+    }
+}
+
+#[test]
+fn summon_refuses_a_name_with_letters_outside_ascii() {
+    for text in ["!summon ööö", "!summon bö2", "!summon 2ö"] {
+        assert_eq!(err(text), CommandError::Usage("!summon [botN]"), "{text}");
     }
 }

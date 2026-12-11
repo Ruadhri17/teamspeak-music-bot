@@ -88,6 +88,7 @@ impl Running {
         // From here on the running config, the actors read it from the channel.
         let (config_tx, config_rx) = watch::channel(Arc::new(config));
 
+        link.roster.started(link.number, requests_tx.clone());
         let channels = ClientChannels {
             events: events_tx,
             client_events: client_events_tx,
@@ -96,6 +97,8 @@ impl Running {
             control: control_rx,
             heard: heard_tx,
             config: config_rx.clone(),
+            roster: link.roster.clone(),
+            number: link.number,
         };
         let client =
             span.in_scope(|| Client::new(secrets, identity, channels, shutdown.clone()))?;

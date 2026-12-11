@@ -29,6 +29,7 @@ use crate::{
     config::{BotNumber, Config, ConfigLocation},
     events::{Events, Trigger},
     player::{Ended, Launcher, Notice, Player},
+    roster::{Roster, Song},
     sources::{Found, TrackRef},
     teamspeak::{
         AudioControl, ClientEvent, CurrentChannel, Heard, ReplyTo, TeamspeakEvent, TeamspeakRequest,
@@ -92,6 +93,8 @@ pub struct Bot {
     changed: broadcast::Receiver<BotNumber>,
     /// Held while a set reads and writes the files, see `FleetLink::writes`.
     writes: Arc<Mutex<()>>,
+    /// Where the bots of the fleet are, this one tells what it plays.
+    roster: Roster,
     /// From the client: chat messages with commands.
     teamspeak_events: mpsc::Receiver<TeamspeakEvent>,
     /// From the client: the bot's channel, connecting and the heard streams, in order.
@@ -125,6 +128,8 @@ pub struct FleetLink {
     pub changes: broadcast::Sender<BotNumber>,
     /// One `!config set` at a time in the fleet, two at once could each undo the other.
     pub writes: Arc<Mutex<()>>,
+    /// Where the bots are and what they play, see `roster`.
+    pub roster: Roster,
 }
 
 impl FleetLink {
@@ -136,6 +141,7 @@ impl FleetLink {
             lookup_slots: Arc::new(Semaphore::new(max_parallel_lookups.get())),
             changes: broadcast::channel(CHANGES).0,
             writes: Arc::new(Mutex::new(())),
+            roster: Roster::default(),
         }
     }
 }
@@ -181,6 +187,7 @@ impl Bot {
             lookup_slots,
             changes,
             writes,
+            roster,
         }: FleetLink,
     ) -> Self {
         let current = Arc::clone(&config.borrow());
@@ -206,6 +213,7 @@ impl Bot {
             changed: changes.subscribe(),
             changes,
             writes,
+            roster,
             teamspeak_events,
             client_events,
             teamspeak_requests,
@@ -265,6 +273,11 @@ impl Bot {
         self.start_waiting_songs();
         self.events
             .playing(self.player.is_playing(), Instant::now());
+        let song = self.player.current().map(|current| Song {
+            name: current.track.display_name().into_owned(),
+            paused: current.paused,
+        });
+        self.roster.playing(self.number, song);
     }
 
     /// The one place that starts the songs that waited for a welcome, once it is over:
@@ -306,6 +319,7 @@ impl Bot {
                     self.say(reply_to, text);
                 }
             }
+            TeamspeakEvent::ServerMessage { author, text } => self.server_message(&author, &text),
         }
     }
 
