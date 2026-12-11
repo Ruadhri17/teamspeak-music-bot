@@ -841,3 +841,18 @@ async fn the_parked_bots_above_a_smaller_fleet_leave_the_roster_and_never_join()
     assert_eq!(starts.status(3), None);
     assert_eq!(starts.started(), vec![bot(1)]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn when_the_server_refuses_every_bot_the_fleet_ends() {
+    let starts = Starts::default();
+    for number in 1..=3 {
+        starts.then(number, kicked(), 100);
+    }
+    let fleet = run_with(&starts, config_ready(3, 1)).await;
+
+    let ended = tokio::time::timeout(Duration::from_secs(60 * 60), fleet.task).await;
+
+    let err = ended.expect("the fleet ends").unwrap().unwrap_err();
+    assert!(err.downcast_ref::<NoBotLeft>().is_some());
+    assert!(starts.starts_of(2) <= 6, "{}", starts.starts_of(2));
+}

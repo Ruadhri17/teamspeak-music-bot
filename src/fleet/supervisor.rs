@@ -206,11 +206,21 @@ impl Supervisor {
             .members()
             .get(&number)
             .is_some_and(|member| member.joining);
-        if from_park && joining {
+        if from_park && joining && self.others_run(number) {
             self.not_joined(number, err);
         } else {
             self.failed(number, "stopped", err);
         }
+    }
+
+    /// Whether a bot but `number` runs: the server takes the fleet then, so a parked bot it
+    /// refuses is likely kept out by a full server, see `not_joined`. With none running a
+    /// wrong password or a ban keeps every bot out, and the bots count their restarts, so
+    /// the fleet ends instead of trying for ever.
+    fn others_run(&self, number: BotNumber) -> bool {
+        self.bots
+            .iter()
+            .any(|(other, slot)| *other != number && matches!(slot.state, State::Running(_)))
     }
 
     /// A parked bot that was needed did not get on the server, e.g. it is full or refuses
@@ -310,7 +320,7 @@ impl Supervisor {
                 slot.state = State::Running(running);
                 self.roster.running(number);
             }
-            Err(err) if from_park => self.not_joined(number, err),
+            Err(err) if from_park && self.others_run(number) => self.not_joined(number, err),
             Err(err) => self.failed(number, "did not start", err),
         }
     }
