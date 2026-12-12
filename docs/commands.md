@@ -20,7 +20,7 @@ Every command is one word after `!`, such as `!play`, `!pause` or `!queue`. The 
   - **drag it** to your channel (recommended; requires the matching server permissions), or
   - send it `!summon` in a **private message** and it will join your channel.
 - While the bot is in someone else's channel, it is **busy**: people outside that channel cannot summon it or control it. Only admins can. Who may drag it is up to the server permissions, see below.
-- When the service runs more bots, `!summon` sent to a busy bot brings a free one instead, and `!bot list` shows where each bot is. No bot joins a channel where another bot already is, and a bot dragged into one says so and goes back home. The home channel is the exception: the free bots wait there together, and a command typed in its channel chat reaches every bot there. Play music in another channel, or give each bot its own `home_channel`.
+- When the service runs more bots, `!summon` sent to a busy bot brings a free one instead, and `!bot list` shows which bots are free. No bot joins a channel where another bot already is, and a bot dragged into one says so and goes back home. The home channel is the exception: the free bots wait there together, and a command typed in its channel chat reaches every bot there. Play music in another channel, or give each bot its own `home_channel`.
 - When the bot joins a channel with people in it, it may play a **welcome** sound, depending on its setup. Songs you add meanwhile start right after it; a paused song is not interrupted.
 - The bot leaves on its own and returns to its home channel when:
   - nothing has been playing for **10 minutes** (a paused song counts as nothing playing), or
@@ -67,8 +67,8 @@ On the server chat the bots answer only `!summon` and `!bot list`, in a private 
 | `!queue remove <name>` | Removes the one song whose name contains these words and says which one |
 | `!queue jump <number>` | Skips to the song with that number and removes the songs before it |
 | `!queue clear` | Stops the current song and empties the whole queue |
-| `!summon [botN]` | *(private message)* Brings the bot, or another free one, or `botN`, to your channel |
-| `!bot list` | Shows every bot, where it is and what it plays |
+| `!summon [number]` | *(private message)* Brings the bot, or another free one, or the bot of that number, to your channel |
+| `!bot list` | Shows every bot and whether it is free |
 | `!volume [0-100]` | Shows the volume, or sets it for everything played |
 | `!ping` | Checks that the bot answers |
 | `!config list [section]` | *(admins only, private message)* Lists the bot settings |
@@ -259,19 +259,21 @@ To only skip the current song use `!next`; to only stop it use `!pause`.
 
 ## The bot
 
-### `!summon [botN]`
+### `!summon [number]`
 
-Send `!summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it refuses, unless you are an admin. If the server does not let it into your channel (a password, a full channel), it says `I cannot join your channel`. Sent in the channel chat it does nothing: you are already in the bot's channel.
+Send `!summon` to the bot in a private message. If the bot is in its home channel, it joins your channel. If it is busy in another channel, it says `I am busy`, unless you are an admin. If the server does not let it into your channel (a password, a full channel), it says `I cannot join your channel`. Sent in the channel chat it does nothing: you are already in the bot's channel.
 
 When the service runs more bots:
-- a busy bot sends the first free one and says `bot2 is on its way`. When none is free, a bot that is joining the server comes once it is there. If it does not get there within 30 seconds, or someone else summoned it first, it tells you `I cannot come now, try again`. Without such a bot it says `every bot is busy`, and an admin gets the bot they wrote to;
-- `!summon bot2` (or `!summon 2`) brings that bot when it is free, or from anywhere for an admin of every bot. A bot off the server cannot be brought by its name;
+- a busy bot sends the first free one and names it by its nickname, e.g. `MusicBot 2 is on its way`. When none is free, a bot that is joining the server comes once it is there. If it does not get there within 30 seconds, or someone else summoned it first, it tells you `I cannot come now, try again`. Without such a bot it says `every bot is busy`, and an admin gets the bot they wrote to;
+- `!summon 2` brings the bot with that number from `!bot list` when it is free, or from anywhere for an admin of every bot (`!summon bot2` works too). A bot the service keeps off the server until it is needed cannot be brought by its number, `!summon` without a number brings a free bot;
 - no bot joins a channel where another bot already is, the answer says which one is there;
 - the bot that comes follows its own permissions: someone excluded from it is told so in a private message, and so is someone it cannot see.
 
 ### `!bot list`
 
-Shows every bot of the service: its nickname and channel (`free in` when it waits at home), the song it plays or has paused, `connecting`, `joins again soon` after it was kicked or lost the server, `off the server until it is needed` while enough bots wait at home (see `fleet.ready`), or `off` after it stopped too often. Admins of every bot also see, in a private message, the identity of each bot and why it stopped.
+Shows every bot of the service by its number, with its nickname while it is on the server, and whether it is `free` (at home, or off the server until it is needed, see `fleet.ready`), `busy` (in someone's channel) or `unavailable` (connecting, kicked or off the server for a while, not let on by the server when it was needed, e.g. a full server, or off after it stopped too often). The number is the one for `!summon`.
+
+Admins of every bot also see, in a private message, the channel of each bot, the song it plays or has paused, and why it is unavailable. In the channel chat they get the short list, as everyone there reads it.
 
 ### `!volume [0-100]`
 
