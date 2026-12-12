@@ -716,9 +716,9 @@ fn next_steps(install: &Install) -> String {
         steps.push(
             "Each bot gets its identity when it first joins the server, the log names it \
              (created TeamSpeak identity). Put the identities of all bots in one server group \
-             with what a bot needs. To have every bot join once, set fleet.ready to the number \
-             of bots for a while. `!bot list` in a private message also shows them, to the \
-             admins of permissions.admin_groups"
+             with what a bot needs, from the menu of the bot in TeamSpeak once it is on the \
+             server. To have every bot join once, set fleet.ready to the number of bots for a \
+             while"
                 .to_owned(),
         );
     }

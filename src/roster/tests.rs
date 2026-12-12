@@ -4,7 +4,7 @@ use tokio::{sync::mpsc, time::Instant};
 
 use super::{
     Member, Members, Online, Roster, Seen, Song, Status, Summon, Summoner, answers_server_chat,
-    came_before, list, summon,
+    came_before, list, name, summon,
 };
 use crate::config::BotNumber;
 
@@ -19,7 +19,6 @@ fn bot(number: u8) -> BotNumber {
 
 fn seen(number: u8, channel: u64) -> Seen {
     Seen {
-        uid: Some(format!("uid{number}=")),
         nickname: format!("DJ Bot {number}"),
         channel,
         channel_name: match channel {
@@ -148,10 +147,7 @@ fn a_bot_asked_by_name_comes_when_free() {
 fn a_busy_bot_asked_by_name_comes_only_for_an_admin() {
     let members = fleet([(1, at(1, HOME)), (2, at(2, GAMING))]);
 
-    assert_eq!(
-        decide(&members, 1, Some(2), false),
-        Summon::Busy(bot(2), "Gaming".to_owned())
-    );
+    assert_eq!(decide(&members, 1, Some(2), false), Summon::Busy(bot(2)));
     assert_eq!(decide(&members, 1, Some(2), true), Summon::Other(bot(2)));
 }
 
@@ -190,7 +186,7 @@ fn only_an_admin_of_the_fleet_takes_another_busy_bot() {
 
     assert_eq!(
         summon(&members, bot(1), Some(bot(2)), admin_of_bot1),
-        Summon::Busy(bot(2), "Gaming".to_owned())
+        Summon::Busy(bot(2))
     );
 }
 
@@ -203,8 +199,8 @@ fn the_list_tells_a_paused_song_from_a_playing_one() {
     });
 
     assert_eq!(
-        list(&fleet([(1, paused)]), false),
-        "bot1 DJ Bot 1: in Gaming, paused Song"
+        list(&fleet([(1, paused)]), true),
+        "1. DJ Bot 1: busy, in Gaming, paused Song"
     );
 }
 
@@ -345,41 +341,53 @@ fn the_client_and_the_bot_of_a_bot_outside_the_fleet_change_nothing() {
     assert!(roster.members().is_empty());
 }
 
-#[test]
-fn the_list_says_where_each_bot_is_and_what_it_plays() {
+fn every_state() -> Members {
     let mut playing = at(2, GAMING);
     playing.playing = song("Artist - Song");
-    let members = fleet([
+    let mut at_home = at(7, HOME);
+    at_home.playing = song("Other Song");
+    fleet([
         (1, at(1, HOME)),
         (2, playing),
         (3, Member::default()),
         (4, status(Status::Waiting("kicked by Admin".into()))),
         (5, status(Status::Down("banned by Admin".into()))),
-    ]);
+        (6, joining()),
+        (7, at_home),
+        (8, status(Status::Parked)),
+        (9, status(Status::Refused("the server is full".into()))),
+    ])
+}
 
+#[test]
+fn the_list_says_only_whether_each_bot_is_free_busy_or_unavailable() {
     assert_eq!(
-        list(&members, false),
-        "bot1 DJ Bot 1: free in Lobby\n\
-         bot2 DJ Bot 2: in Gaming, playing Artist - Song\n\
-         bot3: connecting\n\
-         bot4: joins again soon\n\
-         bot5: off"
+        list(&every_state(), false),
+        "1. DJ Bot 1: free\n\
+         2. DJ Bot 2: busy\n\
+         3. unavailable\n\
+         4. unavailable\n\
+         5. unavailable\n\
+         6. free\n\
+         7. DJ Bot 7: free\n\
+         8. free\n\
+         9. unavailable"
     );
 }
 
 #[test]
-fn admins_see_the_identities_and_why_a_bot_stopped() {
-    let members = fleet([
-        (1, at(1, HOME)),
-        (4, status(Status::Waiting("kicked by Admin".into()))),
-        (5, status(Status::Down("banned by Admin".into()))),
-    ]);
-
+fn admins_also_see_where_each_bot_is_what_it_plays_and_why_it_stopped() {
     assert_eq!(
-        list(&members, true),
-        "bot1 DJ Bot 1: free in Lobby, UID uid1=\n\
-         bot4: joins again soon, it stopped: kicked by Admin\n\
-         bot5: off until a reload of the service, it stopped too often: banned by Admin"
+        list(&every_state(), true),
+        "1. DJ Bot 1: free, in Lobby\n\
+         2. DJ Bot 2: busy, in Gaming, playing Artist - Song\n\
+         3. unavailable, connecting\n\
+         4. unavailable, back soon: kicked by Admin\n\
+         5. unavailable, off until a reload: banned by Admin\n\
+         6. free, joining the server\n\
+         7. DJ Bot 7: free, in Lobby, playing Other Song\n\
+         8. free, off the server until it is needed\n\
+         9. unavailable, could not join the server: the server is full"
     );
 }
 
@@ -489,10 +497,31 @@ fn a_bot_that_stops_while_it_joins_is_no_longer_on_its_way() {
 }
 
 #[test]
-fn a_parked_bot_asked_by_name_is_not_on_the_server() {
+fn a_parked_bot_asked_by_its_number_waits_off_the_server() {
     let members = fleet([(1, at(1, GAMING)), (2, status(Status::Parked))]);
 
-    assert_eq!(decide(&members, 1, Some(2), false), Summon::Away(bot(2)));
+    assert_eq!(decide(&members, 1, Some(2), false), Summon::Parked(bot(2)));
+}
+
+#[test]
+fn a_bot_the_server_refused_is_not_brought_by_its_number_or_without_one() {
+    let members = fleet([
+        (1, at(1, GAMING)),
+        (2, at(2, GAMING + 1)),
+        (3, status(Status::Refused("the server is full".into()))),
+    ]);
+
+    assert_eq!(decide(&members, 1, Some(3), false), Summon::Away(bot(3)));
+    assert_eq!(decide(&members, 1, None, false), Summon::AllBusy);
+}
+
+#[test]
+fn a_bot_is_named_by_its_nickname_while_it_is_on_the_server() {
+    let members = fleet([(1, at(1, HOME)), (2, status(Status::Parked))]);
+
+    assert_eq!(name(&members, bot(1)), "DJ Bot 1");
+    assert_eq!(name(&members, bot(2)), "bot 2");
+    assert_eq!(name(&members, bot(9)), "bot 9");
 }
 
 #[test]
@@ -515,17 +544,4 @@ fn a_free_bot_at_home_comes_before_one_that_joins() {
     let members = fleet([(1, at(1, GAMING)), (2, joining()), (3, at(3, HOME))]);
 
     assert_eq!(decide(&members, 1, None, false), Summon::Other(bot(3)));
-}
-
-#[test]
-fn the_list_says_a_parked_bot_joins_when_it_is_needed() {
-    let members = fleet([(1, at(1, HOME)), (2, status(Status::Parked))]);
-
-    for admin in [false, true] {
-        assert!(
-            list(&members, admin).ends_with("bot2: off the server until it is needed"),
-            "{}",
-            list(&members, admin)
-        );
-    }
 }

@@ -25,7 +25,6 @@ fn at(channel: u64) -> Member {
     Member {
         online: Some(Online {
             seen: Seen {
-                uid: None,
                 nickname: "DJ Bot".to_owned(),
                 channel,
                 channel_name: "Room".to_owned(),

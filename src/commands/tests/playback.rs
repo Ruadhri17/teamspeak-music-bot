@@ -81,7 +81,7 @@ fn summon_refuses_anything_but_one_bot() {
         "!summon +2",
         "!summon bot+2",
     ] {
-        assert_eq!(err(text), CommandError::Usage("!summon [botN]"), "{text}");
+        assert_eq!(err(text), CommandError::Usage("!summon [number]"), "{text}");
     }
 }
 
@@ -96,6 +96,6 @@ fn bot_list_shows_the_bots_and_anything_else_gets_its_usage() {
 #[test]
 fn summon_refuses_a_name_with_letters_outside_ascii() {
     for text in ["!summon ööö", "!summon bö2", "!summon 2ö"] {
-        assert_eq!(err(text), CommandError::Usage("!summon [botN]"), "{text}");
+        assert_eq!(err(text), CommandError::Usage("!summon [number]"), "{text}");
     }
 }

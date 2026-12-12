@@ -23,7 +23,7 @@ use crate::{
 const QUEUE_TITLE_LEN: usize = 50;
 
 /// The reply to any other command on the server chat.
-const SERVER_CHAT_HINT: &str = "on the server chat I answer only !summon [botN] and !bot list, \
+const SERVER_CHAT_HINT: &str = "on the server chat I answer only !summon [number] and !bot list, \
     send other commands in my channel or to me in a private message";
 
 impl Bot {
@@ -145,8 +145,8 @@ impl Bot {
             Command::Ping => Some("pong".to_string()),
             Command::Help(text) => Some(text.to_string()),
             Command::Summon(asked) => self.summon(asked, reply_to, author),
-            // The identities and the errors of every bot, only for an admin of all of them,
-            // and not for the whole channel.
+            // Where every bot is and why it stopped, only for an admin of all of them, and
+            // not for the whole channel.
             Command::BotList => Some(roster::list(
                 &self.roster.members(),
                 author.fleet_admin && reply_to != ReplyTo::Channel,
@@ -180,7 +180,8 @@ impl Bot {
         }
     }
 
-    /// `!summon [botN]`: the fleet decides which bot comes, see `roster::summon`.
+    /// `!summon [number]`: the fleet decides which bot comes, see `roster::summon`. The
+    /// answers name a bot by its nickname, see `roster::name`.
     fn summon(
         &mut self,
         asked: Option<BotNumber>,
@@ -192,14 +193,17 @@ impl Bot {
             admin: author.role == Role::Admin,
             fleet_admin: author.fleet_admin,
         };
-        let (decision, requests) = {
+        let (decision, requests, name) = {
             let members = self.roster.members();
             let decision = roster::summon(&members, self.number, asked, summoner);
             let requests = match &decision {
                 Summon::Other(number) => members.get(number).and_then(|m| m.requests.clone()),
                 _ => None,
             };
-            (decision, requests)
+            let name = decision.bot().map_or_else(String::new, |number| {
+                chat::escape(&roster::name(&members, number)).into_owned()
+            });
+            (decision, requests, name)
         };
         debug!(
             "!summon from {}: asked {asked:?}, sender in {:?}: {decision:?}",
@@ -231,19 +235,23 @@ impl Bot {
                     None => Err("it takes no requests".to_owned()),
                 };
                 match sent {
-                    Ok(()) => Some(format!("{number} is on its way")),
+                    Ok(()) => Some(format!("{name} is on its way")),
                     Err(err) => {
                         warn!("!summon could not be passed on to {number}: {err}");
-                        Some(format!("{number} cannot come now"))
+                        Some(format!("{name} cannot come now"))
                     }
                 }
             }
-            Summon::There(number) => Some(format!("{number} is already in your channel")),
-            Summon::Away(number) => Some(format!("{number} is not on the server")),
-            Summon::Unknown(number) => Some(format!("there is no {number}")),
-            Summon::Busy(number, channel) => {
-                Some(format!("{number} is busy in {}", chat::escape(&channel)))
-            }
+            Summon::There(_) => Some(format!("{name} is already in your channel")),
+            Summon::Away(_) => Some(format!("{name} is not on the server")),
+            Summon::Parked(_) => Some(format!(
+                "{name} waits off the server until it is needed, !summon without a number \
+                 brings a free bot"
+            )),
+            Summon::Unknown(_) => Some(format!("there is no {name}")),
+            Summon::Busy(_) => Some(format!(
+                "{name} is busy, !summon without a number brings a free bot"
+            )),
             Summon::AllBusy => Some("every bot is busy".to_owned()),
         }
     }

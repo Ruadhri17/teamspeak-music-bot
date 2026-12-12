@@ -12,7 +12,6 @@ use super::{
     home::{self, Summon},
 };
 use crate::{
-    chat,
     config::Destination,
     permissions::{Denied, Role},
 };
@@ -231,14 +230,8 @@ fn summon(
                 ..Sent::new(handle, "moving to the sender's channel")
             }))
         }
-        Summon::Busy => {
-            let name = state
-                .channels
-                .get(&bot.channel)
-                .map_or("another channel", |channel| channel.name.as_str());
-            let text = format!("I am busy in {}", chat::escape(name));
-            send_message(connection, reply_to, &text).map(Some)
-        }
+        // Where the bot is stays with the people in that channel.
+        Summon::Busy => send_message(connection, reply_to, "I am busy").map(Some),
     }
 }
 
