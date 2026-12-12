@@ -160,7 +160,7 @@ fn a_free_bot_beyond_ready_leaves_after_leave_after_at_home() {
 }
 
 #[test]
-fn the_bot_idle_longest_leaves_first_and_ready_bots_stay() {
+fn free_bots_beyond_ready_leave_each_after_its_own_wait_and_ready_bots_stay() {
     let mut pool = pool(1);
     let places = places(&[
         (1, Place::Running),
@@ -170,20 +170,90 @@ fn the_bot_idle_longest_leaves_first_and_ready_bots_stay() {
     let start = Instant::now();
     pool.balance(
         &places,
-        &members([(1, playing(HOME, false)), (2, at(GAMING)), (3, at(HOME))]),
+        &members([(1, playing(HOME, false)), (2, at(HOME)), (3, at(GAMING))]),
         start,
     );
     let all_home = members([(1, playing(HOME, false)), (2, at(HOME)), (3, at(HOME))]);
     let later = start + Duration::from_secs(60);
-    pool.balance(&places, &all_home, later);
 
+    let waiting = pool.balance(&places, &all_home, later);
     let first = pool.balance(&places, &all_home, start + LEAVE_AFTER);
     let both = pool.balance(&places, &all_home, later + LEAVE_AFTER);
 
-    assert_eq!(first.leave, vec![bot(3)]);
-    assert_eq!(first.next, Some(later + LEAVE_AFTER));
-    assert_eq!(both.leave, vec![bot(3), bot(2)]);
-    assert_eq!(both.next, None);
+    assert_eq!(
+        waiting,
+        Moves {
+            next: Some(start + LEAVE_AFTER),
+            ..Moves::default()
+        }
+    );
+    assert_eq!(
+        first,
+        Moves {
+            leave: vec![bot(2)],
+            next: Some(later + LEAVE_AFTER),
+            ..Moves::default()
+        }
+    );
+    assert_eq!(
+        both,
+        Moves {
+            leave: vec![bot(3), bot(2)],
+            ..Moves::default()
+        }
+    );
+}
+
+#[test]
+fn the_highest_number_leaves_even_when_a_lower_one_was_idle_longer() {
+    let mut pool = pool(1);
+    let places = places(&[
+        (1, Place::Running),
+        (2, Place::Running),
+        (3, Place::Running),
+    ]);
+    let start = Instant::now();
+    pool.balance(
+        &places,
+        &members([(1, at(GAMING)), (2, at(HOME)), (3, at(GAMING))]),
+        start,
+    );
+    let two_home = members([(1, at(GAMING)), (2, at(HOME)), (3, at(HOME))]);
+    let later = start + Duration::from_secs(60);
+    pool.balance(&places, &two_home, later);
+
+    let first = pool.balance(&places, &two_home, start + LEAVE_AFTER);
+    let then = pool.balance(&places, &two_home, later + LEAVE_AFTER);
+
+    assert_eq!(
+        first,
+        Moves {
+            next: Some(later + LEAVE_AFTER),
+            ..Moves::default()
+        }
+    );
+    assert_eq!(
+        then,
+        Moves {
+            leave: vec![bot(3)],
+            ..Moves::default()
+        }
+    );
+}
+
+#[test]
+fn a_lower_bot_does_not_leave_for_a_higher_one_that_plays_or_reconnects_at_home() {
+    let mut pool = pool(1);
+    let places = places(&[(1, Place::Running), (2, Place::Running)]);
+    let start = Instant::now();
+
+    for higher in [playing(HOME, false), reconnecting(false)] {
+        let members = members([(1, at(HOME)), (2, higher)]);
+        pool.balance(&places, &members, start);
+        let moves = pool.balance(&places, &members, start + LEAVE_AFTER * 2);
+
+        assert_eq!(moves, Moves::default());
+    }
 }
 
 #[test]
@@ -278,11 +348,5 @@ fn a_bot_that_looks_up_songs_or_has_a_queue_does_not_leave() {
     pool.balance(&places, &members, start);
     let moves = pool.balance(&places, &members, start + LEAVE_AFTER * 2);
 
-    assert_eq!(
-        moves,
-        Moves {
-            leave: vec![bot(1)],
-            ..Moves::default()
-        }
-    );
+    assert_eq!(moves, Moves::default());
 }

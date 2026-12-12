@@ -650,7 +650,7 @@ async fn a_free_bot_beyond_ready_leaves_after_leave_after_at_home() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_bot_that_plays_at_home_does_not_leave() {
+async fn a_bot_that_plays_at_home_does_not_leave_and_a_lower_one_stays_too() {
     let starts = Starts::default();
     let _fleet = run_with(&starts, config_ready(2, 1)).await;
     starts.seen(1, HOME);
@@ -667,7 +667,7 @@ async fn a_bot_that_plays_at_home_does_not_leave() {
     sleep(Duration::from_secs(60 * 60)).await;
 
     assert!(!starts.stopped(2));
-    assert!(starts.stopped(1));
+    assert!(!starts.stopped(1));
 }
 
 #[tokio::test(start_paused = true)]

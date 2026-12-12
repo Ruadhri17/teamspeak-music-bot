@@ -2,7 +2,7 @@
 //! that `ready` free bots wait at home. A plain function of what the supervisor and the
 //! roster hold, tested without a server.
 
-use std::{cmp::Reverse, collections::BTreeMap, num::NonZeroU8, time::Duration};
+use std::{collections::BTreeMap, num::NonZeroU8, time::Duration};
 
 use tokio::time::Instant;
 
@@ -25,9 +25,9 @@ pub(super) enum Place {
 pub(super) struct Moves {
     /// Parked bots that join, the lowest numbers first.
     pub join: Vec<BotNumber>,
-    /// Free bots that leave the server.
+    /// Free bots that leave the server, the highest numbers first.
     pub leave: Vec<BotNumber>,
-    /// When the next free bot beyond `ready` has been idle for `leave_after`.
+    /// When the next free bot chosen to leave has been idle for `leave_after`.
     pub next: Option<Instant>,
 }
 
@@ -58,10 +58,11 @@ impl Pool {
         self.ready.min(usize::from(bots.get()))
     }
 
-    /// Too few free bots: parked bots join. Too many: the free bots beyond `ready` that have
-    /// been idle at home for `leave_after` leave, the longest idle first, see
-    /// `Member::is_free` and `Member::is_idle`. A bot that plays at home is free for
-    /// `!summon`, but it leaves only once idle.
+    /// Too few free bots: parked bots join. Too many: the free bots beyond `ready` with the
+    /// highest numbers leave, each once it has been idle at home for `leave_after`, see
+    /// `Member::is_free` and `Member::is_idle`. A chosen bot that plays at home or
+    /// reconnects is free for `!summon` and stays until it is idle, a lower one does not
+    /// leave in its place.
     pub(super) fn balance(
         &mut self,
         places: &BTreeMap<BotNumber, Place>,
@@ -77,36 +78,39 @@ impl Pool {
                 self.idle_since.entry(*number).or_insert(now);
             }
         }
-        let free = places
+        let free: Vec<BotNumber> = places
             .keys()
             .filter(|number| running(number) && members.get(number).is_none_or(Member::is_free))
-            .count();
+            .copied()
+            .collect();
         let ready = self.ready.min(places.len());
-        if free < ready {
+        if free.len() < ready {
             let join = places
                 .iter()
                 .filter(|(_, place)| **place == Place::Parked)
                 .map(|(number, _)| *number)
-                .take(ready - free)
+                .take(ready - free.len())
                 .collect();
             return Moves {
                 join,
                 ..Moves::default()
             };
         }
-        // The longest idle leaves first, on a tie the higher number.
-        let mut by_due: Vec<(Instant, Reverse<BotNumber>)> = self
-            .idle_since
+        // The highest numbers leave, as the lowest join first. Each one waits its own
+        // `leave_after`, so a bot that has just come home is not sent off at once.
+        let (due, waiting): (Vec<_>, Vec<_>) = free
             .iter()
-            .map(|(number, since)| (*since + self.leave_after, Reverse(*number)))
-            .collect();
-        by_due.sort_unstable();
-        by_due.truncate(free - ready);
-        let due = by_due.partition_point(|(at, _)| *at <= now);
+            .rev()
+            .take(free.len() - ready)
+            .filter_map(|number| {
+                let since = self.idle_since.get(number)?;
+                Some((*number, *since + self.leave_after))
+            })
+            .partition(|(_, at)| *at <= now);
         Moves {
             join: Vec::new(),
-            leave: by_due[..due].iter().map(|(_, number)| number.0).collect(),
-            next: by_due.get(due).map(|(at, _)| *at),
+            leave: due.into_iter().map(|(number, _)| number).collect(),
+            next: waiting.into_iter().map(|(_, at)| at).min(),
         }
     }
 }
