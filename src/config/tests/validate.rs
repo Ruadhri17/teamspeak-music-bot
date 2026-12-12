@@ -301,12 +301,95 @@ fn placeholders_are_checked_against_their_event_and_field() {
 }
 
 #[test]
+fn the_texts_of_teamspeak_and_the_disconnect_message_take_only_id() {
+    let mut config = Config::default();
+    config.teamspeak.nickname = "MusicBot{id}".into();
+    config.teamspeak.description = "Bot {id} {{abc}}".into();
+    config.events.on_disconnect.message = Some("bot {id} leaves".into());
+    validate(&config).unwrap();
+
+    let err = |edit: fn(&mut Config)| {
+        let mut config = Config::default();
+        edit(&mut config);
+        validate(&config).unwrap_err().to_string()
+    };
+    assert_eq!(
+        err(|c| c.teamspeak.nickname = "Bot {song}".into()),
+        "teamspeak.nickname: {song} works only in on_song_start"
+    );
+    assert_eq!(
+        err(|c| c.teamspeak.description = "{default}".into()),
+        "teamspeak.description: {default} works only in the description and nickname of an event"
+    );
+    assert_eq!(
+        err(|c| c.teamspeak.nickname = "Bot {snog}".into()),
+        "teamspeak.nickname: unknown placeholder {snog}, here only {id} works, write {{ and }} \
+         for a brace of the text"
+    );
+    assert!(
+        err(|c| c.events.on_disconnect.message = Some("bye {snog}".into()))
+            .starts_with("events.on_disconnect.message: unknown placeholder {snog}")
+    );
+}
+
+#[test]
+fn a_nickname_with_id_fits_the_first_and_the_last_bot() {
+    let err = |nickname: &str| validate(&with_nickname(nickname)).unwrap_err().to_string();
+    assert!(validate(&with_nickname("ab{id}")).is_ok());
+    assert!(validate(&with_nickname(&("x".repeat(28) + "{id}"))).is_ok());
+    assert_eq!(
+        err("a{id}"),
+        "teamspeak.nickname: must be 3 to 30 characters long (has 2 with {id} as 1)"
+    );
+    assert_eq!(
+        err(&("x".repeat(29) + "{id}")),
+        "teamspeak.nickname: must be 3 to 30 characters long (has 31 with {id} as 20)"
+    );
+}
+
+#[test]
+fn a_nickname_counts_double_braces_as_one() {
+    assert!(validate(&with_nickname(&("x".repeat(28) + "{{}}"))).is_ok());
+    let mut config = Config::default();
+    config.events.on_party.nickname = text(&("x".repeat(28) + "{{}}"));
+    assert!(validate(&config).is_ok());
+}
+
+#[test]
+fn an_event_nickname_with_only_id_is_checked_now() {
+    let field = |nickname: &str| {
+        let mut config = Config::default();
+        config.events.on_party.nickname = text(nickname);
+        validate(&config).err().map(|err| err.field)
+    };
+    assert_eq!(field("{id}"), Some("events.on_party.nickname"));
+    assert_eq!(
+        field(&("x".repeat(29) + "{id}")),
+        Some("events.on_party.nickname")
+    );
+    assert_eq!(field("DJ {id}"), None);
+    assert_eq!(field("{default}{id}"), None);
+}
+
+#[test]
+fn id_works_in_every_text_of_every_event() {
+    let mut config = Config::default();
+    for trigger in Trigger::ALL {
+        let event = config.events.event_mut(trigger);
+        event.message = text("x{id}y");
+        event.description = text("x{id}y");
+        event.nickname = text("x{id}y");
+    }
+    validate(&config).unwrap();
+}
+
+#[test]
 fn placeholder_errors_say_where_they_work() {
     let mut config = Config::default();
     config.events.on_connect.message = text("{default} is here");
     assert_eq!(
         validate(&config).unwrap_err().to_string(),
-        "events.on_connect.message: {default} works only in description and nickname"
+        "events.on_connect.message: {default} works only in the description and nickname of an event"
     );
     config.events.on_connect.message = text("Playing {song}");
     assert_eq!(

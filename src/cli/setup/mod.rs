@@ -853,6 +853,10 @@ mod tests {
     #[test]
     fn an_answer_the_bot_refuses_is_told_while_it_is_asked() {
         check_server("ts.example.com", "MusicBot").unwrap();
+        check_server("ts.example.com", "MusicBot{id}").unwrap();
+        let err = check_server("ts.example.com", "Music{bot}").unwrap_err();
+        assert!(err.contains("unknown placeholder {bot}"), "{err}");
+        assert!(check_server("ts.example.com", "a{id}").is_err());
         let err = check_server("ts.example.com", &"x".repeat(31)).unwrap_err();
         assert!(err.contains("teamspeak.nickname"), "{err}");
         assert!(check_server("ts.example.com", "DJ").is_err());

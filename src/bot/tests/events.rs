@@ -1,8 +1,8 @@
-use std::{fs, path::Path, time::Duration};
+use std::{fs, num::NonZeroU8, path::Path, time::Duration};
 
 use super::harness::{Harness, on_channel};
 use crate::{
-    config::{Config, Destination, Event, EventVolume, Sound, Volume},
+    config::{BotNumber, Config, Destination, Event, EventVolume, Sound, Volume},
     events::{Action, Trigger},
     teamspeak::{CurrentChannel, ReplyTo, TeamspeakRequest},
     template::Template,
@@ -587,6 +587,27 @@ async fn connecting_runs_on_connect() {
         [
             say("Hello!"),
             TeamspeakRequest::SetNickname("Music Bot".into())
+        ]
+    );
+}
+
+#[tokio::test]
+async fn id_in_an_event_is_the_number_of_the_bot() {
+    let mut h = Harness::with_config(|config| {
+        config.teamspeak.nickname = "Music Bot 2".into();
+        config.events.on_connect = Event {
+            message: text("bot {id} is here, {{id}} stays"),
+            nickname: text("{default} | {id}"),
+            ..Event::default()
+        };
+    });
+    h.bot.number = BotNumber::from(NonZeroU8::new(2).unwrap());
+    h.connected();
+    assert_eq!(
+        h.teamspeak_requests(),
+        [
+            say("bot 2 is here, {id} stays"),
+            TeamspeakRequest::SetNickname("Music Bot 2 | 2".into())
         ]
     );
 }

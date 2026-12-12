@@ -38,7 +38,10 @@ pub struct Config {
 pub struct TeamspeakConfig {
     /// Host, `host:port`, IP or server nickname, resolved by tsclientlib.
     pub address: String,
+    /// May hold `{id}`, filled in for each bot when its config is read, see
+    /// `bots::fill_texts`. Until then the text as written, braces included.
     pub nickname: String,
+    /// May hold `{id}`, like `nickname`.
     pub description: String,
     /// Relative to `paths.state_dir`.
     pub identity_file: PathBuf,
@@ -199,6 +202,7 @@ impl Default for EventsConfig {
 #[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct DisconnectEvent {
+    /// May hold `{id}`, like `TeamspeakConfig::nickname`.
     pub message: Option<String>,
 }
 
@@ -206,7 +210,8 @@ pub struct DisconnectEvent {
 /// run in this order: `set_volume`, `message`, `sound` (to its end), then `move_to`,
 /// `description` and `nickname`. A fixed order, not the order in the file: TOML gives keys
 /// no order. Validation rejects a zero `delay` where it would make the bot leave at once.
-/// `description` and `nickname` may use `{default}`, the value from `[teamspeak]`.
+/// `description` and `nickname` may use `{default}`, the value from `[teamspeak]`, and every
+/// text `{id}`, the number of the bot.
 #[derive(Deserialize, Serialize, Default, Debug, Clone, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Event {

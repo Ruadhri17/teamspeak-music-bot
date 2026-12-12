@@ -69,6 +69,57 @@ fn a_bot_after_the_first_without_its_own_nickname_gets_its_number() {
 }
 
 #[test]
+fn id_puts_the_number_of_each_bot_in_its_texts() {
+    let (_dir, location) = setup(
+        "[teamspeak]\nnickname = \"Music{id} - {{live}}\"\ndescription = \"Bot {id}\"\n\n\
+         [events.on_disconnect]\nmessage = \"bot {id} leaves\"\n",
+        &[
+            (3, "[teamspeak]\nnickname = \"Third {id}\"\n"),
+            (4, "[audio]\ndefault_volume = 10\n"),
+        ],
+    );
+    let config = |n| location.for_bot(bot(n)).load().unwrap();
+    let first = config(1);
+    let second = config(2);
+
+    assert_eq!(first.teamspeak.nickname, "Music1 - {live}");
+    assert_eq!(second.teamspeak.nickname, "Music2 - {live}");
+    assert_eq!(config(3).teamspeak.nickname, "Third 3");
+    assert_eq!(config(4).teamspeak.nickname, "Music4 - {live}");
+    assert_eq!(second.teamspeak.description, "Bot 2");
+    assert_eq!(
+        second.events.on_disconnect.message.as_deref(),
+        Some("bot 2 leaves")
+    );
+}
+
+#[test]
+fn double_braces_are_single_in_the_description_and_the_disconnect_message() {
+    let (_dir, location) = setup(
+        "[teamspeak]\ndescription = \"Bot {{live}}\"\n\n[events.on_disconnect]\n\
+         message = \"bye {{now}}\"\n",
+        &[],
+    );
+    for n in [1, 2] {
+        let config = location.for_bot(bot(n)).load().unwrap();
+        assert_eq!(config.teamspeak.description, "Bot {live}");
+        assert_eq!(
+            config.events.on_disconnect.message.as_deref(),
+            Some("bye {now}")
+        );
+    }
+}
+
+#[test]
+fn a_nickname_without_id_gets_the_number_after_its_braces_are_single() {
+    let (_dir, location) = setup("[teamspeak]\nnickname = \"Music {{live}}\"\n", &[]);
+    let nickname = |n| location.for_bot(bot(n)).load().unwrap().teamspeak.nickname;
+
+    assert_eq!(nickname(1), "Music {live}");
+    assert_eq!(nickname(2), "Music {live} 2");
+}
+
+#[test]
 fn a_numbered_nickname_fits_the_limit() {
     let long = "x".repeat(30);
     let numbered = bots::numbered(&long, bot(12));
