@@ -26,7 +26,7 @@ What the bot does today:
 - **Volume:** a logarithmic scale like most volume controls, heard at once also in the middle of a song, with an optional highest allowed value.
 - **Sound quality:** Opus Music at a configurable bitrate, 96 kb/s by default.
 - **Channels:** anyone can bring the bot from its home channel by dragging it or with `!summon`. While it plays in a channel, only admins can summon it elsewhere, and who may drag it is up to the server permissions. It returns home when nothing plays or when it is left alone, and the queue is cleared there.
-- **More bots:** up to 20 bots in one service, each with its own identity and, if wanted, its own nickname, home channel and settings. `!summon` sent to a busy bot brings a free one, and `!bot list` shows where each bot is. Only a set number of free bots waits on the server, the others join when someone takes one.
+- **More bots:** up to 20 bots in one service, each with its own identity and, if wanted, its own nickname, home channel and settings. `!summon` sent to a busy bot brings a free one, and `!bot list` shows which bots are free. Only a set number of free bots waits on the server, the others join when someone takes one.
 - **Permissions:** admins and blocked users by TeamSpeak server group, by name or ID.
 - **Events:** the bot reacts when it connects or disconnects, when nothing plays, when it is left alone, when people are in its channel, and when a song starts. It can then set the volume, send a message, play a sound, move, and change its description or nickname, e.g. `Now playing: {song}`.
 - **A quiet chat:** the bot answers errors and questions, not every command. It points out typos (`did you mean !play?`) and ignores words that are not close to any of its commands.
