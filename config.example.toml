@@ -14,6 +14,9 @@
 
 [teamspeak]
 address = "localhost"               # [restart] host, host:port, IP or server nickname (default port 9987)
+# The nickname, the description and the disconnect message may use {id}, the number of the
+# bot (1 for the first), e.g. "MusicBot{id}". With more bots, a nickname without {id} gets
+# the number after the first bot: MusicBot, MusicBot 2. {{ and }} write one brace.
 nickname = "MusicBot"               # [live] [bot]
 # The bot needs the server permission b_client_modify_own_description to set it.
 description = "Exemplary description"   # [live] [bot]
@@ -57,11 +60,14 @@ pause_release_after = "5m"          # [unused] release the stream after being pa
 #                otherwise the whole title. "{artist} - {track}" gives " - title" for a song
 #                without an artist, {song} does not
 #   {source}     in on_song_start: where the song comes from, e.g. YouTube
+#   {id}         in every text: the number of the bot, 1 for the first
+# {{ and }} write one brace, so "{{song}}" shows {song} as it is. A single brace that does
+# not start a placeholder, like in "{my text}", stays as it is too.
 # A nickname with placeholders is cut to 30 characters.
-# With more bots, a nickname here without {default} would be the same for every bot, and
-# the server refuses a nickname another client has. Start it with {default}, which has the
-# number of the bot, e.g. "{default} - {song}", and keep the nickname short: the cut to 30
-# characters may take the number.
+# With more bots, a nickname here without {default} or {id} would be the same for every
+# bot, and the server refuses a nickname another client has. Use {default}, which has the
+# number of the bot, e.g. "{default} - {song}", or {id}, e.g. "MusicBot{id} - {song}". Keep
+# the nickname short: the cut to 30 characters may take the number.
 # Arriving home always clears the queue. Music playing for nobody at home stops
 # after on_alone's delay.
 
@@ -69,7 +75,7 @@ pause_release_after = "5m"          # [unused] release the stream after being pa
 # message = "Hello!"                # [live] [bot]
 # nickname = "{default}"            # [live] [bot]
 
-[events.on_disconnect]              # bot disconnects on shutdown, no other actions, no placeholders
+[events.on_disconnect]              # bot disconnects on shutdown, no other actions, only {id}
 # message = "See you later"         # [live] [bot] disconnect reason shown to users
 
 [events.on_idle]                    # nothing played for `delay` away from home (pause counts as idle)
