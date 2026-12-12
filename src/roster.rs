@@ -68,6 +68,9 @@ pub enum Status {
     /// Off the server while enough bots are free, it joins when one is taken, see
     /// `fleet.ready`.
     Parked,
+    /// Parked after the server did not let it on when it was needed, with why. The pool
+    /// may try it again later.
+    Refused(String),
 }
 
 /// The song of a bot, as `!current` names it.
@@ -80,8 +83,6 @@ pub struct Song {
 /// Where a bot is on the server, as its client sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
-    /// `None` when the server does not send it.
-    pub uid: Option<String>,
     pub nickname: String,
     pub channel: u64,
     pub channel_name: String,
@@ -228,7 +229,7 @@ impl Roster {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Summon {
     /// The bot the sender wrote to decides with its client, as with one bot: it comes,
-    /// stays, or says where it is busy.
+    /// stays, or says it is busy.
     Me,
     /// This bot comes, its client is asked.
     Other(BotNumber),
@@ -236,12 +237,29 @@ pub enum Summon {
     There(BotNumber),
     /// This bot is not on the server.
     Away(BotNumber),
+    /// This bot waits off the server until a free bot is needed, see `fleet.ready`.
+    Parked(BotNumber),
     /// The fleet has no such bot.
     Unknown(BotNumber),
-    /// This bot is busy in the channel of this name.
-    Busy(BotNumber, String),
+    /// This bot is in someone else's channel.
+    Busy(BotNumber),
     /// No bot is free.
     AllBusy,
+}
+
+impl Summon {
+    /// The bot the answer names, `None` for `Me` and `AllBusy`.
+    pub fn bot(&self) -> Option<BotNumber> {
+        match self {
+            Self::Other(number)
+            | Self::There(number)
+            | Self::Away(number)
+            | Self::Parked(number)
+            | Self::Unknown(number)
+            | Self::Busy(number) => Some(*number),
+            Self::Me | Self::AllBusy => None,
+        }
+    }
 }
 
 /// Who sent `!summon`.
@@ -255,10 +273,10 @@ pub struct Summoner {
     pub fleet_admin: bool,
 }
 
-/// `!summon [botN]` sent to `me`. The bot sent to comes when it is free, else the first
-/// free one, else the first one that joins the server. An admin of the fleet takes `botN`
-/// from any channel, an admin of `me` takes `me` when no bot is free. A bot never joins a
-/// channel with another bot of the fleet in it.
+/// `!summon [number]` sent to `me`. The bot sent to comes when it is free, else the first
+/// free one, else the first one that joins the server. An admin of the fleet takes the bot
+/// of that number from any channel, an admin of `me` takes `me` when no bot is free. A bot
+/// never joins a channel with another bot of the fleet in it.
 pub fn summon(
     members: &Members,
     me: BotNumber,
@@ -283,12 +301,15 @@ pub fn summon(
     }
     match asked {
         Some(number) if number == me => Summon::Me,
-        Some(number) if !members.contains_key(&number) => Summon::Unknown(number),
-        Some(number) => match online(number) {
-            None if joining(members, number) => Summon::Other(number),
-            None => Summon::Away(number),
-            Some(online) if online.at_home() || summoner.fleet_admin => Summon::Other(number),
-            Some(online) => Summon::Busy(number, online.seen.channel_name.clone()),
+        Some(number) => match members.get(&number) {
+            None => Summon::Unknown(number),
+            Some(member) => match &member.online {
+                None if member.joining => Summon::Other(number),
+                None if member.status == Status::Parked => Summon::Parked(number),
+                None => Summon::Away(number),
+                Some(online) if online.at_home() || summoner.fleet_admin => Summon::Other(number),
+                Some(_) => Summon::Busy(number),
+            },
         },
         None if mine.is_some_and(Online::at_home) => Summon::Me,
         None => {
@@ -312,8 +333,16 @@ fn others_joining(members: &Members, me: BotNumber) -> impl Iterator<Item = BotN
         .map(|(number, _)| *number)
 }
 
-fn joining(members: &Members, number: BotNumber) -> bool {
-    members.get(&number).is_some_and(|member| member.joining)
+/// How the chat names `number`: its nickname while it is on the server, else `bot N`.
+/// Not escaped yet.
+pub fn name(members: &Members, number: BotNumber) -> String {
+    members
+        .get(&number)
+        .and_then(|member| member.online.as_ref())
+        .map_or_else(
+            || format!("bot {}", number.get()),
+            |online| online.seen.nickname.clone(),
+        )
 }
 
 fn others_online(members: &Members, me: BotNumber) -> impl Iterator<Item = (BotNumber, &Online)> {
@@ -347,8 +376,8 @@ pub fn came_before(members: &Members, me: BotNumber) -> Option<BotNumber> {
         .map(|(number, _)| number)
 }
 
-/// `!bot list`: every bot, where it is and what it plays. Admins also see the identities
-/// and why a bot stopped.
+/// `!bot list`: every bot and whether it is free, busy or unavailable. Admins also see
+/// where it is, what it plays and why it is unavailable.
 pub fn list(members: &Members, admin: bool) -> String {
     let share = chat::line_budget(members.len(), None);
     let lines = members.iter().map(|(number, member)| {
@@ -358,36 +387,35 @@ pub fn list(members: &Members, admin: bool) -> String {
     chat::message(lines, None)
 }
 
-/// One line of `list`, not escaped yet.
+/// One line of `list`, not escaped yet: the number, the nickname while the bot is on the
+/// server and its state. A bot the pool keeps off the server is free, it joins when
+/// needed. The details are for an admin.
 fn describe(number: BotNumber, member: &Member, admin: bool) -> String {
-    match (&member.status, &member.online) {
+    let (state, details) = match (&member.status, &member.online) {
         (Status::Running, Some(online)) => {
-            let seen = &online.seen;
-            let place = if online.at_home() { "free in" } else { "in" };
-            let mut line = format!("{number} {}: {place} {}", seen.nickname, seen.channel_name);
-            match &member.playing {
-                Some(Song {
-                    name,
-                    paused: false,
-                }) => line += &format!(", playing {name}"),
-                Some(Song { name, paused: true }) => line += &format!(", paused {name}"),
-                None => {}
+            let state = if online.at_home() { "free" } else { "busy" };
+            let mut details = format!("in {}", online.seen.channel_name);
+            if let Some(song) = &member.playing {
+                let verb = if song.paused { "paused" } else { "playing" };
+                details += &format!(", {verb} {}", song.name);
             }
-            if admin && let Some(uid) = &seen.uid {
-                line += &format!(", UID {uid}");
-            }
-            line
+            (state, details)
         }
-        (Status::Running, None) => format!("{number}: connecting"),
-        (Status::Waiting(why), _) if admin => {
-            format!("{number}: joins again soon, it stopped: {why}")
-        }
-        (Status::Waiting(_), _) => format!("{number}: joins again soon"),
-        (Status::Down(why), _) if admin => {
-            format!("{number}: off until a reload of the service, it stopped too often: {why}")
-        }
-        (Status::Down(_), _) => format!("{number}: off"),
-        (Status::Parked, _) => format!("{number}: off the server until it is needed"),
+        (Status::Running, None) if member.joining => ("free", "joining the server".to_owned()),
+        (Status::Running, None) => ("unavailable", "connecting".to_owned()),
+        (Status::Waiting(why), _) => ("unavailable", format!("back soon: {why}")),
+        (Status::Down(why), _) => ("unavailable", format!("off until a reload: {why}")),
+        (Status::Parked, _) => ("free", "off the server until it is needed".to_owned()),
+        (Status::Refused(why), _) => ("unavailable", format!("could not join the server: {why}")),
+    };
+    let summary = if admin {
+        format!("{state}, {details}")
+    } else {
+        state.to_owned()
+    };
+    match &member.online {
+        Some(online) => format!("{}. {}: {summary}", number.get(), online.seen.nickname),
+        None => format!("{}. {summary}", number.get()),
     }
 }
 

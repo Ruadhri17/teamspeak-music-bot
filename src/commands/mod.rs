@@ -29,7 +29,7 @@ const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source 
 const SEARCH_USAGE: &str = "!search [--source <name>] <phrase>";
 const PICK_USAGE: &str = "!pick <number>";
 const VOLUME_USAGE: &str = "!volume [0-100]";
-const SUMMON_USAGE: &str = "!summon [botN]";
+const SUMMON_USAGE: &str = "!summon [number]";
 const BOT_USAGE: &str = "!bot list";
 const SHOW_USAGE: &str = "!queue [page]";
 const REMOVE_USAGE: &str = "!queue remove <number>|<from>..<to>|last|<name>";
@@ -55,8 +55,8 @@ Available commands:
 !queue jump <number> - skip to that song, the ones before it leave the queue
 !queue clear - remove everything
 !volume [0-100] - show or set the volume
-!summon [botN] - bring the bot to your channel, another free one when it is busy, or botN
-!bot list - show the bots, where they are and what they play
+!summon [number] - bring the bot to your channel, another free one when it is busy, or the bot of that number
+!bot list - show the bots and which of them are free
 !ping - check that the bot answers
 !config list|get|set|reload - settings, admins only, see !config help";
 
@@ -121,7 +121,7 @@ pub enum Command {
     QueueJump { position: NonZeroUsize },
     /// `!queue clear`.
     QueueClear,
-    /// `!summon [botN]`, `None` for the bot sent to, or a free one.
+    /// `!summon [number]`, `None` for the bot sent to, or a free one.
     Summon(Option<BotNumber>),
     /// `!bot list`.
     BotList,

@@ -28,7 +28,6 @@ fn be_in(h: &Harness, number: u8, channel: u64) {
     h.link.roster.seen(
         bot(number),
         Some(Seen {
-            uid: Some(format!("uid{number}=")),
             nickname: format!("DJ Bot {number}"),
             channel,
             channel_name: if channel == HOME {
@@ -53,7 +52,7 @@ async fn a_busy_bot_sends_a_free_one_which_answers_in_private() {
     be_in(&h, 1, GAMING);
     be_in(&h, 2, HOME);
 
-    assert_eq!(h.send("!summon"), reply("bot2 is on its way"));
+    assert_eq!(h.send("!summon"), reply("DJ Bot 2 is on its way"));
 
     assert!(h.teamspeak_requests().is_empty());
     assert_eq!(
@@ -77,12 +76,12 @@ async fn an_admin_takes_a_busy_bot_by_its_name() {
     let admin = author(7, Role::Admin, false);
 
     assert_eq!(
-        private(&mut h, "!summon bot2"),
-        reply("bot2 is busy in Room 5")
+        private(&mut h, "!summon 2"),
+        reply("DJ Bot 2 is busy, !summon without a number brings a free bot")
     );
     assert_eq!(
         h.send_as(ReplyTo::Client(7), &admin, "!summon bot2"),
-        reply("bot2 is on its way")
+        reply("DJ Bot 2 is on its way")
     );
 
     assert!(matches!(
@@ -123,7 +122,7 @@ async fn no_bot_comes_to_a_channel_with_another_bot_of_the_fleet() {
 
     assert_eq!(
         private(&mut h, "!summon"),
-        reply("bot2 is already in your channel")
+        reply("DJ Bot 2 is already in your channel")
     );
 
     assert!(h.teamspeak_requests().is_empty());
@@ -141,10 +140,18 @@ async fn summon_says_when_no_bot_can_come() {
 
     assert_eq!(private(&mut h, "!summon"), reply("every bot is busy"));
     assert_eq!(
-        private(&mut h, "!summon bot3"),
-        reply("bot3 is not on the server")
+        private(&mut h, "!summon 3"),
+        reply("bot 3 is not on the server")
     );
-    assert_eq!(private(&mut h, "!summon bot9"), reply("there is no bot9"));
+    assert_eq!(private(&mut h, "!summon 9"), reply("there is no bot 9"));
+    h.link.roster.stopped(bot(3), Status::Parked);
+    assert_eq!(
+        private(&mut h, "!summon 3"),
+        reply(
+            "bot 3 waits off the server until it is needed, !summon without a number brings a \
+             free bot"
+        )
+    );
 }
 
 #[tokio::test]
@@ -155,11 +162,14 @@ async fn a_free_bot_whose_client_is_gone_cannot_come() {
     be_in(&h, 1, GAMING);
     be_in(&h, 2, HOME);
 
-    assert_eq!(private(&mut h, "!summon"), reply("bot2 cannot come now"));
+    assert_eq!(
+        private(&mut h, "!summon"),
+        reply("DJ Bot 2 cannot come now")
+    );
 }
 
 #[tokio::test]
-async fn bot_list_shows_every_bot_to_everyone_and_identities_to_admins() {
+async fn bot_list_shows_every_bot_to_everyone_and_where_it_is_to_admins() {
     let mut h = Harness::new();
     let _me = join(&h, 1);
     be_in(&h, 1, HOME);
@@ -168,11 +178,11 @@ async fn bot_list_shows_every_bot_to_everyone_and_identities_to_admins() {
 
     assert_eq!(
         h.send_as(ReplyTo::Channel, &outside, "!bot list"),
-        reply("bot1 DJ Bot 1: free in Lobby")
+        reply("1. DJ Bot 1: free")
     );
     assert_eq!(
         h.send_as(ReplyTo::Client(7), &admin, "!bot list"),
-        reply("bot1 DJ Bot 1: free in Lobby, UID uid1=")
+        reply("1. DJ Bot 1: free, in Lobby")
     );
 }
 
@@ -211,10 +221,7 @@ async fn the_first_bot_on_the_server_answers_the_server_chat_in_private() {
 
     assert_eq!(
         server(&mut h, "!bot list"),
-        [(
-            ReplyTo::Client(7),
-            "bot1 DJ Bot 1: free in Lobby".to_owned()
-        )]
+        [(ReplyTo::Client(7), "1. DJ Bot 1: free".to_owned())]
     );
 }
 
@@ -311,7 +318,7 @@ async fn a_free_bot_summoned_on_its_channel_answers_on_the_channel() {
 }
 
 #[tokio::test]
-async fn the_channel_of_a_busy_bot_is_escaped_in_the_reply() {
+async fn the_name_of_a_busy_bot_is_escaped_in_the_reply() {
     let mut h = Harness::new();
     let _me = join(&h, 1);
     let _other = join(&h, 2);
@@ -319,17 +326,16 @@ async fn the_channel_of_a_busy_bot_is_escaped_in_the_reply() {
     h.link.roster.seen(
         bot(2),
         Some(Seen {
-            uid: None,
-            nickname: "DJ Bot 2".to_owned(),
+            nickname: "[b]DJ[/b]".to_owned(),
             channel: GAMING,
-            channel_name: "[b]Gaming[/b]".to_owned(),
+            channel_name: "Gaming".to_owned(),
             home: HOME,
         }),
     );
 
     assert_eq!(
         private(&mut h, "!summon bot2"),
-        reply("bot2 is busy in \\[b\\]Gaming\\[/b\\]")
+        reply("\\[b\\]DJ\\[/b\\] is busy, !summon without a number brings a free bot")
     );
 }
 
@@ -345,7 +351,7 @@ async fn an_admin_of_one_bot_does_not_take_another_busy_bot() {
 
     assert_eq!(
         h.send_as(ReplyTo::Client(7), &admin_here, "!summon bot2"),
-        reply("bot2 is on its way")
+        reply("DJ Bot 2 is on its way")
     );
 
     assert!(matches!(
@@ -359,19 +365,19 @@ async fn an_admin_of_one_bot_does_not_take_another_busy_bot() {
     be_in(&h, 2, GAMING + 1);
     assert_eq!(
         h.send_as(ReplyTo::Client(7), &admin_here, "!summon bot2"),
-        reply("bot2 is busy in Room 6")
+        reply("DJ Bot 2 is busy, !summon without a number brings a free bot")
     );
 }
 
 #[tokio::test]
-async fn the_identities_are_shown_only_in_private_and_only_to_admins_of_the_fleet() {
+async fn the_details_are_shown_only_in_private_and_only_to_admins_of_the_fleet() {
     let mut h = Harness::new();
     let _me = join(&h, 1);
     be_in(&h, 1, HOME);
     let fleet_admin = author(7, Role::Admin, true);
     let mut admin_here = author(8, Role::Admin, false);
     admin_here.fleet_admin = false;
-    let plain = reply("bot1 DJ Bot 1: free in Lobby");
+    let plain = reply("1. DJ Bot 1: free");
 
     assert_eq!(
         h.send_as(ReplyTo::Channel, &fleet_admin, "!bot list"),
@@ -383,7 +389,7 @@ async fn the_identities_are_shown_only_in_private_and_only_to_admins_of_the_flee
     );
     assert_eq!(
         h.send_as(ReplyTo::Client(7), &fleet_admin, "!bot list"),
-        reply("bot1 DJ Bot 1: free in Lobby, UID uid1=")
+        reply("1. DJ Bot 1: free, in Lobby")
     );
 }
 
@@ -395,7 +401,7 @@ async fn a_wrong_summon_or_bot_on_the_server_chat_gets_its_usage() {
 
     assert_eq!(
         server(&mut h, "!summon bot0"),
-        [(ReplyTo::Client(7), "usage: !summon [botN]".to_owned())]
+        [(ReplyTo::Client(7), "usage: !summon [number]".to_owned())]
     );
     assert_eq!(
         server(&mut h, "!bot"),
@@ -410,7 +416,7 @@ async fn when_no_bot_is_free_the_one_that_joins_is_on_its_way() {
     let mut other = join(&h, 2);
     be_in(&h, 1, GAMING);
 
-    assert_eq!(h.send("!summon"), reply("bot2 is on its way"));
+    assert_eq!(h.send("!summon"), reply("bot 2 is on its way"));
 
     assert!(matches!(
         other.try_recv().unwrap(),

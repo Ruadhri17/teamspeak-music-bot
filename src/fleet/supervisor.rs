@@ -238,7 +238,8 @@ impl Supervisor {
         );
         slot.state = State::Parked(Instant::now() + RESTART_AFTER);
         slot.from_park = false;
-        self.roster.stopped(number, Status::Parked);
+        self.roster
+            .stopped(number, Status::Refused(format!("{err:#}")));
     }
 
     /// `number` stopped on its own or did not start, `what` says which: it starts again

@@ -149,7 +149,6 @@ const GAMING: u64 = 5;
 impl Starts {
     fn seen(&self, number: u8, channel: u64) {
         let seen = Seen {
-            uid: None,
             nickname: format!("DJ Bot {number}"),
             channel,
             channel_name: "Room".to_owned(),
@@ -773,7 +772,7 @@ async fn a_parked_bot_that_does_not_start_stays_parked_and_the_next_one_joins() 
     sleep(Duration::from_secs(1)).await;
 
     assert_eq!(starts.started(), vec![bot(1), bot(2), bot(3)]);
-    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(matches!(starts.status(2), Some(Status::Refused(_))));
     assert_eq!(starts.status(3), Some(Status::Running));
     sleep(Duration::from_secs(60)).await;
     assert_eq!(starts.starts_of(2), 1);
@@ -787,11 +786,11 @@ async fn a_parked_bot_the_server_refuses_is_tried_again_and_never_goes_down() {
 
     starts.seen(1, GAMING);
     sleep(Duration::from_secs(1)).await;
-    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(matches!(starts.status(2), Some(Status::Refused(_))));
     sleep(Duration::from_secs(10 * 60)).await;
 
     assert!(starts.starts_of(2) > 6, "{}", starts.starts_of(2));
-    assert_eq!(starts.status(2), Some(Status::Parked));
+    assert!(matches!(starts.status(2), Some(Status::Refused(_))));
     assert!(!starts.stopped(1));
     assert!(!fleet.task.is_finished());
 }

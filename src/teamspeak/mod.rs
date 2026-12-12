@@ -50,6 +50,7 @@ use request::WaitingSummons;
 
 use crate::{
     audio::{self, FRAME_DURATION, Frame, Output},
+    chat,
     config::{BotNumber, Config, Destination, GroupRef, PermissionsConfig, Volume},
     permissions::{self, Group},
     roster::{self, Roster, Seen},
@@ -747,14 +748,21 @@ impl Client {
     /// Two bots of the fleet in one channel would play over each other: the one that came
     /// later says so and goes home.
     fn leave_if_taken(&mut self) {
-        let Some(other) = roster::came_before(&self.roster.members(), self.number) else {
-            return;
+        let (other, name) = {
+            let members = self.roster.members();
+            let Some(other) = roster::came_before(&members, self.number) else {
+                return;
+            };
+            (
+                other,
+                chat::escape(&roster::name(&members, other)).into_owned(),
+            )
         };
         let channel = self.last_channel.map_or(0, |channel| channel.id);
         info!("{other} is in channel {channel} already, going home");
         self.execute(TeamspeakRequest::SendMessage {
             to: ReplyTo::Channel,
-            text: format!("{other} is already in this channel, I am going home"),
+            text: format!("{name} is already in this channel, I am going home"),
         });
         self.execute(TeamspeakRequest::Move(Destination::Home));
     }
@@ -973,7 +981,6 @@ fn seen(state: &data::Connection, home: ChannelId) -> Option<Seen> {
         .map(|channel| channel.name.clone())
         .unwrap_or_default();
     Some(Seen {
-        uid: bot.uid.as_deref().map(ToString::to_string),
         nickname: bot.name.clone(),
         channel: bot.channel.0,
         channel_name,
