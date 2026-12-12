@@ -1,4 +1,4 @@
-use std::{ops::RangeInclusive, path::Path, time::Duration};
+use std::{borrow::Cow, ops::RangeInclusive, path::Path, time::Duration};
 
 use crate::{
     audio::MAX_BUFFER,
@@ -77,7 +77,9 @@ pub fn validate(config: &Config) -> Result<(), ValidationError> {
 fn teamspeak(ts: &TeamspeakConfig) -> Result<(), ValidationError> {
     not_blank("teamspeak.address", &ts.address)?;
     not_blank("teamspeak.nickname", &ts.nickname)?;
-    nickname_len("teamspeak.nickname", &ts.nickname)?;
+    let nickname = id_only("teamspeak.nickname", &ts.nickname)?;
+    nickname_fits("teamspeak.nickname", &nickname)?;
+    id_only("teamspeak.description", &ts.description)?;
 
     not_empty_path("teamspeak.identity_file", &ts.identity_file)?;
 
@@ -132,10 +134,11 @@ fn events(events: &EventsConfig, max_volume: Volume) -> Result<(), ValidationErr
             song_start,
         )?;
     }
-    optional_text(
-        "events.on_disconnect.message",
-        events.on_disconnect.message.as_deref(),
-    )
+    if let Some(message) = &events.on_disconnect.message {
+        optional_text("events.on_disconnect.message", Some(message))?;
+        id_only("events.on_disconnect.message", message)?;
+    }
+    Ok(())
 }
 
 /// The full names of the fields of one event, errors need them `'static`.
@@ -218,16 +221,20 @@ fn event(
     if let Some(name) = &event.nickname {
         optional_text(fields.nickname, Some(name.as_str()))?;
         placeholders(fields.nickname, Some(name), song_start, true)?;
-        // With placeholders the length is known only when the event runs, the bot cuts it then.
-        if name.placeholders().next().is_none() {
-            nickname_len(fields.nickname, name.as_str())?;
+        // With other placeholders the length is known only when the event runs, the bot cuts
+        // it then. `{id}` is known now.
+        if name
+            .placeholders()
+            .all(|placeholder| placeholder == Placeholder::Id)
+        {
+            nickname_fits(fields.nickname, name)?;
         }
     }
     Ok(())
 }
 
-/// `{song}`, `{artist}`, `{track}` and `{source}` need the song of `on_song_start`,
-/// `{default}` needs a field with a value in `[teamspeak]`.
+/// `{id}` fits every text. `{song}`, `{artist}`, `{track}` and `{source}` need the song of
+/// `on_song_start`, `{default}` needs a field of an event with a value in `[teamspeak]`.
 fn placeholders(
     field: &'static str,
     text: Option<&Template>,
@@ -239,7 +246,8 @@ fn placeholders(
             Placeholder::Song | Placeholder::Artist | Placeholder::Track | Placeholder::Source => {
                 (song, "in on_song_start")
             }
-            Placeholder::Default => (default, "in description and nickname"),
+            Placeholder::Default => (default, "in the description and nickname of an event"),
+            Placeholder::Id => continue,
         };
         ensure(allowed, field, || {
             format!("{{{}}} works only {only}", placeholder.name())
@@ -248,15 +256,45 @@ fn placeholders(
     Ok(())
 }
 
-fn nickname_len(field: &'static str, nickname: &str) -> Result<(), ValidationError> {
-    let len = nickname.chars().count();
-    ensure(NICKNAME_LEN.contains(&len), field, || {
-        format!(
-            "must be {} to {} characters long (has {len})",
-            NICKNAME_LEN.start(),
-            NICKNAME_LEN.end()
-        )
-    })
+/// `text`, a text of `[teamspeak]` or the disconnect message, as a template. These are
+/// filled in when the config is read, so they may hold only `{id}`.
+fn id_only(field: &'static str, text: &str) -> Result<Template, ValidationError> {
+    let template = text.parse::<Template>().map_err(|err| ValidationError {
+        field,
+        reason: format!(
+            "unknown placeholder {{{}}}, here only {{id}} works, write {{{{ and }}}} for a \
+             brace of the text",
+            err.name()
+        ),
+    })?;
+    placeholders(field, Some(&template), false, false)?;
+    Ok(template)
+}
+
+/// `nickname`, which holds no placeholder but `{id}`, fits the limit for every bot: `{id}`
+/// with the fewest and with the most digits a bot number has.
+fn nickname_fits(field: &'static str, nickname: &Template) -> Result<(), ValidationError> {
+    let has_id = nickname.placeholders().next().is_some();
+    for id in [1, MAX_BOTS] {
+        let id = id.to_string();
+        let len = nickname
+            .render(|_| Cow::Borrowed(id.as_str()))
+            .chars()
+            .count();
+        ensure(NICKNAME_LEN.contains(&len), field, || {
+            let counted = if has_id {
+                format!(" with {{id}} as {id}")
+            } else {
+                String::new()
+            };
+            format!(
+                "must be {} to {} characters long (has {len}{counted})",
+                NICKNAME_LEN.start(),
+                NICKNAME_LEN.end()
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn positive(field: &'static str, duration: Duration) -> Result<(), ValidationError> {

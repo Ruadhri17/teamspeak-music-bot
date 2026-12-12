@@ -226,6 +226,7 @@ impl Bot {
         text.render(|placeholder| {
             let value = match placeholder {
                 Placeholder::Default => return Cow::Borrowed(default),
+                Placeholder::Id => return Cow::Owned(self.number.get().to_string()),
                 Placeholder::Song => track.map_or(Cow::Borrowed(""), TrackRef::display_name),
                 Placeholder::Artist => Cow::Borrowed(
                     track

@@ -182,6 +182,35 @@ fn file(h: &Harness) -> String {
 }
 
 #[tokio::test]
+async fn a_set_nickname_with_id_runs_with_the_number_and_is_saved_as_written() {
+    let mut h = Harness::new();
+
+    assert_eq!(
+        set(&mut h, "teamspeak.nickname Music{id} {{live}}").await,
+        "teamspeak.nickname set, applied: teamspeak.nickname"
+    );
+    assert_eq!(running(&h).teamspeak.nickname, "Music1 {live}");
+    assert!(
+        file(&h).contains("nickname = \"Music{id} {{live}}\""),
+        "{}",
+        file(&h)
+    );
+    assert_eq!(
+        admin(&mut h, "!config get teamspeak.nickname"),
+        reply("teamspeak.nickname = \"Music1 {live}\"")
+    );
+    assert_eq!(
+        set(&mut h, "teamspeak.nickname Music{id} {{live}}").await,
+        "teamspeak.nickname set, nothing changed"
+    );
+    set(&mut h, "events.on_connect.message bot {id}").await;
+    assert_eq!(
+        admin(&mut h, "!config get events.on_connect.message"),
+        reply("events.on_connect.message = \"bot {id}\"")
+    );
+}
+
+#[tokio::test]
 async fn a_set_of_a_key_the_bot_does_not_use_yet_says_so() {
     let mut h = Harness::new();
     assert_eq!(

@@ -1,7 +1,7 @@
 //! The file of one bot, `bots/botN.toml` next to the config. The keys of `Scope::Bot` it
 //! sets override `config.toml` for that bot.
 
-use std::{fmt, num::NonZeroU8, str::FromStr};
+use std::{borrow::Cow, fmt, num::NonZeroU8, str::FromStr};
 
 use toml::{Table, Value};
 
@@ -10,6 +10,7 @@ use super::{
     keys::{self, Scope},
     validate::NICKNAME_LEN,
 };
+use crate::template::{Placeholder, Template};
 
 /// The folder of the files of the bots, next to the config.
 pub const BOTS_DIR: &str = "bots";
@@ -29,6 +30,37 @@ impl BotNumber {
     /// The name of its file, `botN.toml`.
     pub fn file_name(self) -> String {
         format!("{self}.toml")
+    }
+
+    /// Its number, `2` for `bot2`, the value of `{id}`.
+    pub fn get(self) -> u8 {
+        self.0.get()
+    }
+}
+
+/// The texts of `config` that may hold only `{id}` filled in for `bot`: the nickname and
+/// description of `[teamspeak]` and the disconnect message. A bot after the first without a
+/// nickname of its own and without `{id}` in it gets the nickname with its number, see
+/// `numbered`. `config` is validated, so every text parses and holds no other placeholder.
+pub fn fill_texts(config: &mut Config, bot: BotNumber, own_nickname: bool) {
+    let id = bot.get().to_string();
+    let parse = |text: &str| -> Template { text.parse().expect("the config is validated") };
+    let fill = |text: &str| {
+        parse(text).render(|placeholder| match placeholder {
+            Placeholder::Id => Cow::Borrowed(id.as_str()),
+            other => unreachable!("validation allows only {{id}} here, not {other:?}"),
+        })
+    };
+    let has_id = parse(&config.teamspeak.nickname)
+        .placeholders()
+        .any(|placeholder| placeholder == Placeholder::Id);
+    config.teamspeak.nickname = fill(&config.teamspeak.nickname);
+    if bot != BotNumber::FIRST && !own_nickname && !has_id {
+        config.teamspeak.nickname = numbered(&config.teamspeak.nickname, bot);
+    }
+    config.teamspeak.description = fill(&config.teamspeak.description);
+    if let Some(message) = &mut config.events.on_disconnect.message {
+        *message = fill(message);
     }
 }
 

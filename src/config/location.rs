@@ -318,8 +318,9 @@ impl ConfigLocation {
     /// over it. Checked like `parse`, first `base` alone, so an error names the file that
     /// has it.
     ///
-    /// A bot after the first without a nickname of its own gets the one of the config file
-    /// with its number, see `bots::numbered`.
+    /// The texts with `{id}` are filled in for the bot, and a bot after the first without a
+    /// nickname of its own gets the one of the config file with its number, see
+    /// `bots::fill_texts`.
     fn parse_layers(&self, base: &str, own: Option<&str>) -> ConfigResult<Config> {
         let shared = self.parse(base)?;
         let Some(bot) = self.bot else {
@@ -333,9 +334,7 @@ impl ConfigLocation {
             }
             None => (shared, false),
         };
-        if bot != BotNumber::FIRST && !own_nickname {
-            config.teamspeak.nickname = bots::numbered(&config.teamspeak.nickname, bot);
-        }
+        bots::fill_texts(&mut config, bot, own_nickname);
         Ok(config)
     }
 

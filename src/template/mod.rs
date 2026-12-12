@@ -1,9 +1,11 @@
-//! Placeholders in the texts of events (`message`, `description`, `nickname`), parsed when the
-//! config is read.
+//! Placeholders in the texts the bot shows on the server: the nickname and description of
+//! `[teamspeak]`, the disconnect message and the texts of events (`message`, `description`,
+//! `nickname`), parsed when the config is read.
 //!
 //! `{name}` made of lowercase letters and `_` is a placeholder, an unknown name is an error, so
-//! a typo stops the bot at start like an unknown key. Other braces are plain text. Which
-//! placeholder fits which event and field is checked by the config validation.
+//! a typo stops the bot at start like an unknown key. `{{` and `}}` are one brace of the text,
+//! so `{{id}}` stays `{id}`. Other braces are plain text. Which placeholder fits which field is
+//! checked by the config validation.
 
 #[cfg(test)]
 mod tests;
@@ -25,15 +27,18 @@ pub enum Placeholder {
     Source,
     /// The value of the same field in `[teamspeak]` (`nickname` or `description`).
     Default,
+    /// The number of the bot in the fleet, `2` for `bot2`.
+    Id,
 }
 
 impl Placeholder {
-    const ALL: [Placeholder; 5] = [
+    const ALL: [Placeholder; 6] = [
         Placeholder::Song,
         Placeholder::Artist,
         Placeholder::Track,
         Placeholder::Source,
         Placeholder::Default,
+        Placeholder::Id,
     ];
 
     /// The name between the braces.
@@ -44,6 +49,7 @@ impl Placeholder {
             Placeholder::Track => "track",
             Placeholder::Source => "source",
             Placeholder::Default => "default",
+            Placeholder::Id => "id",
         }
     }
 }
@@ -65,9 +71,16 @@ pub struct Template {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "unknown placeholder {{{0}}}, the known ones are {{song}}, {{artist}}, {{track}}, \
-     {{source}} and {{default}}"
+     {{source}}, {{default}} and {{id}}, write {{{{ and }}}} for a brace of the text"
 )]
 pub struct UnknownPlaceholder(String);
+
+impl UnknownPlaceholder {
+    /// The name between the braces.
+    pub fn name(&self) -> &str {
+        &self.0
+    }
+}
 
 impl Template {
     /// The text as written in the config.
@@ -103,9 +116,19 @@ impl FromStr for Template {
         let mut parts = Vec::new();
         let mut literal = String::new();
         let mut rest = text;
-        while let Some(open) = rest.find('{') {
-            literal.push_str(&rest[..open]);
-            let after = &rest[open + 1..];
+        while let Some(at) = rest.find(['{', '}']) {
+            literal.push_str(&rest[..at]);
+            let (brace, after) = rest[at..].split_at(1);
+            if let Some(after) = after.strip_prefix(brace) {
+                literal.push_str(brace);
+                rest = after;
+                continue;
+            }
+            if brace == "}" {
+                literal.push('}');
+                rest = after;
+                continue;
+            }
             let len = after
                 .bytes()
                 .take_while(|byte| byte.is_ascii_lowercase() || *byte == b'_')
