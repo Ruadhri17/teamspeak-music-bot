@@ -1,10 +1,13 @@
-# Local TeamSpeak 3 server for testing the bot (development only), and the bot itself.
+# Local TeamSpeak 3 and 6 servers for testing the bot (development only), and the bot
+# itself.
 #
 #   docker compose -f dev/docker-compose.yml up -d
 #   docker compose -f dev/docker-compose.yml logs ts3   # admin token on first start
+#   docker compose -f dev/docker-compose.yml --profile ts6 up -d ts6   # also TeamSpeak 6
 #   docker compose -f dev/docker-compose.yml --profile '*' down      # stop (data stays in the volume)
 #   docker compose -f dev/docker-compose.yml --profile '*' down -v   # stop and delete server data
 #
+# The TeamSpeak 6 server starts only with its profile: `just ts6-up`.
 # The bot starts only with its profile: `just bot-up`, or `just bench` (dev/bench.py).
 # The test container starts only with its own: `just test-container [ref]`. Without
 # `--profile '*'`, `down` would leave them running.
@@ -34,6 +37,34 @@ services:
     networks:
       default:
         aliases: [teamspeak.test]
+
+  # TeamSpeak 6 (beta) next to ts3, for checking the bot on both. Its own ports, set in
+  # the server and not only mapped: the server tells a client the file transfer port,
+  # and 30033 on the host is ts3. The beta comes with a 32 slot license that TeamSpeak
+  # renews every two months, an old image may stop with an expired one.
+  ts6:
+    image: teamspeaksystems/teamspeak6-server:6.0.0-beta15
+    container_name: tsmusic-dev-ts6
+    profiles: [ts6]
+    restart: unless-stopped
+    environment:
+      TSSERVER_LICENSE_ACCEPTED: accept
+      TSSERVER_DEFAULT_PORT: "9988"
+      TSSERVER_FILE_TRANSFER_PORT: "30034"
+      # ServerQuery over SSH, as serveradmin with this password, guests off.
+      TSSERVER_QUERY_SSH_ENABLED: "1"
+      TSSERVER_QUERY_ADMIN_PASSWORD: dev-only-password
+      TSSERVER_QUERY_SSH_ALLOW_GUEST: "0"
+      TSSERVER_QUERY_HTTP_ALLOW_GUEST: "0"
+    ports:
+      - "127.0.0.1:9988:9988/udp"   # voice (client and bot)
+      - "127.0.0.1:10022:10022"     # ServerQuery (SSH)
+      - "127.0.0.1:30034:30034"     # file transfer
+    volumes:
+      - ts6-data:/var/tsserver
+    networks:
+      default:
+        aliases: [teamspeak6.test]
 
   # Connects to ts3 inside the compose network, with dev/bot/config.toml.
   bot:
@@ -71,4 +102,5 @@ services:
 
 volumes:
   ts3-data:
+  ts6-data:
   bot-state:
