@@ -1,4 +1,8 @@
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, VecDeque},
+    net::SocketAddr,
+    time::Duration,
+};
 
 use futures::StreamExt;
 use tokio::{
@@ -9,16 +13,36 @@ use tokio::{
 use tsclientlib::{
     Connection, Identity, InMessage, MessageTarget, OutCommandExt, StreamItem, events::Event,
 };
+use tsproto_packets::packets::AudioData;
 
 use crate::{Bot, REPLY_TIMEOUT, START_TIMEOUT};
+
+/// About a fifth of a second of sound, TeamSpeak sends a packet every 20 ms.
+const VOICE_PACKETS: u64 = 10;
+
+/// How long without a voice packet counts as silence. A packet comes every 20 ms while the
+/// bot plays, so this is long enough for one lost on the way and short for a test.
+const SILENCE: Duration = Duration::from_secs(1);
+
+/// How long the bot must stay quiet after its `pong` in `nothing_more_from`. Long enough
+/// for a reply to `!play` of a local file, which comes from a lookup in the background.
+const QUIET: Duration = Duration::from_millis(500);
+
+/// Where a chat message was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Chat {
+    Channel,
+    /// To the listener alone.
+    Private,
+    Server,
+}
 
 /// A chat message the listener got from someone else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
     /// The nickname of the one who wrote it.
     pub from: String,
-    /// Written to the listener alone, not to the channel.
-    pub private: bool,
+    pub chat: Chat,
     pub text: String,
 }
 
@@ -31,12 +55,21 @@ pub struct Listener {
     name: String,
     requests: mpsc::UnboundedSender<Request>,
     heard: mpsc::UnboundedReceiver<Heard>,
+    /// Messages taken from `heard` while waiting for someone else, the oldest first.
+    unread: VecDeque<Heard>,
     seen: watch::Receiver<Seen>,
     task: JoinHandle<()>,
 }
 
-enum Request {
-    SayInChannel(String),
+struct Request {
+    to: To,
+    text: String,
+}
+
+enum To {
+    Channel,
+    /// A private message to the client with this nickname.
+    Client(String),
 }
 
 /// The server as the listener sees it.
@@ -47,12 +80,45 @@ struct Seen {
     own_channel: Option<u64>,
     /// Nickname and channel of every client, the listener too.
     clients: HashMap<u16, (String, u64)>,
+    /// How many voice packets each client sent the listener.
+    voice: HashMap<u16, u64>,
+}
+
+impl Seen {
+    fn client_id(&self, nickname: &str) -> Option<u16> {
+        self.clients
+            .iter()
+            .find(|(_, (name, _))| name == nickname)
+            .map(|(id, _)| *id)
+    }
+
+    fn channel_of(&self, nickname: &str) -> Option<u64> {
+        self.client_id(nickname).map(|id| self.clients[&id].1)
+    }
+
+    fn voice_of(&self, nickname: &str) -> u64 {
+        self.client_id(nickname)
+            .and_then(|id| self.voice.get(&id))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// The nicknames the listener sees, for a failure message.
+    fn nicknames(&self) -> Vec<&str> {
+        let mut nicknames: Vec<_> = self
+            .clients
+            .values()
+            .map(|(name, _)| name.as_str())
+            .collect();
+        nicknames.sort_unstable();
+        nicknames
+    }
 }
 
 impl Listener {
     /// Connects as `name` with a new identity and waits until the server let it in.
-    pub(crate) async fn connect(address: &str, name: &str) -> Self {
-        let connection = Connection::build(address.to_owned())
+    pub(crate) async fn connect(address: SocketAddr, name: &str) -> Self {
+        let connection = Connection::build(address)
             .name(name.to_owned())
             .identity(Identity::create())
             .connect()
@@ -71,6 +137,7 @@ impl Listener {
             name: name.to_owned(),
             requests,
             heard,
+            unread: VecDeque::new(),
             seen,
             task,
         };
@@ -82,51 +149,138 @@ impl Listener {
     pub async fn wait_for(&mut self, bot: &Bot) {
         let nickname = bot.nickname();
         self.wait_until(&format!("{nickname} in its channel"), |seen| {
-            seen.own_channel.is_some_and(|own| {
-                seen.clients
-                    .values()
-                    .any(|(name, channel)| name == nickname && *channel == own)
-            })
+            seen.own_channel.is_some() && seen.channel_of(nickname) == seen.own_channel
         })
         .await;
     }
 
     /// Writes `text` in the listener's channel.
     pub fn say(&self, text: &str) {
-        self.requests
-            .send(Request::SayInChannel(text.to_owned()))
-            .unwrap_or_else(|_| panic!("{} lost its connection", self.name));
+        self.request(To::Channel, text);
+    }
+
+    /// Writes `text` to `bot` in a private message.
+    pub fn say_to(&self, bot: &Bot, text: &str) {
+        self.request(To::Client(bot.nickname().to_owned()), text);
     }
 
     /// The next message from `bot`, which has `REPLY_TIMEOUT` to answer. Messages from
-    /// others are skipped.
+    /// others are kept for their own `reply_from`.
     pub async fn reply_from(&mut self, bot: &Bot) -> Heard {
+        let nickname = bot.nickname();
+        match self.next_from(nickname, REPLY_TIMEOUT).await {
+            Some(heard) => heard,
+            None => panic!(
+                "{} got no answer from {nickname} in {} s, it heard from others: {:?}, \
+                 it sees: {:?}",
+                self.name,
+                REPLY_TIMEOUT.as_secs(),
+                self.unread,
+                self.seen.borrow().nicknames()
+            ),
+        }
+    }
+
+    /// Asks `bot` `!ping` in private, its next message must be the answer. The bot handles
+    /// what comes from the server in order, so after the answer it has caught up with
+    /// everything the listener saw before asking, e.g. a bot that just joined.
+    pub async fn answers_ping(&mut self, bot: &Bot) {
+        self.say_to(bot, "!ping");
+        let heard = self.reply_from(bot).await;
+        assert_eq!(
+            (heard.chat, heard.text.as_str()),
+            (Chat::Private, "pong"),
+            "{} said something before answering !ping",
+            bot.nickname()
+        );
+    }
+
+    /// Checks that `bot` said nothing more since the last of its messages the test took:
+    /// `answers_ping`, then nothing for `QUIET`. The quiet part is for the replies the bot
+    /// sends from work in the background, like the lookup of `!play`, which may come after
+    /// the answer.
+    pub async fn nothing_more_from(&mut self, bot: &Bot) {
+        self.answers_ping(bot).await;
+        if let Some(heard) = self.next_from(bot.nickname(), QUIET).await {
+            panic!("{} said something more: {heard:?}", bot.nickname());
+        }
+    }
+
+    /// Waits until the listener hears `bot` play: a few voice packets more than so far.
+    pub async fn wait_for_voice_from(&mut self, bot: &Bot) {
+        let nickname = bot.nickname();
+        let enough = self.seen.borrow().voice_of(nickname) + VOICE_PACKETS;
+        self.wait_until(&format!("{nickname} play"), |seen| {
+            seen.voice_of(nickname) >= enough
+        })
+        .await;
+    }
+
+    /// Waits until `bot` has sent no voice for `SILENCE`, giving up after `REPLY_TIMEOUT`.
+    pub async fn wait_for_silence_from(&mut self, bot: &Bot) {
+        let nickname = bot.nickname();
         let deadline = time::Instant::now() + REPLY_TIMEOUT;
         loop {
+            let before = self.seen.borrow().voice_of(nickname);
+            time::sleep(SILENCE).await;
+            if self.seen.borrow().voice_of(nickname) == before {
+                return;
+            }
+            assert!(
+                time::Instant::now() < deadline,
+                "{} still hears {nickname} after {} s",
+                self.name,
+                REPLY_TIMEOUT.as_secs()
+            );
+        }
+    }
+
+    /// The next message from `nickname` within `wait`, an earlier one kept in `unread`
+    /// first. Messages from others go to `unread`.
+    async fn next_from(&mut self, nickname: &str, wait: Duration) -> Option<Heard> {
+        if let Some(at) = self.unread.iter().position(|heard| heard.from == nickname) {
+            return self.unread.remove(at);
+        }
+        let deadline = time::Instant::now() + wait;
+        loop {
             match time::timeout_at(deadline, self.heard.recv()).await {
-                Ok(Some(heard)) if heard.from == bot.nickname() => return heard,
-                Ok(Some(_)) => {}
-                Ok(None) => panic!("{} lost its connection", self.name),
-                Err(_) => panic!(
-                    "{} got no answer from {} in {} s",
-                    self.name,
-                    bot.nickname(),
-                    REPLY_TIMEOUT.as_secs()
-                ),
+                Ok(Some(heard)) if heard.from == nickname => return Some(heard),
+                Ok(Some(heard)) => self.unread.push_back(heard),
+                Ok(None) => panic!("{}", self.stopped()),
+                Err(_) => return None,
             }
         }
     }
 
+    fn request(&self, to: To, text: &str) {
+        let text = text.to_owned();
+        self.requests
+            .send(Request { to, text })
+            .unwrap_or_else(|_| panic!("{}", self.stopped()));
+    }
+
     async fn wait_until(&mut self, what: &str, done: impl FnMut(&Seen) -> bool) {
-        match time::timeout(START_TIMEOUT, self.seen.wait_for(done)).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(_)) => panic!("{} lost its connection waiting for {what}", self.name),
+        // Only whether it ended, the borrow of `seen` ends with it.
+        let ended = time::timeout(START_TIMEOUT, self.seen.wait_for(done))
+            .await
+            .map(|waited| waited.is_ok());
+        match ended {
+            Ok(true) => {}
+            Ok(false) => panic!("{}, waiting for {what}", self.stopped()),
             Err(_) => panic!(
-                "{} did not see {what} in {} s",
+                "{} did not see {what} in {} s, it sees: {:?}",
                 self.name,
-                START_TIMEOUT.as_secs()
+                START_TIMEOUT.as_secs(),
+                self.seen.borrow().nicknames()
             ),
         }
+    }
+
+    fn stopped(&self) -> String {
+        format!(
+            "the connection of {} ended, the lines of [{}] above say why",
+            self.name, self.name
+        )
     }
 }
 
@@ -150,47 +304,80 @@ async fn run(
             // The `async` block keeps the temporary stream alive while `next()` waits.
             item = async { connection.events().next().await } => match item {
                 Some(Ok(StreamItem::BookEvents(events))) => {
-                    pass_on_messages(&connection, &events, &heard);
-                    publish(&connection, &seen);
+                    pass_on_messages(&name, &connection, &events, &heard);
+                    publish(&name, &connection, &seen);
                 }
                 Some(Ok(StreamItem::MessageEvent(InMessage::ChannelListFinished(_)))) => {
                     seen.send_modify(|seen| seen.ready = true);
-                    publish(&connection, &seen);
+                    publish(&name, &connection, &seen);
+                }
+                Some(Ok(StreamItem::Audio(packet))) => {
+                    if let AudioData::S2C { from, .. } | AudioData::S2CWhisper { from, .. } =
+                        packet.data().data()
+                    {
+                        let from = *from;
+                        seen.send_modify(|seen| *seen.voice.entry(from).or_default() += 1);
+                    }
+                }
+                Some(Ok(StreamItem::MessageResult(_, Err(err)))) => {
+                    println!("[{name}] the server refused a message: {err}");
+                }
+                // tsclientlib connects again on its own, what was said meanwhile is lost.
+                Some(Ok(StreamItem::DisconnectedTemporarily(reason))) => {
+                    println!("[{name}] disconnected, connecting again: {reason:?}");
                 }
                 Some(Ok(_)) => {}
                 Some(Err(err)) => {
                     println!("[{name}] connection failed: {err}");
                     return;
                 }
-                None => return,
-            },
-            request = requests.recv() => match request {
-                Some(Request::SayInChannel(text)) => {
-                    let command = match connection.get_state() {
-                        Ok(state) => state.send_message(MessageTarget::Channel, &text),
-                        Err(err) => {
-                            println!("[{name}] cannot write: {err}");
-                            return;
-                        }
-                    };
-                    if let Err(err) = command.send(&mut connection) {
-                        println!("[{name}] cannot write: {err}");
-                        return;
-                    }
+                None => {
+                    println!("[{name}] the connection ended");
+                    return;
                 }
-                None => return,
             },
+            request = requests.recv() => {
+                let Some(request) = request else { return };
+                if let Err(err) = send(&mut connection, request) {
+                    println!("[{name}] cannot write: {err}");
+                }
+            }
         }
     }
 }
 
+fn send(connection: &mut Connection, Request { to, text }: Request) -> Result<(), String> {
+    let state = connection.get_state().map_err(|err| err.to_string())?;
+    let target = match to {
+        To::Channel => MessageTarget::Channel,
+        To::Client(nickname) => state
+            .clients
+            .values()
+            .find(|client| client.name == nickname)
+            .map(|client| MessageTarget::Client(client.id))
+            .ok_or_else(|| format!("{nickname} is not on the server"))?,
+    };
+    // The command owns its text, so `state` is no longer borrowed when it is sent.
+    let command = state.send_message(target, &text);
+    // The answer comes as a `MessageResult` event, `run` prints a refusal.
+    command
+        .send_with_result(connection)
+        .map(|_| ())
+        .map_err(|err| err.to_string())
+}
+
 fn pass_on_messages(
+    name: &str,
     connection: &Connection,
     events: &[Event],
     heard: &mpsc::UnboundedSender<Heard>,
 ) {
-    let Ok(state) = connection.get_state() else {
-        return;
+    let state = match connection.get_state() {
+        Ok(state) => state,
+        Err(err) => {
+            println!("[{name}] messages lost, no connection state: {err}");
+            return;
+        }
     };
     for event in events {
         if let Event::Message {
@@ -200,19 +387,28 @@ fn pass_on_messages(
         } = event
             && invoker.id != state.own_client
         {
+            let chat = match target {
+                MessageTarget::Channel => Chat::Channel,
+                MessageTarget::Server => Chat::Server,
+                MessageTarget::Client(_) | MessageTarget::Poke(_) => Chat::Private,
+            };
             // Nobody waits for it once the test is over.
             let _ = heard.send(Heard {
                 from: invoker.name.clone(),
-                private: !matches!(target, MessageTarget::Channel),
+                chat,
                 text: message.clone(),
             });
         }
     }
 }
 
-fn publish(connection: &Connection, seen: &watch::Sender<Seen>) {
-    let Ok(state) = connection.get_state() else {
-        return;
+fn publish(name: &str, connection: &Connection, seen: &watch::Sender<Seen>) {
+    let state = match connection.get_state() {
+        Ok(state) => state,
+        Err(err) => {
+            println!("[{name}] no connection state: {err}");
+            return;
+        }
     };
     let clients = state
         .clients

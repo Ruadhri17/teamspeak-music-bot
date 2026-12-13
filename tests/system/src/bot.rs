@@ -1,50 +1,82 @@
-use std::net::IpAddr;
+use std::{env, net::IpAddr};
 
-use testcontainers::{ContainerAsync, GenericImage, ImageExt, runners::AsyncRunner};
+use testcontainers::{ContainerAsync, GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
 use crate::{START_TIMEOUT, logs::Prefixed, server::VOICE_PORT};
 
-/// The image `just system-test` builds from the bot of the working tree.
-const IMAGE: &str = "tsmusic-test-bot";
+/// The bot image of this run, `name:tag`. `just system-test` builds it from the bot of the
+/// working tree with a tag of its own, so runs from other trees at the same time do not
+/// swap the bot under each other.
+const IMAGE_VARIABLE: &str = "TSMUSIC_TEST_IMAGE";
 
-/// The bot in a container of its own, connected to the server of its stack. The container
-/// goes away with it.
+/// The folder of local songs in the image, see tests/images/bot.Dockerfile.
+const MUSIC_DIR: &str = "/bot/music";
+
+/// A bot the test talks to, known by its nickname. The container it runs in belongs to the
+/// stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bot {
     nickname: String,
-    _container: ContainerAsync<GenericImage>,
 }
 
 impl Bot {
-    /// Starts the bot. It is on the server once a listener sees it, see
-    /// `Listener::wait_for`.
-    pub(crate) async fn start(run: &str, server: IpAddr, nickname: &str) -> Self {
-        // A fresh server does not let guests set their description.
-        let config = format!(
-            "[teamspeak]\n\
-             address = \"{server}:{VOICE_PORT}\"\n\
-             nickname = \"{nickname}\"\n\
-             description = \"\"\n\
-             \n\
-             [paths]\n\
-             state_dir = \"/bot/state\"\n"
-        );
-        let container = GenericImage::new(IMAGE, "latest")
-            .with_copy_to("/bot/config.toml", config.into_bytes())
-            .with_container_name(format!("tsmusic-test-{run}-bot"))
-            .with_log_consumer(Prefixed("bot".to_owned()))
-            .with_startup_timeout(START_TIMEOUT)
-            .start()
-            .await
-            .unwrap_or_else(|err| {
-                panic!("the bot did not start, `just system-test` builds its image: {err}")
-            });
-        Self {
-            nickname: nickname.to_owned(),
-            _container: container,
-        }
-    }
-
     pub fn nickname(&self) -> &str {
         &self.nickname
     }
+}
+
+/// Starts one bot service with `N` bots, all on the server at once, in a container called
+/// after `run` and `label`, which also marks its logs. Returns once the first bot found its
+/// home channel on the server. The first bot is called `nickname`, the others get their
+/// number after it, as the bot names them.
+pub(crate) async fn start<const N: usize>(
+    run: &str,
+    label: &str,
+    server_ip: IpAddr,
+    nickname: &str,
+) -> (ContainerAsync<GenericImage>, [Bot; N]) {
+    let image = env::var(IMAGE_VARIABLE).unwrap_or_else(|_| {
+        panic!("{IMAGE_VARIABLE} is not set, run the system tests with `just system-test`")
+    });
+    let (name, tag) = image
+        .rsplit_once(':')
+        .unwrap_or_else(|| panic!("{IMAGE_VARIABLE} is not name:tag but {image}"));
+    // The description is empty as a fresh server does not let guests set it.
+    let config = format!(
+        "[teamspeak]\n\
+         address = \"{server_ip}:{VOICE_PORT}\"\n\
+         nickname = \"{nickname}\"\n\
+         description = \"\"\n\
+         \n\
+         [paths]\n\
+         state_dir = \"/bot/state\"\n\
+         \n\
+         [sources]\n\
+         default = \"local\"\n\
+         \n\
+         [sources.local]\n\
+         music_dir = \"{MUSIC_DIR}\"\n\
+         \n\
+         [fleet]\n\
+         bots = {N}\n\
+         ready = {N}\n"
+    );
+    let container = GenericImage::new(name, tag)
+        // A bot that cannot start or reach the server fails here with its log, not later
+        // as a bot nobody sees.
+        .with_wait_for(WaitFor::message_on_either_std("home channel:"))
+        .with_copy_to("/bot/config.toml", config.into_bytes())
+        .with_container_name(format!("tsmusic-test-{run}-{label}"))
+        .with_log_consumer(Prefixed(label.to_owned()))
+        .with_startup_timeout(START_TIMEOUT)
+        .start()
+        .await
+        .unwrap_or_else(|err| panic!("the bot {label} did not start: {err}"));
+    let bots = std::array::from_fn(|index| Bot {
+        nickname: match index {
+            0 => nickname.to_owned(),
+            _ => format!("{nickname} {}", index + 1),
+        },
+    });
+    (container, bots)
 }

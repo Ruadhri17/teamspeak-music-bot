@@ -9,10 +9,12 @@ publish = false
 [dependencies]
 futures = "0.3.34"
 # No TLS to Docker, the tests use the local socket. `watchdog` removes the containers
-# when a run is stopped with Ctrl+C.
+# started so far when a run is stopped with Ctrl+C, `just system-test` removes the rest
+# on its next start.
 testcontainers = { version = "0.29.2", default-features = false, features = ["watchdog"] }
 tokio = { version = "1.54.1", features = ["full"] }
 tsclientlib = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", version = "0.2.0" }
+tsproto-packets = { git = "https://github.com/ReSpeak/tsclientlib", rev = "ee3bc6f45a7137db7793ba5593a321df400d53e5", version = "0.1.0" }
 
 [dev-dependencies]
 rstest = { version = "0.29.1", default-features = false }
