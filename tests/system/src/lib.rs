@@ -11,6 +11,7 @@
 //! answer from the bot, after a line `the server refused a message: ClientIsFlooding`.
 
 mod bot;
+mod ear;
 mod listener;
 mod logs;
 mod server;

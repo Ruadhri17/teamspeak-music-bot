@@ -15,10 +15,10 @@ use tsclientlib::{
 };
 use tsproto_packets::packets::AudioData;
 
-use crate::{Bot, REPLY_TIMEOUT, START_TIMEOUT};
-
-/// About a fifth of a second of sound, TeamSpeak sends a packet every 20 ms.
-const VOICE_PACKETS: u64 = 10;
+use crate::{
+    Bot, REPLY_TIMEOUT, START_TIMEOUT,
+    ear::{Ear, is_tone},
+};
 
 /// How long without a voice packet counts as silence. A packet comes every 20 ms while the
 /// bot plays, so this is long enough for one lost on the way and short for a test.
@@ -82,6 +82,17 @@ struct Seen {
     clients: HashMap<u16, (String, u64)>,
     /// How many voice packets each client sent the listener.
     voice: HashMap<u16, u64>,
+    /// The last pitch heard from each client, see `Ear`.
+    pitch: HashMap<u16, Pitch>,
+    /// How many voice packets of each client did not decode.
+    undecodable: HashMap<u16, u64>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Pitch {
+    hz: f32,
+    /// How many windows of sound were heard, so a wait takes only a new one.
+    windows: u64,
 }
 
 impl Seen {
@@ -103,15 +114,35 @@ impl Seen {
             .unwrap_or(0)
     }
 
-    /// The nicknames the listener sees, for a failure message.
-    fn nicknames(&self) -> Vec<&str> {
-        let mut nicknames: Vec<_> = self
+    fn pitch_of(&self, nickname: &str) -> Option<Pitch> {
+        self.client_id(nickname)
+            .and_then(|id| self.pitch.get(&id))
+            .copied()
+    }
+
+    /// The clients the listener sees, with the last pitch it heard and the packets that
+    /// did not decode, for a failure message.
+    fn summary(&self) -> Vec<String> {
+        let mut clients: Vec<_> = self
             .clients
-            .values()
-            .map(|(name, _)| name.as_str())
+            .iter()
+            .map(|(id, (name, _))| {
+                let mut notes = Vec::new();
+                if let Some(pitch) = self.pitch.get(id) {
+                    notes.push(format!("last heard {:.0} Hz", pitch.hz));
+                }
+                if let Some(count) = self.undecodable.get(id) {
+                    notes.push(format!("{count} packets did not decode"));
+                }
+                if notes.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name} ({})", notes.join(", "))
+                }
+            })
             .collect();
-        nicknames.sort_unstable();
-        nicknames
+        clients.sort_unstable();
+        clients
     }
 }
 
@@ -176,7 +207,7 @@ impl Listener {
                 self.name,
                 REPLY_TIMEOUT.as_secs(),
                 self.unread,
-                self.seen.borrow().nicknames()
+                self.seen.borrow().summary()
             ),
         }
     }
@@ -206,12 +237,25 @@ impl Listener {
         }
     }
 
-    /// Waits until the listener hears `bot` play: a few voice packets more than so far.
-    pub async fn wait_for_voice_from(&mut self, bot: &Bot) {
+    /// How many voice packets the listener got from `bot` so far, 50 for every second of
+    /// sound and one at the end of it.
+    pub fn voice_from(&self, bot: &Bot) -> u64 {
+        self.seen.borrow().voice_of(bot.nickname())
+    }
+
+    /// Waits until the listener hears `bot` play a sine of `hz` in a window of sound that
+    /// starts after the call. The window that was open at the call is skipped, it may be
+    /// mostly sound from before.
+    pub async fn wait_for_tone_from(&mut self, bot: &Bot, hz: f32) {
         let nickname = bot.nickname();
-        let enough = self.seen.borrow().voice_of(nickname) + VOICE_PACKETS;
-        self.wait_until(&format!("{nickname} play"), |seen| {
-            seen.voice_of(nickname) >= enough
+        let before = self
+            .seen
+            .borrow()
+            .pitch_of(nickname)
+            .map_or(0, |pitch| pitch.windows);
+        self.wait_until(&format!("{nickname} play {hz} Hz"), |seen| {
+            seen.pitch_of(nickname)
+                .is_some_and(|pitch| pitch.windows > before + 1 && is_tone(pitch.hz, hz))
         })
         .await;
     }
@@ -271,7 +315,7 @@ impl Listener {
                 "{} did not see {what} in {} s, it sees: {:?}",
                 self.name,
                 START_TIMEOUT.as_secs(),
-                self.seen.borrow().nicknames()
+                self.seen.borrow().summary()
             ),
         }
     }
@@ -299,6 +343,7 @@ async fn run(
     heard: mpsc::UnboundedSender<Heard>,
     seen: watch::Sender<Seen>,
 ) {
+    let mut ears = HashMap::new();
     loop {
         tokio::select! {
             // The `async` block keeps the temporary stream alive while `next()` waits.
@@ -312,11 +357,12 @@ async fn run(
                     publish(&name, &connection, &seen);
                 }
                 Some(Ok(StreamItem::Audio(packet))) => {
-                    if let AudioData::S2C { from, .. } | AudioData::S2CWhisper { from, .. } =
-                        packet.data().data()
+                    if let AudioData::S2C { from, data, .. }
+                    | AudioData::S2CWhisper { from, data, .. } = packet.data().data()
                     {
                         let from = *from;
                         seen.send_modify(|seen| *seen.voice.entry(from).or_default() += 1);
+                        hear(&name, &mut ears, from, data, &seen);
                     }
                 }
                 Some(Ok(StreamItem::MessageResult(_, Err(err)))) => {
@@ -343,6 +389,38 @@ async fn run(
                 }
             }
         }
+    }
+}
+
+/// Passes a voice packet of client `from` to its ear and publishes the pitch when the ear
+/// has a new one. An empty packet ends a stretch of sound, the client starts a fresh
+/// encoder after it, so the ear goes with it. Only the first packet that does not decode is
+/// printed, the failure message of a wait has the count.
+fn hear(
+    name: &str,
+    ears: &mut HashMap<u16, Ear>,
+    from: u16,
+    opus: &[u8],
+    seen: &watch::Sender<Seen>,
+) {
+    if opus.is_empty() {
+        ears.remove(&from);
+        return;
+    }
+    match ears.entry(from).or_insert_with(Ear::new).hear(opus) {
+        Ok(Some(hz)) => seen.send_modify(|seen| {
+            let pitch = seen.pitch.entry(from).or_default();
+            pitch.hz = hz;
+            pitch.windows += 1;
+        }),
+        Ok(None) => {}
+        Err(err) => seen.send_modify(|seen| {
+            let count = seen.undecodable.entry(from).or_default();
+            if *count == 0 {
+                println!("[{name}] a voice packet of client {from} does not decode: {err}");
+            }
+            *count += 1;
+        }),
     }
 }
 

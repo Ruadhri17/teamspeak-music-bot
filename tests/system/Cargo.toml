@@ -7,6 +7,8 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+# The same Opus as the bot, the listener decodes what it plays.
+audiopus = "0.3.0-rc.0"
 futures = "0.3.34"
 # No TLS to Docker, the tests use the local socket. `watchdog` removes the containers
 # started so far when a run is stopped with Ctrl+C, `just system-test` removes the rest

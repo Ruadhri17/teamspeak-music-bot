@@ -24,9 +24,13 @@ SCRIPT
 RUN useradd --system --home-dir /bot tsmusic \
     && mkdir -p /bot/state /bot/music \
     && chown tsmusic:tsmusic /bot/state
-# The songs of the local source, sine tones long enough to still play when a test checks.
+# The songs of the local source: sine tones the listener tells apart by their pitch, two
+# long enough to still play when a test checks and a short one that ends, and a file of
+# text that ffmpeg cannot read.
 RUN ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=60 /bot/music/tone.flac \
-    && ffmpeg -loglevel error -f lavfi -i sine=frequency=880:duration=60 /bot/music/beep.flac
+    && ffmpeg -loglevel error -f lavfi -i sine=frequency=880:duration=60 /bot/music/beep.flac \
+    && ffmpeg -loglevel error -f lavfi -i sine=frequency=660:duration=2 /bot/music/short.flac \
+    && printf 'not a song' >/bot/music/broken.flac
 COPY tsmusic /usr/local/bin/tsmusic
 USER tsmusic
 WORKDIR /bot
