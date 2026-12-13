@@ -7,11 +7,11 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 
 ## Features
 
-- **Sources:** YouTube and YouTube Music, SoundCloud, Twitch, internet radio (also stations found by name) and local files, by link or by search.
+- **[Sources](docs/sources.md):** YouTube and YouTube Music, SoundCloud, Twitch, internet radio (also stations found by name) and local files, by link or by search.
 - **Queue:** pause, skip, jump, remove songs, and `!search` to pick from a few results.
 - **Sound:** the Opus Music codec, 96 kb/s by default, and a volume change is heard at once.
-- **More bots:** up to 20 in one service. `!summon` sent to a busy bot brings a free one.
-- **Events:** on connecting, idling, being alone, people arriving or a song starting, the bot can set the volume, send a message, play a sound, move, or change its nickname or description.
+- **[More bots](docs/fleet.md):** up to 20 in one service. `!summon` sent to a busy bot brings a free one.
+- **[Events](docs/config.md#events):** on connecting, idling, being alone, users arriving or a song starting, the bot can set the volume, send a message, play a sound, move, or change its nickname or description.
 - **Permissions:** admins and blocked users by TeamSpeak server group.
 - **A quiet chat:** the bot answers errors and questions, not every command.
 - **Settings from the chat:** admins change them with `!config`, most without a restart. A wrong key or value stops the bot at start and names the line.
@@ -24,7 +24,7 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 | **System** | Linux on x86_64 or aarch64, glibc 2.35 or newer |
 | **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them |
 | **Service** | systemd, optionally with the secrets encrypted by systemd credentials (systemd 250 or newer). Without systemd the bot runs in the foreground |
-| **TeamSpeak server** | TeamSpeak 3; people may use TeamSpeak 3 or 6 clients. The bot's server group (one group for all bots) needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
+| **TeamSpeak server** | TeamSpeak 3 or TeamSpeak 6 (tested with the 6.0 beta server); users may connect with TeamSpeak 3 or 6 clients. The bot's server group (one group for all bots) needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
 
 ## Quick install
 
@@ -37,10 +37,12 @@ The script downloads the latest release, checks its SHA-256 sum and starts `tsmu
 
 ## Documentation
 
-- [Installing the bot](docs/install.md): setup, the service, more bots, updating, troubleshooting
-- [Controlling the bot](docs/commands.md): every chat command, for the people on your server
+- [Installing the bot](docs/install.md): setup, the service, updating, troubleshooting
+- [Controlling the bot](docs/commands.md): every chat command, for the users of your server
+- [What the bot plays](docs/sources.md): the links and searches of each service, and what the bot refuses
+- [Configuring the bot](docs/config.md): every setting, the events and their placeholders
+- [Running more bots](docs/fleet.md): free and parked bots, each bot's own settings
 - [YouTube on a server](docs/youtube.md): a proxy or cookies when YouTube blocks the server, and age-restricted videos
-- [config.example.toml](config.example.toml): every setting, with its default and what it does
 - [Releasing a version](docs/release.md): for maintainers
 
 ## Contributing

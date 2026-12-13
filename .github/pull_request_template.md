@@ -18,6 +18,6 @@
 
 - [ ] `just check` passes (format, lints, tests, cargo-deny)
 - [ ] New behavior has tests where it makes sense
-- [ ] `docs/commands.md`, `docs/install.md` or `config.example.toml` describe the change, if users or admins see it
+- [ ] The docs in `docs/` or `config.example.toml` describe the change, if users or admins see it
 - [ ] The title follows Conventional Commits (`feat:`, `fix:`, `docs:` ...)
 - [ ] If AI tools helped, I have read and understood every line I submit

@@ -50,9 +50,7 @@ Every command reads `/etc/tsmusic/config.toml` unless `--config` names another f
 
 ## Changing the settings
 
-[config.example.toml](../config.example.toml) lists every setting with its default and what it does. Settings marked `[live]` apply without a restart: after editing `config.toml`, run `sudo systemctl reload tsmusic` or have an admin send `!config reload`. Admins can also change a setting with [`!config set`](commands.md#config-admins-only), which saves it to the file. The log says what was applied and what waits for a restart. `tsmusic check-config` checks the file by hand.
-
-The bot reads `secrets.toml` (the passwords and the proxy) only at start: after changing it, run `sudo systemctl restart tsmusic`.
+[Configuring the bot](config.md) explains every setting. After editing `config.toml`, run `sudo systemctl reload tsmusic`, and after editing `secrets.toml`, `sudo systemctl restart tsmusic`.
 
 ## Options
 
@@ -73,19 +71,7 @@ Download `tsmusic-<architecture>-unknown-linux-gnu` and `SHA256SUMS` from the re
 
 ## More bots
 
-Up to 20 bots can play in different channels at once, all in one service. Setup asks how many on the first run. Later, set `fleet.bots` with `!config set`, or in `config.toml` followed by a reload. When the number goes down, the bots with the highest numbers leave at once.
-
-Each bot has its own identity: `bot1` the one of `teamspeak.identity_file`, the others theirs in `/var/lib/tsmusic/bots/botN/`, so a bot comes back the same after the number goes down and up again.
-
-A bot without a nickname of its own in `bots/botN.toml` gets the nickname of `config.toml` with its number: `MusicBot 2`. To put the number elsewhere, write `{id}` in the nickname, e.g. `MusicBot{id} - check the description`: every bot, the first one too, gets its number there and none at the end. `{id}` also works in the description and in event texts, and `{{id}}` shows a literal `{id}`.
-
-The server sees each bot as its own client, and a bot gets its identity when it first joins (the log says `created TeamSpeak identity`). Add every bot to one server group with what a bot needs (see the [requirements](../README.md#requirements)) from its menu in TeamSpeak. To have every bot join once, set `fleet.ready` to the number of bots for a while.
-
-Only `fleet.ready` free bots (1 by default), counted over all home channels, wait at home. The others stay off the server: when someone takes a free bot, the parked bot with the lowest number joins. A free bot beyond `fleet.ready` leaves after `fleet.leave_after` (5 minutes by default) at home with nothing to play, no paused song and no song being looked up. The highest numbers leave, so the lowest stay. Set `fleet.ready` to the number of bots to keep every bot on the server.
-
-A parked bot that cannot get on the server, for example when it is full, stays parked and the next one joins instead. It is tried again when a bot is needed 10 seconds later or more, and this does not count toward the limit of restarts in [Troubleshooting](#troubleshooting). A bot that the server removes or refuses restarts on its own while the others keep playing, within that limit. When it stays off, `sudo systemctl reload tsmusic` brings it back; `!config reload` does not.
-
-All bots share the machine's address, the proxy and the cookie file, and `sources.max_parallel_lookups` counts their lookups together. Many bots playing YouTube get the address blocked sooner, see [YouTube on a server](youtube.md).
+Up to 20 bots can play in different channels at once, all in one service. Setup asks how many on the first run, and [Running more bots](fleet.md) explains the rest.
 
 ## Encrypted secrets
 
@@ -127,9 +113,9 @@ A fresh installation from main: `curl ... | TSMUSIC_CHANNEL=main sh`.
 
 - `tsmusic yt-check` fails with `Sign in to confirm you're not a bot`: YouTube blocks the server. Use a proxy or the cookies of a YouTube account, see [YouTube on a server](youtube.md).
 - The bot cannot reach the TeamSpeak server, e.g. after a reboot that starts the bot first: it keeps trying, with waits growing from 10 seconds to 2 minutes. When the server restarts or the connection drops, the bot reconnects on its own, about every 10 seconds. It never gives up on a server it cannot reach.
-- The server removes or refuses the bot (a kick, a ban, a wrong password): the bot tries again after 10 seconds, up to 5 times in 5 minutes, then stays off. When every bot stays off, the service stops and systemd does not start it again. `journalctl -u tsmusic` shows why; fix the cause and run `sudo systemctl restart tsmusic`. With more bots, see [More bots](#more-bots).
+- The server removes or refuses the bot (a kick, a ban, a wrong password): the bot tries again after 10 seconds, up to 5 times in 5 minutes, then stays off. When every bot stays off, the service stops and systemd does not start it again. `journalctl -u tsmusic` shows why; fix the cause and run `sudo systemctl restart tsmusic`. With more bots, see [When a bot stops](fleet.md#when-a-bot-stops).
 
 ## Notes
 
-- The service may write only to `/var/lib/tsmusic` and to `/etc/tsmusic`. It cannot read home directories, so keep `sources.local.music_dir` elsewhere, e.g. in `/srv/music`.
+- The service may write only to `/var/lib/tsmusic` and to `/etc/tsmusic`, and cannot read home directories, see [the music directory](config.md#local-files).
 - Running setup again is safe: it installs what you select and rewrites the unit, but keeps the config and the secrets. Change the unit with `sudo systemctl edit tsmusic`, as setup overwrites the unit file.

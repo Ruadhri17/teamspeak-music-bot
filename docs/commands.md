@@ -14,15 +14,9 @@ Every command is `!` and one word, such as `!play` or `!queue`. Some take more w
 ## Getting the bot into your channel
 
 - An idle bot waits in its **home channel**. **Anyone** can take it from there: **drag it** to your channel (if the server permissions allow), or send it `!summon` in a **private message**.
-- In someone's channel the bot is **busy**: only the people there and admins control it, and only admins can summon it away. The server permissions decide who may drag it.
+- In someone's channel the bot is **busy**: only the users in that channel and admins control it, and only admins can summon it away. The server permissions decide who may drag it.
 - With more bots, `!summon` sent to a busy bot brings a free one. A bot dragged into a channel with another bot says so and goes home. Free bots share the home channel, where a command reaches all of them: play music elsewhere, or give each bot its own `home_channel`.
-- Joining a channel with people in it, the bot may play a **welcome** sound. Songs added meanwhile start after it. While a song is paused, the bot skips the welcome.
-- By default the bot goes home after **10 minutes** with nothing playing (a paused song counts as nothing) or **1 minute alone** in the channel. The bot administrator may change these times.
-- Before leaving, the bot may play a **goodbye** sound, which ends a paused song. During it:
-  - adding or resuming a song, `!queue jump`, or `!next` with songs queued keeps the bot. If finding the song takes longer than the sound, the bot waits for it, and leaves when nothing is found;
-  - `!next` with an empty queue or `!queue clear` ends the goodbye, and the bot leaves at once;
-  - dragging the bot to another channel cancels the return.
-- Arriving home, however it got there, the bot **clears the queue**. Music playing to an empty home channel stops after the alone time (1 minute by default).
+- By default the bot goes home after **10 minutes** with nothing playing (a paused song counts as nothing) or **1 minute alone** in the channel, and arriving home **clears the queue**. It may play a welcome sound when it joins you and a goodbye sound before it leaves; adding a song during the goodbye keeps it. The bot administrator sets all this up, see [Welcome and goodbye](config.md#welcome-and-goodbye).
 
 ## Who can use commands
 
@@ -91,59 +85,7 @@ Examples:
 
 For a **link**, the bot recognizes the service and whether it is a track, an album or a playlist, so it refuses a link with `--source`, `--track`, `--album` or `--playlist` (`flags are only for search phrases, add a link without them`). An album or playlist adds all its tracks in order.
 
-YouTube:
-
-- `youtube.com/watch?v=...`, `youtu.be/...`, `/shorts/...`, `/live/...` and `music.youtube.com/watch?v=...` add one video.
-- `youtube.com/playlist?list=...` (also on `music.youtube.com`) adds the playlist, skipping private and deleted videos.
-- A video opened from a playlist (`watch?v=...&list=...`) adds **only that video**. To add the playlist, copy the link of the playlist page.
-- **Mixes** (playlists starting with `RD`, made by YouTube while you listen) are not supported.
-- A playlist link adds at most **500** songs by default and leaves out the rest.
-- Live streams play until you skip them. Streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
-
-SoundCloud:
-
-- `soundcloud.com/<artist>/<track>` adds a track, `soundcloud.com/<artist>/sets/<name>` an album or playlist, with the same song limit. Deleted or private tracks of a set are skipped, and the bot says how many songs it added: `added 2 of 3 songs from ...`.
-- A long set starts playing after a few seconds, and the rest joins the queue as the bot reads it. Songs added later still come after the whole set, and `!queue clear` stops the reading. If a part cannot be read, the set ends there: `added 10 of 182 songs from ..., SoundCloud did not answer in time`.
-- Short links from the app (`on.soundcloud.com/...`) work when they lead to a track or a set.
-- Private links (`.../s-...`), profiles and other pages (`soundcloud.com/<artist>`, `/discover`) are refused.
-- Refused tracks:
-  - Go+ tracks that offer only a **30-second preview** (`only a 30-second preview of this track is available`). A track that is really 30 seconds long plays.
-  - Tracks not available in the bot's country (`this track is not available in the bot's country`). In a set the bot finds out when the track's turn comes, says so and plays the next one.
-  - Tracks without a stream the bot can play, e.g. with only the original upload (`SoundCloud offers no stream of this track the bot can play`).
-  - Tracks offered only encrypted (DRM), common with record labels (`this track is protected by DRM, the bot cannot play it`).
-
-  Preview and DRM tracks are also left out of sets and search results.
-
-Twitch:
-
-- `twitch.tv/<channel>` plays the live broadcast until it ends, the connection drops or you skip it. Add the channel again to keep listening. A channel that is not live is refused (`this channel is not live now`), also when it goes offline while it waits in the queue.
-- `twitch.tv/videos/<number>` plays a past broadcast or an upload from its start, even with a time in the link (`?t=...`). A broadcast still running is refused (`this broadcast is still running, add its channel instead`).
-- Links of the embedded player (`player.twitch.tv/?channel=...` or `?video=...`) work like the channel or video they show.
-- Clips and other pages are refused (`Twitch clips are not supported, add a channel or a video by its link`). Twitch cannot be searched.
-- After pausing a live channel, `!resume` plays the last half minute or so that Twitch keeps, then goes on live. The rest of the pause is missed.
-- `!current` shows the title of the broadcast with the channel as the artist: `SomeChannel - Chill beats (Twitch, live 1:05)`.
-- Ads play like the rest of the stream. During an ad Twitch also sends video, so the server downloads about 30 times more data, a few MB per ad.
-- A live channel cannot be an event sound, as it never ends. A video can.
-
-Internet radio:
-
-- Any other `http://` or `https://` link plays as a radio stream (Icecast or Shoutcast), such as the address a station gives for VLC. Without `http://` or `https://` the bot searches for the text instead.
-- The link may be the stream or a `.pls` or `.m3u` playlist, whose first answering stream plays. Old Shoutcast servers (`ICY 200 OK`) work too.
-- HLS streams (`.m3u8`) play from the last three listed files. On adding, the bot fetches the first file, and refuses a station that refuses it (some serve only certain countries) with its answer, e.g. `the radio answered with status 403`. Later failed fetches are skipped.
-  - Of several qualities, the bot plays the smallest audio-only one not below `audio.bitrate` (more is lost on TeamSpeak), or else the best one. Unlabelled qualities count as audio-only up to 512 kbit/s. When all hold video, the separate audio plays, or else the smallest quality. A new `audio.bitrate` applies from the next station.
-  - HLS has no song titles, so `!current` shows only the station.
-  - Refused: encrypted streams (`this radio stream is encrypted, the bot cannot play it`), MP4 pieces or byte ranges (`this kind of HLS radio stream is not supported yet`), and a complete playlist, which is a recording (`this link is an audio file, not a radio stream`).
-- A station plays until you skip it, it ends the stream, the connection drops, or nothing arrives for 20 seconds (for HLS, three file lengths if longer). The bot says why (`the radio ended its stream`, `the radio connection dropped`, `the radio stopped sending`, or the failed HLS fetch) and the queue moves on. Add the station again to keep listening.
-- `!current` shows the station's name and its current song if it sends one: `Some Radio: Artist - Title (radio, live 12:03)`. Without a name it shows the server; a name or song of only punctuation, like `-`, counts as none. The song may change up to half a minute before it is heard. Stations do not send their programme.
-- The bot connects only to public addresses. It refuses links to a private network (`192.168.x.x`, `10.x.x.x`, `localhost` and the like) or its own server, also through a redirect (`this link points to a private network`), web pages of other sites (`this link is not from a supported site or a radio stream`) and audio files (`this link is an audio file, not a radio stream`). A file that arrives faster than a radio is found out only when it starts.
-- A link with a private token (`?token=...`) never reaches the chat or the log, and `!current` links to the station's homepage, not the stream. The channel still sees your `!play` message, so send it in a private message. The playlist is read on adding, so a short-lived token may expire in the queue.
-- Pausing does not stop the station. `!resume` plays the ready audio (up to about half a minute), then goes on live, and the rest of the pause is missed. About a minute into a pause (later with a bigger `audio.max_buffer`) the bot disconnects to save data, and `!resume` reconnects while the ready audio plays, losing up to a second. HLS resumes exactly where it paused while the station still lists that file, at most ten files back, and stays that far behind live. If the station cannot be reached, the bot says so and the queue moves on.
-- `!play --source radio <name>` finds a station by name:
-  - [TuneIn](https://tunein.com) first. Only a station whose name contains every word you wrote plays, ignoring case, accents, spaces and punctuation (`groovesalad` matches Groove Salad). The bot uses the undocumented interfaces of TuneIn's apps, which may stop working.
-  - [Radio Browser](https://www.radio-browser.info) when TuneIn has no such station or none plays. It also finds names written without accents, and plays the most played match among the stations that worked at its last check.
-  - The bot tries up to three links per directory and five TuneIn stations, for at most a minute (TuneIn half of it), and checks their links like links from the chat. `!current` shows the name and homepage from the directory. The answers: `none of the radio stations found plays now`; `no radio station found`, also when TuneIn cannot be asked; and `the radio search is not available, try again later` when TuneIn found nothing and Radio Browser is down.
-  - Radio is never the default source.
-- A radio cannot be an event sound, as it never ends, so neither can a link to any other site.
+A link that is not from YouTube, SoundCloud or Twitch plays as an internet radio. [What the bot plays](sources.md) lists, for each service, which links work, what the bot refuses and what it answers.
 
 **Search phrases** go to the service's search as you typed them, and the bot adds the **first result**.
 
@@ -161,7 +103,7 @@ Internet radio:
 | `local` | Audio files in the bot's music directory, by their path |
 | `radio` | Internet radio stations by their names, from TuneIn and Radio Browser |
 
-With `--source local` the phrase is the path of a file inside the music directory, e.g. `!play --source local jazz/so what.flac`. A missing file, or a path that leads out of the directory, gives `no such file in the music directory`. Without a music directory the bot answers `the local source is disabled`.
+With `--source local` the phrase is a file path, see [Local files](sources.md#local-files). For `--source radio`, see [Finding a station by name](sources.md#finding-a-station-by-name).
 
 After adding:
 
@@ -215,7 +157,7 @@ Replies with the song playing now, its source and how far it has played, or `not
 
 The source is a BBCode link to the song's page (the Twitch channel or video, a station's homepage), which TS3 and TS6 open in the browser. Local files, stations without a homepage, and SoundCloud songs whose page the bot would not accept from the chat (such as a private track in a public set) have no link.
 
-Songs show as `artist - track` when YouTube names the artist: for a link to a track it knows as music (e.g. from YouTube Music) and for the songs of an album. Otherwise, as for search results and other playlists, the bot shows the video title, which usually names the artist too. SoundCloud songs show the title the artist uploaded. `!queue` shows the same names.
+Why a song shows as `artist - track` or as its title: [How songs are named](sources.md#how-songs-are-named).
 
 ## The queue
 
@@ -286,6 +228,5 @@ Only admins, and only in a private message, so the channel does not see the sett
 - `get` shows one setting, as `section.key`. `list` and `get` show the values the bot runs with: the nickname, the description and the disconnect message have the bot's number in place of `{id}` and one brace for `{{` and `}}`, while event texts show as written. To change such a text, start from the file.
 - Secrets (passwords, the proxy) live in a separate file that the chat can neither show nor change.
 - `set` changes one setting in the file and applies it like `reload`, keeping comments and layout. Quotes are optional for text (`Music Bot` or `"Music Bot"`, `10m` or `"10m"`). Lists and tables are written as in the file, `["Admin", 6]`, `{ channel = 22 }`, and one part of a table can be set alone: `events.on_idle.move_to.channel 22`. A value the bot would refuse at start leaves the file as it was. The answer says whether the setting applies now, after a restart, or not yet (settings marked `[unused]`). Paths to files and programs change only in the file, followed by `reload`. If the bot cannot write the file, the change lasts until the next restart or `reload`.
-- Settings marked `[bot]` (nickname, description, home channel, volumes, events, queue, permissions, default source) may differ per bot, in its own file `bots/botN.toml` next to `config.toml`. `set` writes them there when the bot has such a file or there is more than one bot, otherwise to `config.toml`. An event setting copies the rest of its section into the bot's file, since a section there replaces the whole section of `config.toml`. `set --all` writes to `config.toml` for every bot and names the bots whose own files keep another value: remove the setting from such a file and `reload` to give the bot the shared value. A change of `config.toml` is checked against every bot's file, and the other bots apply it at once and log their answers.
-- The admins of `admin_groups` in `config.toml` are admins of every bot. Admins named only in a bot's own file may set only that bot's `[bot]` settings, not shared ones or `set --all`. One `set` runs at a time across all bots.
-- `reload` reads `config.toml` and the bot's own file again after editing them by hand, like `systemctl reload tsmusic`, and so do the other bots, which log their answers. `[live]` settings apply at once, `[restart]` ones such as the server address after a restart, and `[unused]` ones do nothing yet; the answer lists each kind. A file with an error keeps the current settings, and the answer says where the error is. The secrets file is not read again: a change there needs a restart.
+- With more bots, `set` may write to the bot's own file, and `set --all` sets a value for every bot, see [Each bot's own file](fleet.md#each-bots-own-file) and [Admins](fleet.md#admins).
+- `reload` reads `config.toml` and the bot's own file again after editing them by hand, like `systemctl reload tsmusic`, and so do the other bots, which log their answers. The answer lists which settings apply at once, which after a restart, such as the server address, and which do nothing yet (see the [tags](config.md#how-settings-work)). A file with an error keeps the current settings, and the answer says where the error is. The secrets file is not read again: a change there needs a restart.
