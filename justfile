@@ -3,7 +3,8 @@
 compose := "docker compose -f dev/docker-compose.yml"
 # Keep in step with the deny job in .github/workflows/ci.yml.
 deny_version := "0.22.1"
-# cargo-nextest runs the system tests.
+# cargo-nextest runs the system tests. Keep in step with the system job in
+# .github/workflows/ci.yml.
 nextest_version := "0.9.152"
 # Keep in step with the licenses job in .github/workflows/build.yml.
 about_version := "0.9.3"
