@@ -73,8 +73,8 @@ bot-down:
     {{compose}} --profile bot stop bot
 
 # The code runs as root in a privileged container: only for code you trust.
-# Build the bot on a fresh server with systemd: the working tree, or a pull request, branch or commit, e.g. `just test-container 53`
-test-container ref="":
+# Build the bot on a fresh server with systemd: the working tree, or a pull request, branch or commit, e.g. `just dev-container 53`
+dev-container ref="":
     #!/usr/bin/env bash
     set -euo pipefail
     ref={{ quote(ref) }}
@@ -104,24 +104,24 @@ test-container ref="":
         build="g$short"
     fi
     version=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)
-    src="${XDG_CACHE_HOME:-$HOME/.cache}/tsmusic-test-container"
+    src="${XDG_CACHE_HOME:-$HOME/.cache}/tsmusic-dev-container"
     rm -rf "$src" && mkdir -p "$src"
     # -m: files dated by the commit could look older than the last build and cargo
     # would keep the binary of another ref.
     git archive "$commit" | tar -x -m -C "$src"
-    docker build -f dev/test-container.Dockerfile -t tsmusic-dev-test \
-        --build-arg TSMUSIC_BUILD_VERSION="$version-test+$build" "$src"
-    {{compose}} --profile test up -d --force-recreate test-container
-    echo "$ref ($build) runs in a new tsmusic-dev-test, the TeamSpeak server is teamspeak.test."
-    echo "just test-container-shell, then: sudo /opt/tsmusic/tsmusic setup"
+    docker build -f dev/dev-container.Dockerfile -t tsmusic-dev-container \
+        --build-arg TSMUSIC_BUILD_VERSION="$version-dev+$build" "$src"
+    {{compose}} --profile dev-container up -d --force-recreate dev-container
+    echo "$ref ($build) runs in a new tsmusic-dev-container, the TeamSpeak servers are teamspeak.test and teamspeak6.test."
+    echo "just dev-container-shell, then: sudo /opt/tsmusic/tsmusic setup"
 
-# A shell in the test container
-test-container-shell:
-    docker exec -it tsmusic-dev-test bash -l
+# A shell in the dev container
+dev-container-shell:
+    docker exec -it tsmusic-dev-container bash -l
 
-# Stop and remove the test container, the TeamSpeak server keeps running
-test-container-down:
-    {{compose}} --profile test rm -sf test-container
+# Stop and remove the dev container, the TeamSpeak servers keep running
+dev-container-down:
+    {{compose}} --profile dev-container rm -sf dev-container
 
 # Measure CPU, memory and network of the bot while it plays, e.g. `just bench --minutes 30`
 bench *args:
