@@ -9,7 +9,7 @@
 #
 # The TeamSpeak 6 server starts only with its profile: `just ts6-up`.
 # The bot starts only with its profile: `just bot-up`, or `just bench` (dev/bench.py).
-# The test container starts only with its own: `just test-container [ref]`. Without
+# The dev container starts only with its own: `just dev-container [ref]`. Without
 # `--profile '*'`, `down` would leave them running.
 
 services:
@@ -84,19 +84,20 @@ services:
       - ./bot/config.toml:/bot/config.toml:ro
       - bot-state:/bot/state
 
-  # A server with systemd for trying a commit or a pull request, built by
-  # `just test-container [ref]`. The bot reaches the TeamSpeak server as `teamspeak.test`.
+  # A server with systemd for trying main, a branch, a commit or a pull request by hand,
+  # built by `just dev-container [ref]`. The bot reaches the TeamSpeak servers as
+  # `teamspeak.test` and, while ts6 runs, `teamspeak6.test`.
   # Privileged: without it systemd does not start in the container, and the unit of
   # `tsmusic setup` sandboxes the bot with namespaces (226/NAMESPACE otherwise).
   # The code under test runs as root with access to the host, so only code you trust.
-  # Without volumes or tmpfs: every `just test-container` recreates it as a fresh server,
-  # a setup made in it is gone. systemd mounts /run itself.
-  test-container:
-    image: tsmusic-dev-test
+  # Without volumes or tmpfs: every `just dev-container` recreates it as a fresh server, a
+  # setup made in it is gone. systemd mounts /run itself.
+  dev-container:
+    image: tsmusic-dev-container
     pull_policy: never
-    container_name: tsmusic-dev-test
-    hostname: tsmusic-test
-    profiles: [test]
+    container_name: tsmusic-dev-container
+    hostname: tsmusic-dev
+    profiles: [dev-container]
     depends_on: [ts3]
     privileged: true
 
