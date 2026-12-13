@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{Ipv4Addr, SocketAddr},
     process,
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -8,16 +8,20 @@ use testcontainers::{ContainerAsync, GenericImage, core::IntoContainerPort};
 
 use crate::{Bot, Listener, Server, bot, server::VOICE_PORT};
 
-/// One test's world: a fresh server, and the bots and listeners on it. Everything goes away
-/// when the test ends, the containers with it.
+/// One test's world: a fresh server on a Docker network of its own, and the bots and
+/// listeners on it. A bot of another test, even one left behind by a run stopped halfway,
+/// cannot reach this server. Everything goes away when the test ends, the containers and
+/// the network with them.
 pub struct Stack {
+    /// Names the network and the containers, see `run_id`.
     run: String,
-    server_ip: IpAddr,
-    /// Where the listeners on the host reach the server.
+    /// Where the listeners on the host reach the server. It may change when the server
+    /// restarts.
     listener_address: SocketAddr,
     /// The bot services, before the server so they leave it before it stops.
     bots: Vec<ContainerAsync<GenericImage>>,
-    _server: ContainerAsync<GenericImage>,
+    server: Server,
+    container: ContainerAsync<GenericImage>,
 }
 
 impl Stack {
@@ -25,23 +29,23 @@ impl Stack {
     pub async fn start(server: Server) -> Self {
         let run = run_id();
         let container = server.start(&run).await;
-        // The bot reaches the server inside Docker, the listeners from the host through
-        // the mapped port.
-        let server_ip = container
-            .get_bridge_ip_address()
-            .await
-            .expect("the server container has an address");
-        let host_port = container
-            .get_host_port_ipv4(VOICE_PORT.udp())
-            .await
-            .expect("the voice port is mapped to the host");
+        let listener_address = listener_address(&container).await;
         Self {
             run,
-            server_ip,
-            listener_address: (Ipv4Addr::LOCALHOST, host_port).into(),
+            listener_address,
             bots: Vec::new(),
-            _server: container,
+            server,
+            container,
         }
+    }
+
+    /// Stops the server and starts it again, as an update of the server would, and waits
+    /// until it takes connections again. It keeps its channels and its data. The port on
+    /// the host may change: listeners connected before lose the server for good, connect
+    /// new ones.
+    pub async fn restart_server(&mut self) {
+        self.server.restart(&self.container).await;
+        self.listener_address = listener_address(&self.container).await;
     }
 
     /// The usual start of a test: `server`, the bot `TestBot` and the listener `alice` in
@@ -68,7 +72,7 @@ impl Stack {
             0 => "bot".to_owned(),
             count => format!("bot{}", count + 1),
         };
-        let (container, bots) = bot::start(&self.run, &label, self.server_ip, nickname).await;
+        let (container, bots) = bot::start(&self.run, &label, nickname).await;
         self.bots.push(container);
         bots
     }
@@ -79,10 +83,21 @@ impl Stack {
     }
 }
 
-/// Names the containers of one test: the process, as the runner may start one per test,
-/// and a counter for the stacks of one process. `just system-test` removes the containers
-/// of processes that are gone, left by a run stopped halfway.
+/// Where the listeners on the host reach `server`, through its mapped port.
+async fn listener_address(server: &ContainerAsync<GenericImage>) -> SocketAddr {
+    let port = server
+        .get_host_port_ipv4(VOICE_PORT.udp())
+        .await
+        .expect("the voice port is mapped to the host");
+    (Ipv4Addr::LOCALHOST, port).into()
+}
+
+/// Names the network and the containers of one test: the process, as the runner may start
+/// one per test, and a counter for the stacks of one process. `just system-test` removes
+/// the containers and networks of processes that are gone, left by a run stopped halfway,
+/// keep the format in step with it.
 fn run_id() -> String {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    format!("{}-{}", process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("tsmusic-test-{}-{next}", process::id())
 }
