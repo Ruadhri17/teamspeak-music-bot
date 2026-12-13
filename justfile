@@ -39,7 +39,7 @@ deps:
     rustup component add rustfmt clippy
     cargo install --locked cargo-deny@{{deny_version}}
     cargo install --locked cargo-nextest@{{nextest_version}}
-    cargo install --locked cargo-about@{{about_version}}
+    cargo install --locked --features cli cargo-about@{{about_version}}
     cargo build
     sudo ./target/debug/tsmusic setup --tools-only --yes
 
