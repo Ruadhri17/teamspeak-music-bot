@@ -7,7 +7,7 @@ body:
     attributes:
       label: What you want to do
       description: The situation and what is missing or annoying in it. The problem tells more than a ready solution.
-      placeholder: When several people add songs, I cannot tell who added which.
+      placeholder: When several users add songs, I cannot tell who added which.
     validations:
       required: true
 

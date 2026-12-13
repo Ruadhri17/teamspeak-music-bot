@@ -27,7 +27,7 @@ body:
     id: steps
     attributes:
       label: How to make it happen again
-      description: The commands you typed, the link or search phrase, where the bot and the people were.
+      description: The commands you typed, the link or search phrase, where the bot and the users were.
       placeholder: |
         1. The bot is in its home channel
         2. `!play https://www.youtube.com/watch?v=...`
