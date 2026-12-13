@@ -60,17 +60,29 @@ test *filter:
     cargo test {{filter}}
 
 # The bot is built on the host and copied into the image, see tests/images/bot.Dockerfile.
-# With TESTCONTAINERS_COMMAND=keep the containers stay for a look afterwards.
+# The image has a tag of its own for each run, so runs from other trees at the same time
+# keep their own bot. With TESTCONTAINERS_COMMAND=keep the containers stay for a look afterwards.
 # System tests: the bot against fresh TeamSpeak 3 and 6 servers in Docker, e.g. `just system-test ping`
-system-test *filter:
+[positional-arguments]
+system-test *args:
     #!/usr/bin/env bash
     set -euo pipefail
+    # Containers of a run stopped halfway, whose test process is gone.
+    for name in $(docker ps -a --filter name=^tsmusic-test- --format '{{{{.Names}}'); do
+        pid=${name#tsmusic-test-}
+        [ -d "/proc/${pid%%-*}" ] || docker rm -f "$name" >/dev/null
+    done
     cargo build --locked
+    target=$(cargo metadata --format-version 1 --no-deps | sed -E 's/.*"target_directory":"([^"]*)".*/\1/')
     context=$(mktemp -d)
-    trap 'rm -rf "$context"' EXIT
-    cp "${CARGO_TARGET_DIR:-target}/debug/tsmusic" "$context/"
-    docker build -q -f tests/images/bot.Dockerfile -t tsmusic-test-bot "$context" >/dev/null
-    cargo nextest run --locked -p system-tests --profile system {{filter}}
+    export TSMUSIC_TEST_IMAGE="tsmusic-test-bot:run-$$"
+    trap 'rm -rf "$context"; docker image rm "$TSMUSIC_TEST_IMAGE" >/dev/null 2>&1 || true' EXIT
+    cp "$target/debug/tsmusic" "$context/"
+    if ! docker build -f tests/images/bot.Dockerfile -t "$TSMUSIC_TEST_IMAGE" "$context" >"$context/build.log" 2>&1; then
+        cat "$context/build.log" >&2
+        exit 1
+    fi
+    cargo nextest run --locked -p system-tests --profile system "$@"
 
 # Create config.toml in the repo root from the template, an existing one is kept
 init:

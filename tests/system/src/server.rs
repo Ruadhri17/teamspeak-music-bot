@@ -20,25 +20,28 @@ pub enum Server {
 impl Server {
     /// A fresh server in a container of its own, once it takes connections.
     pub(crate) async fn start(self, run: &str) -> ContainerAsync<GenericImage> {
-        let (image, tag, name) = match self {
-            Self::Ts3 => ("teamspeak", "3.13.8", "ts3"),
-            Self::Ts6 => ("teamspeaksystems/teamspeak6-server", "6.0.0-beta15", "ts6"),
+        let (image, tag, name, license) = match self {
+            Self::Ts3 => ("teamspeak", "3.13.8", "ts3", "TS3SERVER_LICENSE"),
+            Self::Ts6 => (
+                "teamspeaksystems/teamspeak6-server",
+                "6.0.0-beta15",
+                "ts6",
+                "TSSERVER_LICENSE_ACCEPTED",
+            ),
         };
-        // Both log this line once the voice port is open, the file transfer port has its
-        // own.
-        let request = GenericImage::new(image, tag)
-            .with_exposed_port(VOICE_PORT.udp())
+        GenericImage::new(image, tag)
+            // Both log this line once the voice port is open, the file transfer port has
+            // its own.
             .with_wait_for(WaitFor::message_on_stdout(format!(
                 "listening on 0.0.0.0:{VOICE_PORT}"
             )))
+            // Only the voice port, to a free port of the host. Without a mapped port every
+            // port of the image is published, ServerQuery too.
+            .with_mapped_port(0, VOICE_PORT.udp())
+            .with_env_var(license, "accept")
             .with_container_name(format!("tsmusic-test-{run}-{name}"))
             .with_log_consumer(Prefixed(name.to_owned()))
-            .with_startup_timeout(START_TIMEOUT);
-        let request = match self {
-            Self::Ts3 => request.with_env_var("TS3SERVER_LICENSE", "accept"),
-            Self::Ts6 => request.with_env_var("TSSERVER_LICENSE_ACCEPTED", "accept"),
-        };
-        request
+            .with_startup_timeout(START_TIMEOUT)
             .start()
             .await
             .unwrap_or_else(|err| panic!("the {name} server did not start: {err}"))
