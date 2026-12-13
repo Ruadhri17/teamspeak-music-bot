@@ -139,6 +139,18 @@ ts-down:
 ts-logs:
     {{compose}} logs -f ts3
 
+# Start the local TeamSpeak 6 server (beta) next to the TeamSpeak 3 one, at localhost:9988
+ts6-up:
+    {{compose}} --profile ts6 up -d ts6
+
+# Follow the local TeamSpeak 6 server logs
+ts6-logs:
+    {{compose}} --profile ts6 logs -f ts6
+
 # Show the server admin token, printed by the server on its first start only
 ts-token:
     @{{compose}} logs ts3 | grep -i token || { echo "no token in the logs: the server prints it only on its first start with an empty volume" >&2; exit 1; }
+
+# Show the TeamSpeak 6 server admin token, printed on its first start only
+ts6-token:
+    @{{compose}} --profile ts6 logs ts6 | grep -i token || { echo "no token in the logs: the server prints it only on its first start with an empty volume" >&2; exit 1; }
