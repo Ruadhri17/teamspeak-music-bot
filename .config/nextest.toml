@@ -1,0 +1,8 @@
+# `cargo nextest` settings, used by `just system-test`. Plain `cargo test` ignores this file.
+
+# The system tests start containers: slow, and a test is stopped after 3 minutes.
+[profile.system]
+slow-timeout = { period = "60s", terminate-after = 3 }
+fail-fast = false
+# Every test starts a TeamSpeak server and a bot, more at once slow the machine down.
+test-threads = 4

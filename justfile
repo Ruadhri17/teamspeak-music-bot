@@ -3,6 +3,8 @@
 compose := "docker compose -f dev/docker-compose.yml"
 # Keep in step with the deny job in .github/workflows/ci.yml.
 deny_version := "0.22.1"
+# cargo-nextest runs the system tests.
+nextest_version := "0.9.152"
 # Keep in step with the licenses job in .github/workflows/build.yml.
 about_version := "0.9.3"
 
@@ -12,10 +14,10 @@ default:
 
 # Format check, lints, tests and cargo-deny. Run before every commit.
 check:
-    cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
     cargo test
-    cargo deny check
+    cargo deny --workspace check
 
 # A C compiler and cmake build the bundled opus, ffmpeg runs in the tests. At the end
 # `tsmusic setup --tools-only` installs the missing yt-dlp and deno, without the service.
@@ -36,13 +38,14 @@ deps:
     fi
     rustup component add rustfmt clippy
     cargo install --locked cargo-deny@{{deny_version}}
+    cargo install --locked cargo-nextest@{{nextest_version}}
     cargo install --locked cargo-about@{{about_version}}
     cargo build
     sudo ./target/debug/tsmusic setup --tools-only --yes
 
 # Known vulnerabilities, licenses and sources of the dependencies, see deny.toml
 deny:
-    cargo deny check
+    cargo deny --workspace check
 
 # Notices of the crates built into the binary, as published with a release, see about.toml
 licenses:
@@ -50,11 +53,24 @@ licenses:
 
 # Format all code
 fmt:
-    cargo fmt
+    cargo fmt --all
 
 # Run tests, e.g. `just test config::`
 test *filter:
     cargo test {{filter}}
+
+# The bot is built on the host and copied into the image, see tests/images/bot.Dockerfile.
+# With TESTCONTAINERS_COMMAND=keep the containers stay for a look afterwards.
+# System tests: the bot against fresh TeamSpeak 3 and 6 servers in Docker, e.g. `just system-test ping`
+system-test *filter:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --locked
+    context=$(mktemp -d)
+    trap 'rm -rf "$context"' EXIT
+    cp "${CARGO_TARGET_DIR:-target}/debug/tsmusic" "$context/"
+    docker build -q -f tests/images/bot.Dockerfile -t tsmusic-test-bot "$context" >/dev/null
+    cargo nextest run --locked -p system-tests --profile system {{filter}}
 
 # Create config.toml in the repo root from the template, an existing one is kept
 init:

@@ -51,8 +51,9 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends ffmpeg
 
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
+      # The system tests too, they only run with `just system-test`, which needs Docker.
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
   msrv:
@@ -67,7 +68,7 @@ jobs:
 
       # The oldest Rust the bot claims to build with, from `rust-version` in Cargo.toml.
       - id: msrv
-        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].rust_version')" >>"$GITHUB_OUTPUT"
+        run: echo "version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "teamspeak-music-bot") | .rust_version')" >>"$GITHUB_OUTPUT"
 
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -90,4 +91,4 @@ jobs:
           tool: cargo-deny@0.22.1
           fallback: none
 
-      - run: cargo deny --locked check
+      - run: cargo deny --locked --workspace check
