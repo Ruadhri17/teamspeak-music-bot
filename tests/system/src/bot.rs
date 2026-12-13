@@ -1,8 +1,12 @@
-use std::{env, net::IpAddr};
+use std::env;
 
 use testcontainers::{ContainerAsync, GenericImage, ImageExt, core::WaitFor, runners::AsyncRunner};
 
-use crate::{START_TIMEOUT, logs::Prefixed, server::VOICE_PORT};
+use crate::{
+    START_TIMEOUT,
+    logs::Prefixed,
+    server::{SERVER_HOST, VOICE_PORT},
+};
 
 /// The bot image of this run, `name:tag`. `just system-test` builds it from the bot of the
 /// working tree with a tag of its own, so runs from other trees at the same time do not
@@ -25,14 +29,14 @@ impl Bot {
     }
 }
 
-/// Starts one bot service with `N` bots, all on the server at once, in a container called
-/// after `run` and `label`, which also marks its logs. Returns once the first bot found its
+/// Starts one bot service with `N` bots, all on the server at once, in a container on the
+/// network `run`, called after `run` and `label`, which also marks its logs. The bots reach
+/// the server by its name, as they would a real one. Returns once the first bot found its
 /// home channel on the server. The first bot is called `nickname`, the others get their
 /// number after it, as the bot names them.
 pub(crate) async fn start<const N: usize>(
     run: &str,
     label: &str,
-    server_ip: IpAddr,
     nickname: &str,
 ) -> (ContainerAsync<GenericImage>, [Bot; N]) {
     let image = env::var(IMAGE_VARIABLE).unwrap_or_else(|_| {
@@ -44,7 +48,7 @@ pub(crate) async fn start<const N: usize>(
     // The description is empty as a fresh server does not let guests set it.
     let config = format!(
         "[teamspeak]\n\
-         address = \"{server_ip}:{VOICE_PORT}\"\n\
+         address = \"{SERVER_HOST}:{VOICE_PORT}\"\n\
          nickname = \"{nickname}\"\n\
          description = \"\"\n\
          \n\
@@ -66,7 +70,8 @@ pub(crate) async fn start<const N: usize>(
         // as a bot nobody sees.
         .with_wait_for(WaitFor::message_on_either_std("home channel:"))
         .with_copy_to("/bot/config.toml", config.into_bytes())
-        .with_container_name(format!("tsmusic-test-{run}-{label}"))
+        .with_network(run)
+        .with_container_name(format!("{run}-{label}"))
         .with_log_consumer(Prefixed(label.to_owned()))
         .with_startup_timeout(START_TIMEOUT)
         .start()

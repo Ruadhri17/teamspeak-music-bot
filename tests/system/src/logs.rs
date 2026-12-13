@@ -1,7 +1,8 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, pin::Pin};
 
 use futures::{FutureExt, future::BoxFuture};
 use testcontainers::core::logs::{LogFrame, consumer::LogConsumer};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 /// Prints every line a container logs with its name in front. The test runner shows the
 /// output of a failed test, so the logs of the server and the bot come with it.
@@ -10,10 +11,31 @@ pub(crate) struct Prefixed(pub(crate) String);
 impl LogConsumer for Prefixed {
     fn accept<'a>(&'a self, record: &'a LogFrame) -> BoxFuture<'a, ()> {
         for line in String::from_utf8_lossy(record.bytes()).lines() {
-            println!("[{}] {}", self.0, redacted(line));
+            print(&self.0, line);
         }
         futures::future::ready(()).boxed()
     }
+}
+
+/// Prints the lines of a followed log after the first `skip`, like `Prefixed`. For a
+/// container started again, whose log testcontainers no longer follows. The log starts
+/// with the lines of the earlier starts, they were printed already. Ends with the log,
+/// when the container stops.
+pub(crate) fn follow(name: &'static str, log: Pin<Box<dyn AsyncBufRead + Send>>, skip: usize) {
+    tokio::spawn(async move {
+        let mut lines = log.lines();
+        let mut seen = 0;
+        while let Ok(Some(line)) = lines.next_line().await {
+            seen += 1;
+            if seen > skip {
+                print(name, &line);
+            }
+        }
+    });
+}
+
+fn print(name: &str, line: &str) {
+    println!("[{name}] {}", redacted(line));
 }
 
 /// A server prints its admin privilege key as `token=...`, its query key as `apikey=...`

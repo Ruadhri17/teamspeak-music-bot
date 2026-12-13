@@ -68,10 +68,15 @@ test *filter:
 system-test *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    # Containers of a run stopped halfway, whose test process is gone.
+    # Containers and networks of a run stopped halfway, whose test process is gone, named
+    # tsmusic-test-<pid>-... The containers first, a network in use cannot go. Another run
+    # may remove the same ones at the same time, `-f` takes the ones already gone.
+    alive() { local pid=${1#tsmusic-test-}; [ -d "/proc/${pid%%-*}" ]; }
     for name in $(docker ps -a --filter name=^tsmusic-test- --format '{{{{.Names}}'); do
-        pid=${name#tsmusic-test-}
-        [ -d "/proc/${pid%%-*}" ] || docker rm -f "$name" >/dev/null
+        alive "$name" || docker rm -f "$name" >/dev/null
+    done
+    for name in $(docker network ls --filter name=^tsmusic-test- --format '{{{{.Name}}'); do
+        alive "$name" || docker network rm -f "$name" >/dev/null
     done
     cargo build --locked
     target=$(cargo metadata --format-version 1 --no-deps | sed -E 's/.*"target_directory":"([^"]*)".*/\1/')
