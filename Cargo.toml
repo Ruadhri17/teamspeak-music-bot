@@ -8,6 +8,12 @@ rust-version = "1.93"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Ruadhri17/teamspeak-music-bot"
 
+# The system tests are a member, but `cargo build`, `test` and `clippy` in the root take
+# only the bot. `just system-test` runs them.
+[workspace]
+members = [".", "tests/system"]
+default-members = ["."]
+
 [[bin]]
 name = "tsmusic"
 path = "src/main.rs"

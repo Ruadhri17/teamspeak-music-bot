@@ -56,7 +56,7 @@ Contributions are welcome:
 
 1. Fork the repository and create a branch.
 2. Run `just deps` once, it installs what building and testing need.
-3. Make the change, with tests where it makes sense, and run `just check` (format, lints, tests, cargo-deny).
+3. Make the change, with tests where it makes sense, and run `just check` (format, lints, tests, cargo-deny). `just system-test` runs the bot against real TeamSpeak 3 and 6 servers, it needs Docker.
 4. Open a pull request to `main`. The pull request template lists what to check.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:` ...). Using AI tools is fine, as long as you understand the change and have tested it yourself.
