@@ -4,9 +4,16 @@ use std::{
     sync::atomic::{AtomicU32, Ordering},
 };
 
-use testcontainers::{ContainerAsync, GenericImage, core::IntoContainerPort};
+use testcontainers::{
+    ContainerAsync, GenericImage,
+    core::{ExecCommand, IntoContainerPort},
+};
 
-use crate::{Bot, Listener, Server, bot, server::VOICE_PORT};
+use crate::{
+    Bot, Listener, Server,
+    bot::{self, AVATAR, Extra, NOT_AN_IMAGE},
+    server::VOICE_PORT,
+};
 
 /// One test's world: a fresh server on a Docker network of its own, and the bots and
 /// listeners on it. A bot of another test, even one left behind by a run stopped halfway,
@@ -68,11 +75,27 @@ impl Stack {
     /// A service of `N` bots, `nickname`, `nickname 2` and so on, on their way to the
     /// server. Every bot waits at home, none is parked.
     pub async fn fleet<const N: usize>(&mut self, nickname: &str) -> [Bot; N] {
+        self.service(nickname, Extra::Nothing).await
+    }
+
+    /// The bot with `nickname` and an avatar, on its way to the server.
+    pub async fn bot_with_avatar(&mut self, nickname: &str) -> Bot {
+        let [bot] = self.service(nickname, Extra::Avatar(AVATAR)).await;
+        bot
+    }
+
+    /// The bot with `nickname` and an avatar that is not an image, on its way to the server.
+    pub async fn bot_with_broken_avatar(&mut self, nickname: &str) -> Bot {
+        let [bot] = self.service(nickname, Extra::Avatar(NOT_AN_IMAGE)).await;
+        bot
+    }
+
+    async fn service<const N: usize>(&mut self, nickname: &str, extra: Extra) -> [Bot; N] {
         let label = match self.bots.len() {
             0 => "bot".to_owned(),
             count => format!("bot{}", count + 1),
         };
-        let (container, bots) = bot::start(&self.run, &label, nickname).await;
+        let (container, bots) = bot::start(&self.run, &label, nickname, extra).await;
         self.bots.push(container);
         bots
     }
@@ -80,6 +103,26 @@ impl Stack {
     /// A TeamSpeak client called `name`, connected and in the default channel.
     pub async fn listener(&self, name: &str) -> Listener {
         Listener::connect(self.listener_address, name).await
+    }
+
+    /// The file `name` the server keeps for itself, like an avatar, read in its container.
+    /// The listeners on the host cannot download it: the server sends them to its file
+    /// transfer port, which is not published.
+    pub async fn server_file(&self, name: &str) -> Vec<u8> {
+        let find = [
+            "find", ".", "-name", name, "-type", "f", "-exec", "cat", "{}", "+",
+        ];
+        let mut found = self
+            .container
+            .exec(ExecCommand::new(find))
+            .await
+            .unwrap_or_else(|err| panic!("cannot look for {name} on the server: {err}"));
+        let file = found
+            .stdout_to_vec()
+            .await
+            .expect("the output of find can be read");
+        assert!(!file.is_empty(), "the server has no file {name}");
+        file
     }
 
     /// Everything the bot services logged so far, for a test that checks what a bot did

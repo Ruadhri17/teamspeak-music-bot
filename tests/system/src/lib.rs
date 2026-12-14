@@ -19,8 +19,10 @@ mod stack;
 
 use std::time::Duration;
 
+use md5::{Digest, Md5};
+
 pub use bot::Bot;
-pub use listener::{Chat, Heard, Listener};
+pub use listener::{Avatar, Chat, Heard, Listener};
 pub use server::Server;
 pub use stack::Stack;
 
@@ -47,6 +49,11 @@ pub fn played(current: &str) -> Duration {
         })
         .map(Duration::from_secs)
         .unwrap_or_else(|| panic!("not a time in the answer to !current: {current}"))
+}
+
+/// The MD5 of `bytes` in lowercase hex, as TeamSpeak names an avatar.
+pub fn md5_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Md5::digest(bytes))
 }
 
 #[cfg(test)]
