@@ -31,6 +31,8 @@ RUN ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=60 /bot/music
     && ffmpeg -loglevel error -f lavfi -i sine=frequency=880:duration=60 /bot/music/beep.flac \
     && ffmpeg -loglevel error -f lavfi -i sine=frequency=660:duration=2 /bot/music/short.flac \
     && printf 'not a song' >/bot/music/broken.flac
+# The avatar of the bots that have one, larger than an avatar so the bot scales it down.
+RUN ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360 -frames:v 1 /bot/avatar.png
 COPY tsmusic /usr/local/bin/tsmusic
 USER tsmusic
 WORKDIR /bot

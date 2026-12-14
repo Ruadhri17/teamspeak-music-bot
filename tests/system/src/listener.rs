@@ -37,6 +37,15 @@ pub enum Chat {
     Server,
 }
 
+/// A client's avatar as the listener sees it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Avatar {
+    /// The MD5 of the image, as the client set it. Empty without an avatar.
+    pub hash: String,
+    /// The name of the file the server keeps it in, see `Stack::server_file`.
+    pub file: String,
+}
+
 /// A chat message the listener got from someone else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Heard {
@@ -86,6 +95,7 @@ struct Seen {
     pitch: HashMap<u16, Pitch>,
     /// How many voice packets of each client did not decode.
     undecodable: HashMap<u16, u64>,
+    avatars: HashMap<u16, Avatar>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -112,6 +122,11 @@ impl Seen {
             .and_then(|id| self.voice.get(&id))
             .copied()
             .unwrap_or(0)
+    }
+
+    fn avatar_of(&self, nickname: &str) -> Option<&Avatar> {
+        self.client_id(nickname)
+            .and_then(|id| self.avatars.get(&id))
     }
 
     fn pitch_of(&self, nickname: &str) -> Option<Pitch> {
@@ -258,6 +273,26 @@ impl Listener {
                 .is_some_and(|pitch| pitch.windows > before + 1 && is_tone(pitch.hz, hz))
         })
         .await;
+    }
+
+    /// The avatar of `bot`, its hash is empty while it has none.
+    pub fn avatar(&self, bot: &Bot) -> Avatar {
+        self.seen
+            .borrow()
+            .avatar_of(bot.nickname())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Waits until `bot` has an avatar.
+    pub async fn wait_for_avatar(&mut self, bot: &Bot) -> Avatar {
+        let nickname = bot.nickname();
+        self.wait_until(&format!("an avatar of {nickname}"), |seen| {
+            seen.avatar_of(nickname)
+                .is_some_and(|avatar| !avatar.hash.is_empty())
+        })
+        .await;
+        self.avatar(bot)
     }
 
     /// Waits until `bot` has sent no voice for `SILENCE`, giving up after `REPLY_TIMEOUT`.
@@ -493,12 +528,29 @@ fn publish(name: &str, connection: &Connection, seen: &watch::Sender<Seen>) {
         .values()
         .map(|client| (client.id.0, (client.name.clone(), client.channel.0)))
         .collect();
+    // TeamSpeak clients find an avatar by the client's unique ID in a form of its own.
+    let avatars = state
+        .clients
+        .values()
+        .map(|client| {
+            let avatar = Avatar {
+                hash: client.avatar_hash.clone(),
+                file: client
+                    .uid
+                    .as_ref()
+                    .map(|uid| format!("avatar_{}", uid.as_avatar()))
+                    .unwrap_or_default(),
+            };
+            (client.id.0, avatar)
+        })
+        .collect();
     let own_channel = state
         .clients
         .get(&state.own_client)
         .map(|client| client.channel.0);
     seen.send_modify(|seen| {
         seen.clients = clients;
+        seen.avatars = avatars;
         seen.own_channel = own_channel;
     });
 }
