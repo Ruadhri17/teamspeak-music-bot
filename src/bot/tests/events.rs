@@ -906,7 +906,7 @@ async fn the_artist_and_the_track_are_escaped_only_in_a_message() {
 
 const SLOW_YT_DLP: &str = r#"
 for arg; do target=$arg; done
-phrase=${target#ytsearch1:}
+phrase=${target#ytsearch5:}
 sleep 0.3
 case $phrase in
     fail*) echo "ERROR: [youtube] something went wrong" >&2; exit 1 ;;

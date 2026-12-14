@@ -87,12 +87,12 @@ For a **link**, the bot recognizes the service and whether it is a track, an alb
 
 A link that is not from YouTube, SoundCloud or Twitch plays as an internet radio. [What the bot plays](sources.md) lists, for each service, which links work, what the bot refuses and what it answers.
 
-**Search phrases** go to the service's search as you typed them, and the bot adds the **first result**.
+**Search phrases** go to the service's search as you typed them, and the bot adds the **first result**. On YouTube that is the first video that can play: channels, playlists and premieres that have not started are skipped.
 
 - By default the bot searches for a **track** (`--track`).
 - `--album` and `--playlist` add the whole album or playlist found, like its link, with the same song limit:
   - `--album` searches the albums of YouTube Music, and shows its songs as `artist - track`.
-  - `--playlist` searches **public playlists** on YouTube and skips mixes.
+  - `--playlist` searches **public playlists** on YouTube and skips mixes and channels.
   - SoundCloud, radio and local files have no album or playlist search. Add a SoundCloud set by its link.
 - The search uses the **default source** (YouTube, unless the configuration changes it). `--source` picks another one:
 
@@ -136,7 +136,7 @@ Examples:
 - A song shows its uploader and length, e.g. `1. Get Lucky (Daft Punk, 4:09)`. A live stream has no length.
 - A station shows the format of its stream, e.g. `1. Jazz Radio (MP3 128 kbit/s)`.
 - `--album` lists albums of YouTube Music with their artists and song counts, e.g. `1. Random Access Memories (Daft Punk, 13 songs)`. The artist is the one of the first song, so a compilation shows its first performer. It takes a few seconds longer: the search gives only the albums, the bot then reads each of them.
-- `--playlist` lists public playlists of YouTube with their channels, e.g. `1. Chill Evening (Redlist)`. It skips mixes, so the list can be shorter.
+- `--playlist` lists public playlists of YouTube with their channels, e.g. `1. Chill Evening (Redlist)`. It skips mixes and channels, so the list can be shorter.
 - Albums and playlists are only on YouTube (`!search finds albums and playlists only on YouTube`).
 - `!pick` of an album or a playlist adds all its songs, like `!play --album`, with the same song limit.
 - It lists at most 5 results by default, up to 10 if the administrator changes it.

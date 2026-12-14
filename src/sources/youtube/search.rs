@@ -26,6 +26,8 @@ const YTM_SEARCH_URL: &str = "https://music.youtube.com/search";
 const YTM_BROWSE_URL: &str = "https://music.youtube.com/browse/";
 /// How many results of an album or playlist search are read, the first usable one wins.
 const SEARCH_RESULTS: NonZeroUsize = NonZeroUsize::new(5).expect("not zero");
+/// The start of the ID of a channel. A search for playlists finds channels too.
+const CHANNEL_ID: &str = "UC";
 /// The start of the ID of an album on YouTube Music, it opens as the album's playlist.
 const ALBUM_BROWSE_ID: &str = "MPREb_";
 /// What `!search` reads of each album: its name, its song count and the artist of its
@@ -56,7 +58,7 @@ pub(super) async fn search_list(
 }
 
 /// Up to `count` playlists a search for `phrase` finds, each with its channel, for
-/// `!search`. Mixes and results without a title are left out.
+/// `!search`. Mixes, channels and results without a title are left out.
 pub(super) async fn search_playlists(
     yt_dlp: &Path,
     config: &YoutubeConfig,
@@ -71,7 +73,7 @@ pub(super) async fn search_playlists(
         .filter_map(|result| {
             let Some(id) = playlist_id(&result.id) else {
                 debug!(
-                    "playlist result {} left out: a mix or not a playlist",
+                    "playlist result {} left out: a mix, a channel or not a playlist",
                     result.id
                 );
                 return None;
@@ -173,9 +175,10 @@ fn list_url(id: &str, kind: ListSearch) -> Option<String> {
     }
 }
 
-/// The playlist of a search result, `None` for a mix or an ID of another kind.
+/// The playlist of a search result, `None` for a mix, a channel or an ID of another kind.
+/// A channel has the same `ie_key` as a playlist, only its ID tells them apart.
 fn playlist_id(id: &str) -> Option<PlaylistId> {
-    if id.starts_with(MIX_ID) {
+    if id.starts_with(MIX_ID) || id.starts_with(CHANNEL_ID) {
         return None;
     }
     id.parse().ok()

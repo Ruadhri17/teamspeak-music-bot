@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::{VIDEO_JSON, entry, lasting, parse_output, search_json, track};
+use super::{CHANNEL, VIDEO_JSON, entry, lasting, parse_output, search_json, track};
 use crate::sources::{Playlist, TrackRef, youtube::YoutubeError, yt_dlp::length};
 
 #[test]
@@ -257,4 +257,24 @@ fn a_live_stream_has_no_length() {
         parse_output(json.as_bytes()).unwrap().tracks,
         [track("5NV6Rdv1a3I", "Live")]
     );
+}
+
+const PLAYLIST: &str = r#"{"_type": "url", "ie_key": "YoutubeTab", "id": "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP", "title": "Evening"}"#;
+
+#[test]
+fn channels_and_playlists_found_by_a_search_are_left_out() {
+    let json = search_json(&[CHANNEL, PLAYLIST, &entry("B76FVReTlQI", "zielona noc")].join(","));
+    assert_eq!(
+        parse_output(json.as_bytes()).unwrap().tracks,
+        [track("B76FVReTlQI", "zielona noc")]
+    );
+}
+
+#[test]
+fn a_search_of_only_channels_finds_nothing() {
+    let json = search_json(CHANNEL);
+    assert!(matches!(
+        parse_output(json.as_bytes()),
+        Err(YoutubeError::NoResults)
+    ));
 }

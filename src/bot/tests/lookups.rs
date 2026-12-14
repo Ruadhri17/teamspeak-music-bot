@@ -9,7 +9,7 @@ use crate::{config::SourceKind, teamspeak::ReplyTo};
 
 const SCRIPT: &str = r#"
 for arg; do target=$arg; done
-phrase=${target#ytsearch1:}
+phrase=${target#ytsearch5:}
 dir=$(dirname "$0")
 case $phrase in
     slow*) sleep 1 ;;
@@ -148,7 +148,7 @@ async fn queue_clear_cancels_lookups_and_kills_yt_dlp() {
 
 const COUNTING: &str = r#"
 for arg; do target=$arg; done
-phrase=${target#ytsearch1:}
+phrase=${target#ytsearch5:}
 dir=$(dirname "$0")
 mkdir "$dir/running.$phrase"
 others=$(ls -d "$dir"/running.* | wc -l)
