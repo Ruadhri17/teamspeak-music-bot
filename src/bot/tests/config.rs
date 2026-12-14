@@ -2,7 +2,7 @@ use std::{
     fs,
     num::{NonZeroU8, NonZeroUsize},
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -17,7 +17,7 @@ use crate::{
     permissions::Role,
     secrets::{Proxy, Secret},
     sources::{Location, TrackRef},
-    teamspeak::{Author, ReplyTo},
+    teamspeak::{Author, ReplyTo, TeamspeakRequest},
 };
 
 fn admin(h: &mut Harness, text: &str) -> Option<String> {
@@ -443,6 +443,114 @@ async fn a_missing_cookie_file_is_not_taken() {
     );
     assert!(answer.contains("cookies_file"), "{answer}");
     assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_missing_avatar_is_not_taken() {
+    let mut h = Harness::new();
+    let before = running(&h);
+    let missing = h.dir.path().join("no-avatar.png");
+    write(&h, |config| config.teamspeak.avatar = Some(missing));
+    let answer = reload(&mut h).await;
+    assert!(
+        answer.starts_with("the config was not reloaded, the bot keeps the running one: "),
+        "{answer}"
+    );
+    assert!(answer.contains("teamspeak.avatar"), "{answer}");
+    assert_eq!(running(&h), before);
+}
+
+fn draw(path: &Path, source: &str) {
+    let status = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", source])
+        .args(["-frames:v", "1"])
+        .arg(path)
+        .status()
+        .expect("ffmpeg is installed");
+    assert!(status.success());
+}
+
+fn with_avatar() -> (Harness, PathBuf) {
+    let mut h = Harness::with_config_in(|config, dir| {
+        config.teamspeak.avatar = Some(dir.join("avatar.png"));
+    });
+    let path = h.dir.path().join("avatar.png");
+    draw(&path, "testsrc=size=64x64");
+    h.teamspeak_requests();
+    (h, path)
+}
+
+async fn reload_requests(h: &mut Harness) -> Vec<TeamspeakRequest> {
+    assert_eq!(admin(h, "!config reload"), None);
+    h.settle_reloads().await;
+    h.teamspeak_requests()
+}
+
+fn reloaded(answer: &str) -> TeamspeakRequest {
+    TeamspeakRequest::SendMessage {
+        to: ReplyTo::Client(1),
+        text: answer.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn a_reload_makes_the_avatar_again_even_with_nothing_changed() {
+    let (mut h, path) = with_avatar();
+    write(&h, |_| {});
+    let Ok([TeamspeakRequest::SetAvatar(Some(first)), answer]) =
+        <[_; 2]>::try_from(reload_requests(&mut h).await)
+    else {
+        panic!("no avatar sent");
+    };
+    assert_eq!(answer, reloaded("config reloaded, nothing changed"));
+
+    draw(&path, "testsrc2=size=64x64");
+    let Ok([TeamspeakRequest::SetAvatar(Some(second)), _]) =
+        <[_; 2]>::try_from(reload_requests(&mut h).await)
+    else {
+        panic!("no avatar sent");
+    };
+    assert_ne!(first, second);
+}
+
+#[tokio::test]
+async fn a_reload_that_removes_the_avatar_clears_it() {
+    let (mut h, _) = with_avatar();
+    write(&h, |config| config.teamspeak.avatar = None);
+    let requests = reload_requests(&mut h).await;
+    assert_eq!(
+        requests.first(),
+        Some(&TeamspeakRequest::SetAvatar(None)),
+        "{requests:?}"
+    );
+    assert_eq!(running(&h).teamspeak.avatar, None);
+}
+
+#[tokio::test]
+async fn an_avatar_that_is_no_image_is_not_taken() {
+    let (mut h, path) = with_avatar();
+    let before = running(&h);
+    fs::write(&path, b"not an image").unwrap();
+    write(&h, |config| config.queue.max_len = NonZeroUsize::new(3));
+    let answer = reload(&mut h).await;
+    assert!(
+        answer.starts_with(
+            "the config was not reloaded, the bot keeps the running one: teamspeak.avatar: \
+             ffmpeg could not read the image"
+        ),
+        "{answer}"
+    );
+    assert_eq!(running(&h), before);
+}
+
+#[tokio::test]
+async fn a_reload_without_an_avatar_sends_none() {
+    let mut h = Harness::new();
+    write(&h, |_| {});
+    assert_eq!(
+        reload_requests(&mut h).await,
+        [reloaded("config reloaded, nothing changed")]
+    );
 }
 
 #[tokio::test]

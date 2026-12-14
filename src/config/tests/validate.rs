@@ -152,6 +152,9 @@ fn empty_required_values_are_rejected() {
 #[test]
 fn empty_optional_values_are_rejected() {
     assert_each_rejected(&[
+        ("teamspeak.avatar", |c| {
+            c.teamspeak.avatar = Some(PathBuf::new())
+        }),
         ("sources.local.music_dir", |c| {
             c.sources.local.music_dir = Some(PathBuf::new())
         }),

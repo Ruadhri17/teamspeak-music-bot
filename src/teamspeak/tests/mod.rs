@@ -1,3 +1,4 @@
+mod avatar;
 mod channel;
 mod control;
 mod event;

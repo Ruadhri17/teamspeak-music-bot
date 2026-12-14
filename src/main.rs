@@ -28,7 +28,7 @@ use clap::Parser;
 
 use cli::{Cli, Command};
 use config::{BotNumber, Config, ConfigLocation, LogLevel};
-use deps::{MIN_FFMPEG_MAJOR, check_cookies, check_dependencies, ffmpeg_too_old};
+use deps::{MIN_FFMPEG_MAJOR, check_avatar, check_cookies, check_dependencies, ffmpeg_too_old};
 use fleet::{Fleet, NoBotLeft};
 use secrets::Secrets;
 use tokio::signal::unix::{SignalKind, signal};
@@ -99,6 +99,7 @@ async fn run(location: &ConfigLocation, log_level: Option<LogLevel>) -> anyhow::
     let secrets = Secrets::load(&config.paths.secrets_file)?;
     use_proxy(&mut config, &secrets);
     check_cookies(&config)?;
+    check_avatar(&config)?;
 
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
