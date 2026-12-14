@@ -2,8 +2,8 @@ use std::{path::PathBuf, time::Duration};
 
 use crate::{
     config::{
-        ChannelRef, Config, Destination, EventVolume, Sound, Trigger, Volume, validate::validate,
-        values::PlayerClient,
+        ChannelRef, Config, Destination, EventAvatar, EventVolume, Sound, Trigger, Volume,
+        validate::validate, values::PlayerClient,
     },
     template::Template,
 };
@@ -427,6 +427,18 @@ fn song_start_cannot_play_a_sound() {
     assert_eq!(
         validate(&config).unwrap_err().to_string(),
         "events.on_song_start.sound: on_song_start cannot play a sound, the song already plays"
+    );
+}
+
+#[test]
+fn only_song_start_shows_the_picture_of_the_song() {
+    let mut config = Config::default();
+    config.events.on_song_start.avatar = Some(EventAvatar::Song);
+    assert!(validate(&config).is_ok());
+    config.events.on_idle.avatar = Some(EventAvatar::Song);
+    assert_eq!(
+        validate(&config).unwrap_err().to_string(),
+        "events.on_idle.avatar: only on_song_start has a song to show"
     );
 }
 

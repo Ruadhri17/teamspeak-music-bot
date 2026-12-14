@@ -9,7 +9,10 @@ use tempfile::TempDir;
 use tokio::time::Instant;
 use tsclientlib::{FiletransferHandle, MessageHandle};
 
-use crate::teamspeak::avatar::{Avatar, AvatarState, Step, UPLOAD_GIVE_UP, convert, load_image};
+use crate::teamspeak::{
+    TeamspeakRequest,
+    avatar::{Avatar, AvatarState, Step, UPLOAD_GIVE_UP, load_image, make_avatar},
+};
 
 fn image(dir: &TempDir, size: &str) -> PathBuf {
     drawn(dir, &format!("testsrc=size={size}"))
@@ -132,6 +135,156 @@ fn nothing_wanted_drops_a_running_load() {
 }
 
 #[test]
+fn the_picture_of_a_song_is_shown_over_the_avatar_and_gives_way_to_it() {
+    let mut state = AvatarState::default();
+    let own = ready(&mut state, b"own");
+    let song = avatar(b"song");
+    let song_hash = song.hash.clone();
+    state.set_song(Some(Arc::new(song)));
+    assert_eq!(
+        state.next_step(&own, Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"song"))))
+    );
+    assert!(state.is_wanted(&avatar(b"song")));
+    assert!(!state.is_wanted(&avatar(b"own")));
+    assert_eq!(state.next_step(&song_hash, Instant::now()), None);
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&song_hash, Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn the_picture_of_a_song_is_shown_without_an_avatar_and_cleared_after() {
+    let mut state = AvatarState::default();
+    let song = avatar(b"song");
+    let song_hash = song.hash.clone();
+    state.set_song(Some(Arc::new(song)));
+    assert_eq!(
+        state.next_step("", Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"song"))))
+    );
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&song_hash, Instant::now()),
+        Some(Step::Clear)
+    );
+}
+
+#[test]
+fn the_picture_of_a_song_is_shown_while_the_avatar_loads() {
+    let mut state = AvatarState::default();
+    let load = state.start_load();
+    state.set_song(Some(Arc::new(avatar(b"song"))));
+    assert_eq!(
+        state.next_step("abc", Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"song"))))
+    );
+    assert!(state.loaded(load, avatar(b"own")));
+    assert!(state.is_wanted(&avatar(b"song")));
+    state.set_song(None);
+    assert!(state.is_wanted(&avatar(b"own")));
+}
+
+#[test]
+fn a_new_avatar_during_a_song_waits_for_its_end() {
+    let mut state = AvatarState::default();
+    let song = avatar(b"song");
+    let song_hash = song.hash.clone();
+    state.set_song(Some(Arc::new(song)));
+    state.set(Some(Arc::new(avatar(b"own"))));
+    assert_eq!(state.next_step(&song_hash, Instant::now()), None);
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&song_hash, Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn a_song_over_an_avatar_that_could_not_be_made_is_cleared_after_it() {
+    let mut state = AvatarState::default();
+    state.start_load();
+    let song = avatar(b"song");
+    let song_hash = song.hash.clone();
+    state.set_song(Some(Arc::new(song)));
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&song_hash, Instant::now()),
+        Some(Step::Clear)
+    );
+}
+
+#[test]
+fn an_avatar_made_during_a_song_is_shown_after_it() {
+    let mut state = AvatarState::default();
+    let load = state.start_load();
+    let song = avatar(b"song");
+    let song_hash = song.hash.clone();
+    state.set_song(Some(Arc::new(song)));
+    assert!(state.loaded(load, avatar(b"own")));
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&song_hash, Instant::now()),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn the_hash_set_last_counts_until_the_server_tells_it_back() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    state.set_song(Some(Arc::new(avatar(b"song"))));
+    let (id, _) = upload(&mut state, &own, now);
+    let song = state.upload_ended(id).unwrap();
+    state.shown(&song.hash);
+    state.set_song(None);
+    assert_eq!(
+        state.next_step(&own, now),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn the_server_telling_back_the_hash_ends_its_wait() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    state.shown(&own);
+    assert_eq!(state.next_step(&own, now), None);
+    assert_eq!(
+        state.next_step("", now),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn a_cleared_avatar_counts_until_the_server_tells_it_back() {
+    let mut state = AvatarState::default();
+    state.cleared();
+    assert_eq!(state.next_step("abc", Instant::now()), None);
+}
+
+#[test]
+fn the_requests_about_the_avatar_are_taken_and_the_others_given_back() {
+    let mut state = AvatarState::default();
+    let own = Some(Arc::new(avatar(b"own")));
+    let song = Some(Arc::new(avatar(b"song")));
+    assert!(state.take(TeamspeakRequest::SetAvatar(own)).is_none());
+    assert!(state.take(TeamspeakRequest::SetSongAvatar(song)).is_none());
+    assert!(state.is_wanted(&avatar(b"song")));
+    assert!(state.take(TeamspeakRequest::SetSongAvatar(None)).is_none());
+    assert!(state.is_wanted(&avatar(b"own")));
+    let other = TeamspeakRequest::SetNickname("bot".into());
+    assert!(matches!(
+        state.take(other),
+        Some(TeamspeakRequest::SetNickname(name)) if name == "bot"
+    ));
+}
+
+#[test]
 fn only_one_upload_runs_and_its_end_brings_the_next_step() {
     let mut state = AvatarState::default();
     let now = Instant::now();
@@ -173,7 +326,7 @@ fn a_shown_upload_is_not_uploaded_again() {
     let (id, _) = upload(&mut state, "", now);
     let ended = state.upload_ended(id).unwrap();
     assert!(state.is_wanted(&ended));
-    state.shown();
+    state.shown(&ended.hash);
     assert_eq!(state.next_step(&hash, now), None);
 }
 
@@ -283,7 +436,7 @@ async fn the_same_image_gives_the_same_hash() {
 
 #[tokio::test]
 async fn text_is_not_an_image_and_ffmpeg_says_why() {
-    let err = convert(Path::new("ffmpeg"), b"not an image".to_vec())
+    let err = make_avatar(Path::new("ffmpeg"), b"not an image".to_vec())
         .await
         .unwrap_err()
         .to_string();
@@ -319,8 +472,23 @@ async fn an_image_over_20_mb_is_not_read() {
 
 #[tokio::test]
 async fn a_missing_ffmpeg_is_named() {
-    let err = convert(Path::new("/nonexistent/ffmpeg"), b"x".to_vec())
+    let err = make_avatar(Path::new("/nonexistent/ffmpeg"), b"x".to_vec())
         .await
         .unwrap_err();
     assert_eq!(err.to_string(), "/nonexistent/ffmpeg does not start");
+}
+
+#[tokio::test]
+async fn an_image_of_more_than_50_megapixels_is_not_decoded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = drawn(&dir, "color=c=black:s=10000x6000");
+    let err = make_avatar(Path::new("ffmpeg"), std::fs::read(path).unwrap())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, "larger than 50 megapixels");
+    let dir = tempfile::tempdir().unwrap();
+    let path = drawn(&dir, "color=c=black:s=8000x6000");
+    let made = make_avatar(Path::new("ffmpeg"), std::fs::read(path).unwrap()).await;
+    assert!(made.is_ok(), "{made:?}");
 }

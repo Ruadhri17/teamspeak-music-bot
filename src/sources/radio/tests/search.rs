@@ -11,6 +11,8 @@ use tracing::{
     subscriber::{DefaultGuard, NoSubscriber},
 };
 
+use url::Url;
+
 use super::{BITRATE, Reply, STREAM, Server, TEST_PORTS, forget_port, page, reply, serve};
 
 use crate::sources::{
@@ -113,13 +115,17 @@ async fn a_search_plays_the_first_listed_station_that_answers() {
     let entries = json!([
         {"name": "Gone FM", "url": "pls", "url_resolved": stations.url("/gone")},
         {"name": "Ftp FM", "url": "ftp://ftp.example/live", "url_resolved": "ftp://ftp.example/live"},
-        {"name": "Listed FM", "url": stations.url("/live"), "homepage": "https://listed.example/", "url_resolved": stations.url("/stale")},
+        {"name": "Listed FM", "url": stations.url("/live"), "homepage": "https://listed.example/", "favicon": "https://listed.example/logo.png", "url_resolved": stations.url("/stale")},
         {"name": "Later FM", "url_resolved": stations.url("/live")},
     ]);
     let api = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
     let track = rb_search(&api, "test fm").await.unwrap();
     assert_eq!(track.title, "Listed FM");
     assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://listed.example/logo.png")
+    );
     let requests = api.requests();
     assert_eq!(requests.len(), 1);
     assert!(
@@ -430,13 +436,17 @@ async fn tunein_comes_first_with_its_name_and_homepage() {
         ),
         (
             &describe("s1"),
-            opml(json!([{"url": "https://tunein-listed.example/"}])),
+            opml(json!([{"url": "https://tunein-listed.example/", "logo": "https://cdn-profiles.tunein.example/s1/logoq.png"}])),
         ),
     ])
     .await;
     let radio_browser = radio_browser_with("Listed FM", &stations.url("/live")).await;
     let track = both(&tunein, &radio_browser, "test fm").await.unwrap();
     assert_eq!(track.title, "The Test FM");
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://cdn-profiles.tunein.example/s1/logoq.png")
+    );
     assert_eq!(
         page(&track).as_deref(),
         Some("https://tunein-listed.example/")
@@ -1069,7 +1079,7 @@ async fn tunein_with_two_stations(stations: &Server) -> Server {
         ),
         (
             &describe("s1"),
-            opml(json!([{"url": "https://one.example/"}])),
+            opml(json!([{"url": "https://one.example/", "logo": "https://one.example/logo.png"}])),
         ),
         (
             &tune("s2"),
@@ -1146,7 +1156,29 @@ async fn a_pick_plays_the_first_link_that_answers_with_the_listed_name() {
     let track = pick(&found[0].0, BITRATE).await.unwrap();
     assert_eq!(track.title, "Test FM One");
     assert_eq!(page(&track).as_deref(), Some("https://one.example/"));
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://one.example/logo.png")
+    );
     assert_eq!(targets(&stations), ["/one", "/one-low"]);
+}
+
+#[tokio::test]
+async fn a_pick_from_radio_browser_has_the_logo_it_lists() {
+    let stations = serve(&[("/four", reply(STREAM, b"").stalling())]).await;
+    let tunein = serve(&[(TUNEIN_SEARCH, tunein_found(json!([])))]).await;
+    let entries = json!([
+        {"name": "Browser FM", "url": stations.url("/four"), "favicon": "https://browser.example/logo.png"},
+    ]);
+    let radio_browser = serve(&[(SEARCH, reply(JSON, entries.to_string().as_bytes()))]).await;
+    let found = listed(&tunein, &radio_browser, NonZeroUsize::MIN)
+        .await
+        .unwrap();
+    let track = pick(&found[0].0, BITRATE).await.unwrap();
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://browser.example/logo.png")
+    );
 }
 
 #[tokio::test]

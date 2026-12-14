@@ -25,7 +25,7 @@ default_volume = 50                 # [live] [bot] 0-100, logarithmic
 max_volume = 100                    # [live] [bot] 0-100, the highest for `!volume`
 pause_release_after = "5m"          # [unused] not implemented yet
 
-# Events. Actions: delay, set_volume, message, sound, move_to, description, nickname.
+# Events. Actions: delay, set_volume, message, avatar, sound, move_to, description, nickname.
 # Placeholders: {song} {artist} {track} {source} {id} {default}. {{ and }} write one brace.
 # A written event section has only the actions it lists. When each event runs and what
 # its actions do: https://github.com/Ruadhri17/teamspeak-music-bot/blob/main/docs/config.md#events
@@ -58,6 +58,7 @@ move_to = "home"                    # [live] [bot]
 [events.on_song_start]              # a song from the queue started, no sound
 # message = "Now playing: {song}"   # [live] [bot]
 # description = "{default} | now: {song}"             # [live] [bot]
+# avatar = "song"                   # [live] [bot] its cover or logo until the music ends
 
 [queue]
 # max_len = 1000                    # [live] [bot] not set = unlimited

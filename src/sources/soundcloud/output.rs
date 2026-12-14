@@ -10,7 +10,9 @@ use super::{
     SoundcloudError,
     link::{InvalidId, LinkError, SoundcloudLink, TrackId, TrackPage, parse_link},
 };
-use crate::sources::{Choice, Found, Location, Pick, Playlist, TrackRef, yt_dlp::length};
+use crate::sources::{
+    Choice, Found, Location, Pick, Playlist, TrackRef, picture_link, yt_dlp::length,
+};
 
 /// The length SoundCloud gives a Go+ track it plays only as a preview. A track of a set
 /// this long is checked with its formats, a real track may be this long too.
@@ -25,9 +27,13 @@ const PREVIEW_FORMAT: &str = "preview";
 pub(super) const SET_LINE: &str =
     r#"playlist:{"kind": "set", "title": %(title)j, "count": %(playlist_count)j}"#;
 /// A track of a set without its formats, see `Line::Track`.
-pub(super) const TRACK_LINE: &str = r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j}"#;
+pub(super) const TRACK_LINE: &str = r#"{"kind": "track", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j, "picture": %(thumbnail)j}"#;
 /// A track with its formats, see `Line::Checked`.
-pub(super) const CHECKED_LINE: &str = r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j, "formats": %(formats.:.format_id)j}"#;
+pub(super) const CHECKED_LINE: &str = r#"{"kind": "checked", "id": %(id)j, "title": %(title)j, "duration": %(duration)j, "page": %(webpage_url)j, "picture": %(thumbnail)j, "formats": %(formats.:.format_id)j}"#;
+/// The end of the name of an artwork as uploaded, see `picture`.
+const ORIGINAL_ARTWORK: &str = "-original.";
+/// The end of the name of the JPEG of 500x500 pixels SoundCloud makes of every artwork.
+const SMALL_ARTWORK: &str = "-t500x500.jpg";
 /// What `yt-dlp` says of a track with an encrypted stream and no other format, in
 /// lowercase. Without `NO_FORMATS` only a track whose streams are all encrypted.
 const DRM_REASON: &str = "this video is drm protected";
@@ -98,6 +104,9 @@ struct Entry {
     /// From `webpage_url`, see `TRACK_LINE`.
     #[serde(default)]
     page: Option<String>,
+    /// From `thumbnail`, the artwork of the track or of its uploader.
+    #[serde(default)]
+    picture: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +117,9 @@ struct Checked {
     /// From `webpage_url`, see `CHECKED_LINE`.
     #[serde(default)]
     page: Option<String>,
+    /// From `thumbnail`, like `Entry::picture`.
+    #[serde(default)]
+    picture: Option<String>,
     /// The ids of the formats.
     formats: Option<Vec<String>>,
 }
@@ -150,6 +162,7 @@ fn track_ref(
     title: String,
     duration: Option<f64>,
     page: Option<&str>,
+    picture: Option<&str>,
 ) -> Result<TrackRef, InvalidId> {
     let track = id.parse()?;
     let checked = page.and_then(TrackPage::parse);
@@ -165,7 +178,22 @@ fn track_ref(
         title,
         artist: None,
         duration: length(duration),
+        picture: picture.and_then(small_picture),
     })
+}
+
+/// The picture of a track. `yt-dlp` gives the artwork as uploaded, often megabytes, the
+/// JPEG of 500x500 pixels SoundCloud makes of it is tens of times smaller.
+fn small_picture(text: &str) -> Option<Url> {
+    let mut url = picture_link(text)?;
+    let path = url.path();
+    if let Some(start) = path.rfind(ORIGINAL_ARTWORK)
+        && !path[start..].contains('/')
+    {
+        let small = format!("{}{SMALL_ARTWORK}", &path[..start]);
+        url.set_path(&small);
+    }
+    Some(url)
 }
 
 /// An output of another shape than the run asks for.
@@ -242,6 +270,7 @@ pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
                 checked.title,
                 checked.duration,
                 checked.page.as_deref(),
+                checked.picture.as_deref(),
             )?;
             Ok(Found::track(track))
         }
@@ -343,6 +372,7 @@ impl Set {
                 entry.title,
                 entry.duration,
                 entry.page.as_deref(),
+                entry.picture.as_deref(),
             )?);
         }
         if tracks.len() < read {

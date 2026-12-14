@@ -111,6 +111,7 @@ fn a_live_channel_shows_the_title_the_streamer_gave() {
             title: "Chill beats".to_owned(),
             artist: Some("SomeChannel".to_owned()),
             duration: None,
+            picture: None,
         }
     );
 }
@@ -475,4 +476,21 @@ async fn only_errors_of_twitch_are_recognised() {
             "{script}: {result:?}"
         );
     }
+}
+
+#[test]
+fn the_line_asks_for_the_picture() {
+    assert!(INFO_LINE.contains(r#""picture": %(thumbnail)j"#));
+}
+
+#[test]
+fn a_broadcast_gives_its_picture() {
+    let track = info(
+        channel("somechannel"),
+        r#"{"title": "x (live)", "description": "Chill beats", "uploader": "SomeChannel", "is_live": true, "duration": null, "picture": "https://static-cdn.jtvnw.net/previews-ttv/live_user_somechannel-1920x1080.jpg"}"#,
+    );
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://static-cdn.jtvnw.net/previews-ttv/live_user_somechannel-1920x1080.jpg")
+    );
 }

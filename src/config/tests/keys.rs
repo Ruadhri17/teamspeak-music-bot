@@ -403,6 +403,7 @@ fn the_keys_of_a_bot_are_its_name_its_sound_and_its_rules() {
             "events.*.delay",
             "events.*.set_volume",
             "events.*.message",
+            "events.*.avatar",
             "events.*.sound",
             "events.*.move_to",
             "events.*.description",

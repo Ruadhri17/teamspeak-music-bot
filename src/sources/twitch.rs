@@ -18,7 +18,7 @@ use super::yt_dlp::{self, LOOKUP, PRINTING, RunError, StreamSpec, YtDlp, length}
 use crate::{
     audio::AudioInput,
     process::Stopper,
-    sources::{Found, Location, QueryType, TrackRef},
+    sources::{Found, Location, QueryType, TrackRef, picture_link},
 };
 
 /// Hosts that `sources/mod.rs` sends here. Compared exactly, a lookalike host never passes.
@@ -66,7 +66,7 @@ const STREAM_FORMAT: &str = "bestaudio";
 const OPEN_ATTEMPTS: u32 = 2;
 /// What a lookup reads, see `Info`. The `title` of a live channel is made up by `yt-dlp`
 /// (`<channel> (live) <date>`), the title the streamer gave is in `description`.
-pub(super) const INFO_LINE: &str = r#"{"title": %(title)j, "description": %(description)j, "uploader": %(uploader)j, "is_live": %(is_live)j, "duration": %(duration)j}"#;
+pub(super) const INFO_LINE: &str = r#"{"title": %(title)j, "description": %(description)j, "uploader": %(uploader)j, "is_live": %(is_live)j, "duration": %(duration)j, "picture": %(thumbnail)j}"#;
 
 /// The name of a channel, checked when created: 1 to 25 of `[a-z0-9_]`, in lowercase, not
 /// a page of the site. Safe in a chat link.
@@ -231,6 +231,8 @@ struct Info {
     uploader: Option<String>,
     is_live: Option<bool>,
     duration: Option<f64>,
+    /// From `thumbnail`: a frame of the broadcast or of the video.
+    picture: Option<String>,
 }
 
 /// The first line of a lookup as a track. A live channel shows the title the streamer
@@ -264,6 +266,7 @@ pub(super) fn parse_info(output: &[u8], target: Target) -> Result<TrackRef, Twit
         title,
         artist,
         duration,
+        picture: info.picture.as_deref().and_then(picture_link),
     })
 }
 

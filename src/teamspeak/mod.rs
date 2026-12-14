@@ -1,7 +1,8 @@
 //! Translates server events into `TeamspeakEvent` for the rest of the bot and executes
 //! `TeamspeakRequest`s on the connection.
 //!
-//! - `avatar`: making the avatar of `teamspeak.avatar` and uploading it
+//! - `avatar`: making the avatar of `teamspeak.avatar`, uploading it and the picture of the
+//!   song over it
 //! - `connect`: building the connection from the config
 //! - `event`: `TeamspeakEvent` (chat) and `ClientEvent` (channel, connecting, heard streams),
 //!   and translation from tsclientlib events
@@ -22,7 +23,7 @@ mod request;
 #[cfg(test)]
 mod tests;
 
-pub use avatar::{Avatar, load_image};
+pub use avatar::{Avatar, load_image, make_avatar};
 pub use error::{TeamspeakError, TeamspeakResult};
 pub use event::{Author, ClientEvent, CurrentChannel, ReplyTo, TeamspeakEvent};
 pub use request::{TeamspeakRequest, relayed};
@@ -654,11 +655,10 @@ impl Client {
             self.waiting_summons.push(Instant::now(), request);
             return;
         }
-        if let TeamspeakRequest::SetAvatar(avatar) = request {
-            self.avatar.set(avatar);
+        let Some(request) = self.avatar.take(request) else {
             self.sync_avatar();
             return;
-        }
+        };
         let request = self.check_relayed(request);
         match request::execute(&mut self.connection, self.home, request) {
             Ok(sent) => self.track(sent),

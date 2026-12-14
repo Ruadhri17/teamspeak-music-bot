@@ -244,14 +244,18 @@ impl Bot {
 
     /// Makes `config` the running one: the parts of the bot get it now, the client, the
     /// audio launcher and the log through the channel. Only the sounds of events that
-    /// changed are prepared again, the others stay ready. A change of what a link's lookup
-    /// runs with looks up again the link if it is not found yet: a failed lookup may work
-    /// now, one in progress runs with the old settings.
+    /// changed are prepared again, the others stay ready. Without `avatar` in
+    /// `on_song_start` the picture of the song gives way to `teamspeak.avatar`. A change of
+    /// what a link's lookup runs with looks up again the link if it is not found yet: a
+    /// failed lookup may work now, one in progress runs with the old settings.
     pub(super) fn apply_config(&mut self, config: Config) {
         let old = self.config();
         let config = Arc::new(config);
         self.player.apply_config(&config);
         self.events.apply_config(&config.events);
+        if config.events.on_song_start.avatar.is_none() {
+            self.hide_picture();
+        }
         self.config.send_replace(Arc::clone(&config));
         for trigger in Trigger::ALL {
             let sound = &config.events.event(trigger).sound;

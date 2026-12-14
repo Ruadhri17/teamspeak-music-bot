@@ -14,6 +14,19 @@ fn video_output_gives_its_track() {
 }
 
 #[test]
+fn every_video_has_its_thumbnail_as_its_picture() {
+    let found = parse_output(VIDEO_JSON.as_bytes()).unwrap();
+    assert_eq!(
+        found.tracks[0]
+            .picture
+            .as_ref()
+            .map(ToString::to_string)
+            .as_deref(),
+        Some("https://i.ytimg.com/vi/5NV6Rdv1a3I/mqdefault.jpg")
+    );
+}
+
+#[test]
 fn playlist_output_gives_its_title_and_size() {
     let json = r#"{"_type": "playlist", "id": "PLx", "title": "Popular Music Videos", "playlist_count": 182, "entries": [{"_type": "url", "id": "fOT0BUpITw8", "title": "BELLAKEO"}]}"#;
     assert_eq!(

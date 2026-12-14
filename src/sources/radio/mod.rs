@@ -18,6 +18,7 @@
 //!   when it is heard again, see `stream`.
 //! - A search phrase finds a station by its name in the directories of `search`. Their
 //!   links are checked like links on the chat.
+//! - The pictures of songs for the avatar are fetched the same way, see `picture`.
 
 mod hls;
 mod link;
@@ -91,6 +92,14 @@ fn real_limits() -> bool {
 /// lookups keep the order of the commands, a lookup that never ends would hold back
 /// every later one.
 const LOOKUP_TIMEOUT: Limit = Limit {
+    test: Duration::from_secs(3),
+    real: Duration::from_secs(30),
+};
+
+/// The largest picture fetched, an artwork as uploaded is a few MB at most.
+const MAX_PICTURE: usize = 10 * 1024 * 1024;
+/// How long fetching a picture may take in all, redirects included.
+const PICTURE_TIMEOUT: Limit = Limit {
     test: Duration::from_secs(3),
     real: Duration::from_secs(30),
 };
@@ -243,6 +252,38 @@ async fn look_up(url: &Url, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
         Err(err) => debug!("the link at {host} is no radio: {}", chain(err)),
     }
     result
+}
+
+/// The picture of a song at `url`, for the avatar. Fetched like a station: from public
+/// addresses only, also after a redirect. `Err` says why for the log, without the link.
+pub async fn picture(url: &Url) -> Result<Vec<u8>, String> {
+    let fetch = async {
+        net::get(net::client()?, url, false)
+            .await?
+            .body(MAX_PICTURE)
+            .await
+    };
+    let err = match timeout(PICTURE_TIMEOUT.get(), fetch).await {
+        Ok(Ok(Some(image))) => return Ok(image),
+        Ok(Ok(None)) => return Err(format!("larger than {} MB", MAX_PICTURE / 1024 / 1024)),
+        Ok(Err(err)) => err,
+        Err(_) => RadioError::Timeout,
+    };
+    // The messages of the chat speak of a radio, these of any server.
+    Err(match err {
+        RadioError::Status(status) => format!("the server answered with status {status}"),
+        RadioError::Timeout | RadioError::Stalled => "the server did not answer in time".into(),
+        RadioError::Private => "the link points to a private network".into(),
+        RadioError::Connect(err) | RadioError::Dropped(err) => {
+            format!("cannot reach the server: {}", chain(&err))
+        }
+        RadioError::BadAnswer => "the server answered in a way the bot cannot read".into(),
+        RadioError::Redirects => "the link redirects too many times".into(),
+        RadioError::BadRedirect => "the link redirects somewhere the bot cannot follow".into(),
+        RadioError::Setup => "the bot cannot fetch anything here, see the log".into(),
+        // Fetching a picture gives none of the others.
+        err => chain(&err),
+    })
 }
 
 /// `err` and its sources, outermost first.

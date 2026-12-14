@@ -307,6 +307,17 @@ fn set_volume_rejects_other_values() {
 }
 
 #[test]
+fn the_avatar_of_an_event_is_only_the_song() {
+    let config = parse("[events.on_song_start]\navatar = \"song\"").unwrap();
+    assert_eq!(config.events.on_song_start.avatar, Some(EventAvatar::Song));
+    assert_eq!(parse(&toml::to_string(&config).unwrap()).unwrap(), config);
+    let err = parse("[events.on_song_start]\navatar = \"cover.png\"")
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("expected `song`"), "{err}");
+}
+
+#[test]
 fn set_volume_survives_toml_round_trip() {
     let mut config = Config::default();
     config.events.on_idle.set_volume = Some(EventVolume::Default);

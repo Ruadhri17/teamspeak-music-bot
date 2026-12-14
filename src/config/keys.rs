@@ -107,6 +107,7 @@ pub const KEYS: &[Key] = &[
     live("events.*.delay").per_bot(),
     live("events.*.set_volume").per_bot(),
     live("events.*.message").per_bot(),
+    live("events.*.avatar").per_bot(),
     live("events.*.sound").file_only().per_bot(),
     live("events.*.move_to").per_bot(),
     live("events.*.description").per_bot(),

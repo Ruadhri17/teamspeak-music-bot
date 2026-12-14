@@ -9,11 +9,13 @@
 //! - `lookups`: `!play`, resolving tracks in the background, queueing them in order
 //! - `searches`: `!search` and `!pick`, the results of each sender
 //! - `actions`: running the actions of events, their sounds
+//! - `pictures`: the picture of the song as the avatar
 //! - `settings`: `!config` and reloading the config
 
 mod actions;
 mod dispatch;
 mod lookups;
+mod pictures;
 mod searches;
 mod settings;
 
@@ -37,6 +39,7 @@ use crate::{
 };
 use actions::SoundLookup;
 use lookups::Pending;
+use pictures::PictureDone;
 use searches::{Results, Running, Searched};
 use settings::Reload;
 use tokio::{
@@ -115,6 +118,10 @@ pub struct Bot {
     reload_requests: mpsc::Receiver<()>,
     /// Reloads of the config being read and checked, see `start_reload`.
     reloads: JoinSet<Reload>,
+    /// The picture of the song being made, at most one, see `pictures`.
+    pictures: JoinSet<PictureDone>,
+    /// The client was asked to show the picture of a song, or will be once it is made.
+    picture_shown: bool,
 }
 
 /// What the bots of a fleet share, and which bot this is.
@@ -223,6 +230,8 @@ impl Bot {
             location,
             reload_requests,
             reloads: JoinSet::new(),
+            pictures: JoinSet::new(),
+            picture_shown: false,
         };
         bot.prepare_sounds();
         bot
@@ -255,6 +264,7 @@ impl Bot {
                 // Like SIGHUP, it waits while a reload or a set runs.
                 changed = self.changed.recv(), if !self.config_busy() => self.fleet_changed(changed),
                 Some(joined) = self.reloads.join_next() => self.reload_done(joined),
+                Some(joined) = self.pictures.join_next() => self.picture_done(joined),
                 // A disabled branch still builds its future, so `unwrap` would panic without
                 // a deadline. The placeholder is never awaited.
                 _ = sleep_until(deadline.unwrap_or_else(Instant::now)), if deadline.is_some() => {
@@ -268,9 +278,11 @@ impl Bot {
     }
 
     /// After every turn of `run`, whatever happened in it: songs that waited for something
-    /// that is over start, and the events learn whether music plays, for their deadlines.
+    /// that is over start, the events learn whether music plays, for their deadlines, and
+    /// the picture of a song that ended gives way to `teamspeak.avatar`.
     fn end_turn(&mut self) {
         self.start_waiting_songs();
+        self.end_picture();
         self.events
             .playing(self.player.is_playing(), Instant::now());
         let song = self.player.current().map(|current| Song {

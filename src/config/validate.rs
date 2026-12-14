@@ -146,6 +146,7 @@ fn events(events: &EventsConfig, max_volume: Volume) -> Result<(), ValidationErr
 struct EventFields {
     set_volume: &'static str,
     message: &'static str,
+    avatar: &'static str,
     sound: &'static str,
     move_to: &'static str,
     description: &'static str,
@@ -170,6 +171,7 @@ macro_rules! fields {
         EventFields {
             set_volume: concat!("events.", $name, ".set_volume"),
             message: concat!("events.", $name, ".message"),
+            avatar: concat!("events.", $name, ".avatar"),
             sound: concat!("events.", $name, ".sound"),
             move_to: concat!("events.", $name, ".move_to"),
             description: concat!("events.", $name, ".description"),
@@ -179,8 +181,8 @@ macro_rules! fields {
 }
 use fields;
 
-/// `song_start` is `on_song_start`: the only event with a song for its placeholders,
-/// and the only one without a sound, its song already plays.
+/// `song_start` is `on_song_start`: the only event with a song for its placeholders and
+/// its picture, and the only one without a sound, its song already plays.
 /// An empty `description` is valid, it clears the description. `set_volume` has the limit
 /// of `!volume`.
 fn event(
@@ -210,6 +212,9 @@ fn event(
         Some(Sound::File(path)) => optional_path(fields.sound, Some(path))?,
         _ => {}
     }
+    ensure(event.avatar.is_none() || song_start, fields.avatar, || {
+        "only on_song_start has a song to show".into()
+    })?;
     if let Some(Destination::Channel(ChannelRef::Name(name))) = &event.move_to {
         not_blank(fields.move_to, name)?;
     }

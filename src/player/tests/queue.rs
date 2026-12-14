@@ -11,6 +11,7 @@ fn track(title: &str) -> TrackRef {
         title: title.to_string(),
         artist: None,
         duration: None,
+        picture: None,
     }
 }
 

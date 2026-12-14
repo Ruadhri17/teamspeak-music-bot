@@ -30,6 +30,9 @@ pub(super) struct Listing {
     url_resolved: String,
     #[serde(default, deserialize_with = "or_default")]
     homepage: String,
+    /// A link to the logo of the station.
+    #[serde(default, deserialize_with = "or_default")]
+    favicon: String,
     #[serde(default, deserialize_with = "text")]
     codec: String,
     /// In kbit/s, 0 when not known.
@@ -54,6 +57,7 @@ impl Listing {
         let candidate = Candidate {
             name: self.name.clone(),
             homepage: self.homepage.clone(),
+            logo: self.favicon.clone(),
             links,
         };
         Some((candidate, stream_format(&self.codec, self.bitrate)))
@@ -63,6 +67,7 @@ impl Listing {
         Listed {
             name: &self.name,
             homepage: &self.homepage,
+            logo: &self.favicon,
         }
     }
 }

@@ -3,7 +3,10 @@
 use serde::Deserialize;
 use tracing::debug;
 
-use super::{YoutubeError, link::InvalidId};
+use super::{
+    YoutubeError,
+    link::{InvalidId, VideoId},
+};
 use crate::sources::{Choice, Found, Location, Pick, Playlist, TrackRef, yt_dlp::length};
 
 /// The start of the ID of the playlist YouTube makes for an album. Its entries are the
@@ -127,12 +130,15 @@ impl Entry {
             }
             _ => (title, None),
         };
+        let id: VideoId = id.parse()?;
+        let picture = Some(id.picture());
         Ok(TrackRef {
-            location: Location::Youtube(id.parse()?),
+            location: Location::Youtube(id),
             title,
             artist,
             // A live stream has no end, whatever `yt-dlp` says.
             duration: length(duration).filter(|_| live_status != Some(LiveStatus::IsLive)),
+            picture,
         })
     }
 }
