@@ -395,6 +395,11 @@ impl Client {
         // Commands of the old connection get no answer.
         self.sent.clear();
         self.roster.seen(self.number, None);
+        // The voice stream ends with the connection, its end cannot be sent over a lost
+        // connection. After the reconnect a new stream starts.
+        if self.talking {
+            self.speech_ended();
+        }
     }
 
     /// A new connection with the options of the last one, its identity, nickname and last
@@ -834,10 +839,16 @@ impl Client {
         if self.talking {
             // An empty packet ends the voice stream (tsclientlib docs of `send_audio`).
             send_audio(&mut self.connection, &[]);
-            self.talking = false;
-            if let Err(err) = self.output.reset() {
-                warn!("Opus encoder could not be reset: {err}");
-            }
+            self.speech_ended();
+        }
+    }
+
+    /// The voice stream is over. The next frame starts a new one with a fresh encoder, as
+    /// the listeners start a fresh decoder for it.
+    fn speech_ended(&mut self) {
+        self.talking = false;
+        if let Err(err) = self.output.reset() {
+            warn!("Opus encoder could not be reset: {err}");
         }
     }
 
