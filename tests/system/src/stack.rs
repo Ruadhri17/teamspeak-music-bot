@@ -81,6 +81,25 @@ impl Stack {
     pub async fn listener(&self, name: &str) -> Listener {
         Listener::connect(self.listener_address, name).await
     }
+
+    /// Everything the bot services logged so far, for a test that checks what a bot did
+    /// not log.
+    pub async fn bot_log(&self) -> String {
+        let mut log = Vec::new();
+        for bot in &self.bots {
+            log.extend(
+                bot.stdout_to_vec()
+                    .await
+                    .expect("the log of a bot can be read"),
+            );
+            log.extend(
+                bot.stderr_to_vec()
+                    .await
+                    .expect("the log of a bot can be read"),
+            );
+        }
+        String::from_utf8_lossy(&log).into_owned()
+    }
 }
 
 /// Where the listeners on the host reach `server`, through its mapped port.
