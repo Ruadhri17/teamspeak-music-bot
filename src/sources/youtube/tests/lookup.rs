@@ -3,8 +3,8 @@ use std::{io::Read, num::NonZeroUsize, path::Path};
 use url::Url;
 
 use super::{
-    LIMIT, VIDEO_JSON, config, entry, lasting, open_config, open_stream, printing, search_json,
-    track, video_script,
+    CHANNEL, LIMIT, VIDEO_JSON, config, entry, lasting, open_config, open_stream, printing,
+    search_json, track, video_script,
 };
 use crate::{
     config::YoutubeConfig,
@@ -33,6 +33,22 @@ async fn real_search_finds_a_video() {
     assert!(matches!(tracks[0].location, Location::Youtube(_)));
     assert!(!tracks[0].title.is_empty());
     assert!(tracks[0].duration.is_some());
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_search_for_an_artist_with_a_channel_finds_a_video() {
+    let query = QueryType::Phrase("hubert.".to_owned());
+    let found = resolve(
+        Path::new("yt-dlp"),
+        &config(),
+        &query,
+        SearchKind::Track,
+        LIMIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(found.tracks.len(), 1);
 }
 
 #[tokio::test]
@@ -94,6 +110,22 @@ async fn real_playlist_search_gives_a_playlist() {
     .unwrap();
     assert!(found.playlist.is_some());
     assert!(found.tracks.len() > 1, "{:?}", found.tracks);
+}
+
+#[tokio::test]
+#[ignore = "runs yt-dlp and needs the network"]
+async fn real_playlist_search_for_an_artist_with_a_channel_finds_a_playlist() {
+    let query = QueryType::Phrase("hubert.".to_owned());
+    let found = resolve(
+        Path::new("yt-dlp"),
+        &config(),
+        &query,
+        SearchKind::Playlist,
+        LIMIT,
+    )
+    .await
+    .unwrap();
+    assert!(found.playlist.is_some());
 }
 
 #[tokio::test]
@@ -185,7 +217,7 @@ JSON"#
     assert_eq!(runs.len(), 2);
     assert!(runs[0].contains("youtube:player_client=visionos"));
     assert!(!runs[1].contains("--extractor-args"));
-    assert!(runs[1].ends_with("-- ytsearch1:get lucky"));
+    assert!(runs[1].ends_with("-- ytsearch5:get lucky"));
 }
 
 #[tokio::test]
@@ -268,6 +300,26 @@ async fn phrase_gives_only_the_first_result() {
         .unwrap();
     assert_eq!(found.tracks, [track("5NV6Rdv1a3I", "first")]);
     assert_eq!(found.playlist, None);
+}
+
+#[tokio::test]
+async fn phrase_skips_a_channel_found_first() {
+    let json = search_json(
+        &[
+            CHANNEL,
+            &entry("B76FVReTlQI", "zielona noc"),
+            &entry("3CdFoARcfVY", "cotton candy"),
+        ]
+        .join(","),
+    );
+    let (dir, path) = fake_yt_dlp(&logged(&format!("cat <<'JSON'\n{json}\nJSON")));
+    let query = QueryType::Phrase("hubert.".to_owned());
+    let found = resolve(&path, &config(), &query, SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
+    assert_eq!(found.tracks, [track("B76FVReTlQI", "zielona noc")]);
+    assert_eq!(found.playlist, None);
+    assert!(runs(&dir)[0].ends_with("-- ytsearch5:hubert."));
 }
 
 #[tokio::test]
@@ -465,6 +517,7 @@ const ALBUM_JSON: &str = r#"{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZ
 ]}"#;
 
 const PLAYLIST_SEARCH_JSON: &str = r#"{"_type": "playlist", "id": "chill evening", "entries": [
+    {"_type": "url", "ie_key": "YoutubeTab", "id": "UCUA1ePKqcK8iwG6wCmT0IOw", "title": "Hubert."},
     {"_type": "url", "id": "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "title": "Mix"},
     {"_type": "url", "id": "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP", "title": "Evening"}
 ]}"#;
@@ -536,7 +589,7 @@ async fn an_album_search_opens_the_first_album_found() {
 }
 
 #[tokio::test]
-async fn a_playlist_search_skips_mixes() {
+async fn a_playlist_search_skips_channels_and_mixes() {
     let (dir, path) = fake_yt_dlp(&answering(PLAYLIST_SEARCH_JSON, PLAYLIST_JSON));
     let found = search(&path, "chill evening", SearchKind::Playlist)
         .await

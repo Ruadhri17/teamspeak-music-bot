@@ -58,6 +58,9 @@ pub enum YoutubeError {
     Upcoming,
 }
 
+/// How many results a phrase of `!play` reads, the first video wins.
+const TRACK_SEARCH_RESULTS: usize = 5;
+
 /// Finds the track, the album or the playlist, first with `player_clients`, then with the
 /// `yt-dlp` defaults if that fails. A playlist or an album gives at most
 /// `max_playlist_len` tracks. `kind` matters only for a phrase, a link says what it is.
@@ -128,7 +131,10 @@ pub async fn resolve_with(
             YoutubeLink::Video(video_id) => (video_id.url(), None),
             YoutubeLink::Playlist(playlist_id) => (playlist_id.url(), Some(max_playlist_len)),
         },
-        (QueryType::Phrase(phrase), SearchKind::Track) => (format!("ytsearch1:{phrase}"), None),
+        // The first results may be a channel or a playlist, `parse` leaves them out.
+        (QueryType::Phrase(phrase), SearchKind::Track) => {
+            (format!("ytsearch{TRACK_SEARCH_RESULTS}:{phrase}"), None)
+        }
         (QueryType::Phrase(phrase), SearchKind::Album) => {
             let found = search_list(yt_dlp, config, phrase, ListSearch::Album, clients).await?;
             (found, Some(max_playlist_len))

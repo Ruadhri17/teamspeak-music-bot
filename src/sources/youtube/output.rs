@@ -32,7 +32,7 @@ fn album_name(title: &str) -> &str {
 enum Output {
     /// A link to a single video.
     Video(Entry),
-    /// A playlist, or a `ytsearch1:` search that is empty when nothing was found.
+    /// A playlist, or a `ytsearch` search that is empty when nothing was found.
     Playlist {
         #[serde(default)]
         id: Option<String>,
@@ -50,6 +50,9 @@ enum Output {
 struct Entry {
     id: String,
     title: String,
+    /// What `yt-dlp` would open the entry with. A single video has none.
+    #[serde(default)]
+    ie_key: Option<Extractor>,
     /// Also in the entries of a playlist, `None` there for most videos.
     #[serde(default)]
     live_status: Option<LiveStatus>,
@@ -76,6 +79,16 @@ enum List {
     Album,
 }
 
+/// `ie_key` of an entry. A search finds channels and playlists too, they have another
+/// one than a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum Extractor {
+    #[serde(rename = "Youtube")]
+    Video,
+    #[serde(other)]
+    Other,
+}
+
 /// `live_status` of `yt-dlp`, only the values the bot acts on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,6 +110,11 @@ pub(super) enum Live {
 }
 
 impl Entry {
+    /// Whether it is a video, not a channel or a playlist found by a search.
+    fn is_video(&self) -> bool {
+        self.ie_key != Some(Extractor::Other)
+    }
+
     /// Why the entry cannot be played, `None` when it can.
     fn refusal(&self, live: Live) -> Option<YoutubeError> {
         match self.live_status? {
@@ -118,6 +136,7 @@ impl Entry {
             channel,
             duration,
             live_status,
+            ie_key: _,
         } = self;
         let artist = artists
             .unwrap_or_default()
@@ -147,6 +166,7 @@ impl Entry {
 
 /// The id is checked again, the output of `yt-dlp` is not trusted.
 /// A playlist shape always gives `playlist`, `resolve_with` drops it for a track search.
+/// Channels and playlists among the entries of a search are left out.
 /// Streams that have not started, and with `Live::Refused` live streams, are left out of a
 /// playlist and refused as a video. A playlist of only those gives the refusal of the first.
 pub(super) fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
@@ -170,6 +190,7 @@ pub(super) fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
                 List::Album => album_name(&title).to_owned(),
                 List::Other => title,
             };
+            let entries = videos(entries);
             let all = entries.len();
             let mut first_refusal = None;
             let mut tracks = Vec::with_capacity(all);
@@ -205,13 +226,25 @@ pub(super) fn parse(json: &[u8], live: Live) -> Result<Found, YoutubeError> {
     Ok(found)
 }
 
+/// The entries that are videos. A search finds channels and playlists too.
+fn videos(mut entries: Vec<Entry>) -> Vec<Entry> {
+    entries.retain(|entry| {
+        let video = entry.is_video();
+        if !video {
+            debug!("entry {} left out: not a video", entry.id);
+        }
+        video
+    });
+    entries
+}
+
 /// The videos of a search for `!search`, each with its channel: it tells an official video
 /// from a copy. Refused entries are left out like in a playlist, only refusals give the
-/// first one.
+/// first one. Channels and playlists are left out.
 pub(super) fn parse_choices(json: &[u8], live: Live) -> Result<Vec<Choice>, YoutubeError> {
     let entries = match serde_json::from_slice(json).map_err(YoutubeError::Json)? {
         Output::Video(entry) => vec![entry],
-        Output::Playlist { entries, .. } => entries,
+        Output::Playlist { entries, .. } => videos(entries),
     };
     let mut first_refusal = None;
     let mut choices = Vec::with_capacity(entries.len());

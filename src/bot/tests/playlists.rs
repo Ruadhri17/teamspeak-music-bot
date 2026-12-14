@@ -12,7 +12,7 @@ case $target in
     *list=PLbig) printf '{"_type": "playlist", "title": "Big", "playlist_count": 10, "entries": [%s]}' "$three" ;;
     *list=PLone) printf '{"_type": "playlist", "title": "One", "playlist_count": 1, "entries": [%s]}' "$(entry aaaaaaaaaa1 one)" ;;
     *list=PLbbcode) printf '{"_type": "playlist", "title": "[b]x", "entries": [%s]}' "$(entry aaaaaaaaaa1 one)" ;;
-    *) printf '{"_type": "video", "id": "bbbbbbbbbbb", "title": "%s"}' "${target#ytsearch1:}" ;;
+    *) printf '{"_type": "video", "id": "bbbbbbbbbbb", "title": "%s"}' "${target#ytsearch5:}" ;;
 esac
 "#;
 

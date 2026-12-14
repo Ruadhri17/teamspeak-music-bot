@@ -35,7 +35,7 @@ case "$*" in
         for i in 11 12 13 14 15 16 17 18 19 20; do track $i; done
         set_line ;;
     *)
-        phrase=${target#ytsearch1:}
+        phrase=${target#ytsearch5:}
         case $phrase in slow*) wait_for first ;; esac
         printf '{"_type": "video", "id": "bbbbbbbbbbb", "title": "%s"}' "$phrase" ;;
 esac

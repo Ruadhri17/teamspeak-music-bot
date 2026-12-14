@@ -58,6 +58,8 @@ fn lasting(seconds: u64, track: TrackRef) -> TrackRef {
     }
 }
 
+const CHANNEL: &str = r#"{"_type": "url", "ie_key": "YoutubeTab", "id": "UCUA1ePKqcK8iwG6wCmT0IOw", "title": "Hubert.", "url": "https://www.youtube.com/channel/UCUA1ePKqcK8iwG6wCmT0IOw"}"#;
+
 fn search_json(entries: &str) -> String {
     format!(
         r#"{{"_type": "playlist", "id": "daft punk", "title": "daft punk", "entries": [{entries}]}}"#

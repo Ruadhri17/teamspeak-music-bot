@@ -106,6 +106,30 @@ fn a_search_of_only_streams_that_cannot_play_tells_why() {
 }
 
 #[test]
+fn channels_and_playlists_are_not_listed() {
+    let json = search_json(
+        &[
+            result(
+                "UCUA1ePKqcK8iwG6wCmT0IOw",
+                "Hubert.",
+                r#", "ie_key": "YoutubeTab""#,
+            ),
+            result(
+                "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP",
+                "Evening",
+                r#", "ie_key": "YoutubeTab""#,
+            ),
+            result("B76FVReTlQI", "zielona noc", r#", "ie_key": "Youtube""#),
+        ]
+        .join(","),
+    );
+    assert_eq!(
+        parse_choices(json.as_bytes(), Live::Allowed).unwrap(),
+        [choice("B76FVReTlQI", "zielona noc", None, None)]
+    );
+}
+
+#[test]
 fn a_result_with_a_bad_id_fails_the_search() {
     let json = search_json(&result("../etc", "x", ""));
     assert!(matches!(
@@ -153,6 +177,7 @@ async fn real_search_lists_videos() {
 
 const PLAYLISTS: &str = r#"{"_type": "playlist", "id": "chill evening", "entries": [
     {"_type": "url", "id": "RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "title": "Mix"},
+    {"_type": "url", "ie_key": "YoutubeTab", "id": "UCUA1ePKqcK8iwG6wCmT0IOw", "title": "Hubert.", "channel": "Hubert."},
     {"_type": "url", "id": "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP", "title": "Evening", "channel": "Redlist"},
     {"_type": "url", "id": "PLm90DCMQmtlnMhJ0fy-rQ3-k41U8Ywhiq", "title": " ", "channel": "Jim"},
     {"_type": "url", "id": "PLinS5uF49IBqNvkIBlLUg8rYPLOb21Z0U", "title": "Rock", "channel": " "}
