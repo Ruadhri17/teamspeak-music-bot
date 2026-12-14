@@ -14,6 +14,8 @@ use crate::sources::{Choice, Found, Location, Pick, Playlist, TrackRef, yt_dlp::
 const ALBUM_PLAYLIST_ID: &str = "OLAK5uy_";
 /// What YouTube puts before the name in the title of an album playlist.
 const ALBUM_TITLE_PREFIXES: [&str; 3] = ["Album - ", "EP - ", "Single - "];
+/// What ends the name of the channel YouTube makes for an artist.
+const TOPIC_CHANNEL: &str = " - Topic";
 
 /// The name of an album from the title of its playlist.
 fn album_name(title: &str) -> &str {
@@ -225,10 +227,78 @@ pub(super) fn parse_choices(json: &[u8], live: Live) -> Result<Vec<Choice>, Yout
             name: entry.title,
             about: entry.channel.filter(|channel| !channel.trim().is_empty()),
             duration: length(entry.duration).filter(|_| !is_live),
+            songs: None,
         });
     }
     if choices.is_empty() {
         return Err(first_refusal.unwrap_or(YoutubeError::NoResults));
+    }
+    Ok(choices)
+}
+
+/// One album of the run of `search_albums`, see `parse_albums`.
+#[derive(Deserialize)]
+struct Album {
+    id: String,
+    #[serde(default)]
+    title: Option<String>,
+    /// All its songs, `entries` holds only the first.
+    #[serde(default)]
+    playlist_count: Option<usize>,
+    #[serde(default)]
+    entries: Vec<AlbumSong>,
+}
+
+#[derive(Deserialize)]
+struct AlbumSong {
+    #[serde(default)]
+    channel: Option<String>,
+}
+
+/// The albums of `search_albums` for `!search`, one JSON per line, each with its artist:
+/// the channel of its first song. `null` (an album `yt-dlp` could not read), a playlist
+/// of anything but an album and an album without a title are left out.
+pub(super) fn parse_albums(lines: &[u8]) -> Result<Vec<Choice>, YoutubeError> {
+    let mut choices = Vec::new();
+    let lines = lines
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.trim_ascii().is_empty());
+    for line in lines {
+        let album: Option<Album> = serde_json::from_slice(line).map_err(YoutubeError::Json)?;
+        let Some(Album {
+            id,
+            title,
+            playlist_count,
+            entries,
+        }) = album
+        else {
+            debug!("album result left out: yt-dlp could not read it");
+            continue;
+        };
+        if !id.starts_with(ALBUM_PLAYLIST_ID) {
+            debug!("album result {id} left out: not the playlist of an album");
+            continue;
+        }
+        let Some(title) = title.filter(|title| !title.trim().is_empty()) else {
+            debug!("album result {id} left out: it has no title");
+            continue;
+        };
+        let artist = entries
+            .into_iter()
+            .next()
+            .and_then(|song| song.channel)
+            .map(|channel| {
+                let artist = channel.strip_suffix(TOPIC_CHANNEL).unwrap_or(&channel);
+                artist.trim().to_owned()
+            })
+            .filter(|artist| !artist.is_empty());
+        choices.push(Choice {
+            name: album_name(&title).to_owned(),
+            about: artist,
+            duration: None,
+            songs: playlist_count,
+            pick: Pick::YoutubeList(id.parse()?),
+        });
     }
     Ok(choices)
 }

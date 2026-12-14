@@ -1,17 +1,23 @@
-//! Albums and playlists found by a phrase: the search gives the ID of a list, which is
-//! then opened like a link.
+//! Albums and playlists found by a phrase. For `!play` the search gives the ID of a list,
+//! which is then opened like a link. For `!search` the results are listed, a playlist by
+//! its title and channel, an album by what a second run reads of it.
 
 use std::{num::NonZeroUsize, path::Path};
 
 use serde::Deserialize;
+use tracing::{debug, warn};
 use url::Url;
 
 use super::{
     Clients, YoutubeError,
     link::{MIX_ID, PlaylistId, is_id},
-    lookup,
+    lookup, lookup_each,
+    output::parse_albums,
 };
-use crate::config::YoutubeConfig;
+use crate::{
+    config::YoutubeConfig,
+    sources::{Choice, Pick},
+};
 
 const YT_SEARCH_URL: &str = "https://www.youtube.com/results";
 /// The `sp` of a YouTube search that finds only playlists.
@@ -22,6 +28,9 @@ const YTM_BROWSE_URL: &str = "https://music.youtube.com/browse/";
 const SEARCH_RESULTS: NonZeroUsize = NonZeroUsize::new(5).expect("not zero");
 /// The start of the ID of an album on YouTube Music, it opens as the album's playlist.
 const ALBUM_BROWSE_ID: &str = "MPREb_";
+/// What `!search` reads of each album: its name, its song count and the artist of its
+/// first song.
+const ALBUM_SONGS_READ: NonZeroUsize = NonZeroUsize::MIN;
 
 /// What `search_list` looks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,21 +48,102 @@ pub(super) async fn search_list(
     kind: ListSearch,
     clients: Clients,
 ) -> Result<String, YoutubeError> {
-    let search = search_url(phrase, kind);
-    let json = lookup(
-        yt_dlp,
-        config,
-        search.as_str(),
-        Some(SEARCH_RESULTS),
-        clients,
-    )
-    .await?;
-    let results: SearchResults = serde_json::from_slice(&json).map_err(YoutubeError::Json)?;
-    results
-        .entries
+    search_results(yt_dlp, config, phrase, kind, SEARCH_RESULTS, clients)
+        .await?
         .iter()
         .find_map(|result| list_url(&result.id, kind))
         .ok_or(YoutubeError::NoResults)
+}
+
+/// Up to `count` playlists a search for `phrase` finds, each with its channel, for
+/// `!search`. Mixes and results without a title are left out.
+pub(super) async fn search_playlists(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    phrase: &str,
+    count: NonZeroUsize,
+    clients: Clients,
+) -> Result<Vec<Choice>, YoutubeError> {
+    let results =
+        search_results(yt_dlp, config, phrase, ListSearch::Playlist, count, clients).await?;
+    let choices: Vec<Choice> = results
+        .into_iter()
+        .filter_map(|result| {
+            let Some(id) = playlist_id(&result.id) else {
+                debug!(
+                    "playlist result {} left out: a mix or not a playlist",
+                    result.id
+                );
+                return None;
+            };
+            let Some(title) = result.title.filter(|title| !title.trim().is_empty()) else {
+                debug!("playlist result {} left out, it has no title", result.id);
+                return None;
+            };
+            Some(Choice {
+                name: title,
+                about: result.channel.filter(|channel| !channel.trim().is_empty()),
+                duration: None,
+                songs: None,
+                pick: Pick::YoutubeList(id),
+            })
+        })
+        .collect();
+    if choices.is_empty() {
+        return Err(YoutubeError::NoResults);
+    }
+    Ok(choices)
+}
+
+/// Up to `count` albums a search for `phrase` finds on YouTube Music, for `!search`. The
+/// search gives only their IDs, a second run over all of them reads their names, artists
+/// and song counts. An album that run could not read is left out.
+pub(super) async fn search_albums(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    phrase: &str,
+    count: NonZeroUsize,
+    clients: Clients,
+) -> Result<Vec<Choice>, YoutubeError> {
+    let results = search_results(yt_dlp, config, phrase, ListSearch::Album, count, clients).await?;
+    let albums: Vec<String> = results
+        .iter()
+        .filter_map(|result| list_url(&result.id, ListSearch::Album))
+        .collect();
+    if albums.is_empty() {
+        // A change on YouTube would make every album search find nothing.
+        if let Some(first) = results.first() {
+            warn!(
+                "the album search found {} results, none of them an album, the first is {}",
+                results.len(),
+                first.id
+            );
+        }
+        return Err(YoutubeError::NoResults);
+    }
+    let targets: Vec<&str> = albums.iter().map(String::as_str).collect();
+    let lines = lookup_each(yt_dlp, config, &targets, ALBUM_SONGS_READ, clients).await?;
+    let choices = parse_albums(&lines)?;
+    if choices.is_empty() {
+        warn!("none of the {} albums found could be read", albums.len());
+        return Err(YoutubeError::NoResults);
+    }
+    Ok(choices)
+}
+
+/// The first `count` results of a search for `phrase`.
+async fn search_results(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    phrase: &str,
+    kind: ListSearch,
+    count: NonZeroUsize,
+    clients: Clients,
+) -> Result<Vec<SearchResult>, YoutubeError> {
+    let search = search_url(phrase, kind);
+    let json = lookup(yt_dlp, config, search.as_str(), Some(count), clients).await?;
+    let results: SearchResults = serde_json::from_slice(&json).map_err(YoutubeError::Json)?;
+    Ok(results.entries)
 }
 
 /// A YouTube search for playlists, or a YouTube Music search for albums.
@@ -79,9 +169,16 @@ fn list_url(id: &str, kind: ListSearch) -> Option<String> {
     match kind {
         ListSearch::Album => (id.starts_with(ALBUM_BROWSE_ID) && is_id(id, 2..=64))
             .then(|| format!("{YTM_BROWSE_URL}{id}")),
-        ListSearch::Playlist if id.starts_with(MIX_ID) => None,
-        ListSearch::Playlist => id.parse::<PlaylistId>().ok().map(|id| id.url()),
+        ListSearch::Playlist => playlist_id(id).map(|id| id.url()),
     }
+}
+
+/// The playlist of a search result, `None` for a mix or an ID of another kind.
+fn playlist_id(id: &str) -> Option<PlaylistId> {
+    if id.starts_with(MIX_ID) {
+        return None;
+    }
+    id.parse().ok()
 }
 
 /// The results of an album or playlist search, see `search_list`.
@@ -91,7 +188,12 @@ struct SearchResults {
     entries: Vec<SearchResult>,
 }
 
+/// Albums have only the ID, playlists their title and channel too.
 #[derive(Deserialize)]
 struct SearchResult {
     id: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
 }

@@ -1,6 +1,7 @@
 //! `!search` and `!pick`: the results of each sender, by the identity of their client,
 //! kept until one of them reaches the queue, the sender searches again or they are old.
 //! A picked result is looked up like a link of `!play` and keeps the order of the commands.
+//! An album or a playlist adds all its songs.
 
 use std::{collections::hash_map::Entry, num::NonZeroUsize, sync::Arc, time::Duration};
 
@@ -10,11 +11,11 @@ use tokio::{
 };
 use tracing::{Instrument, warn};
 
-use super::{Bot, dispatch::clock};
+use super::{Bot, dispatch::clock, lookups::songs};
 use crate::{
     chat,
     config::SourceKind,
-    sources::{self, Choice},
+    sources::{self, Choice, SearchKind},
     teamspeak::{Author, ReplyTo},
 };
 
@@ -55,7 +56,7 @@ pub(super) struct Searched {
     result: Result<Vec<Choice>, String>,
 }
 
-/// The results a `!pick` came from, forgotten once its track is in the queue.
+/// The results a `!pick` came from, forgotten once its tracks are in the queue.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Picked {
     uid: String,
@@ -70,6 +71,7 @@ impl Bot {
         &mut self,
         phrase: String,
         source: Option<SourceKind>,
+        kind: SearchKind,
         reply_to: ReplyTo,
         author: &Author,
     ) -> Option<String> {
@@ -79,14 +81,14 @@ impl Bot {
         let config = self.config();
         // Refused before the results go, a mistyped source must not lose them.
         let source = source.unwrap_or(config.sources.default);
-        if let Some(refusal) = sources::cannot_search(source) {
+        if let Some(refusal) = sources::cannot_search(source, kind) {
             return Some(refusal.to_string());
         }
         self.forget_old_results();
         self.results.remove(&uid);
         let count = config.sources.search_results;
         self.start_search(uid, reply_to, async move {
-            sources::search(&config, &phrase, source, count).await
+            sources::search(&config, &phrase, source, kind, count).await
         });
         None
     }
@@ -158,7 +160,7 @@ impl Bot {
     }
 
     /// `!pick`. Looks the result up like `!play` does a link, its tracks keep the order of
-    /// the commands. The results are forgotten once its track is in the queue, a result
+    /// the commands. The results are forgotten once its tracks are in the queue, a result
     /// that does not play leaves them to pick another.
     pub(super) fn pick(
         &mut self,
@@ -188,7 +190,7 @@ impl Bot {
             uid: uid.clone(),
             made: results.made,
         };
-        // One pick per list, its results go once the track is in the queue.
+        // One pick per list, its results go once its tracks are in the queue.
         if self.picking(&picked) {
             return Some("your last pick is still being added".to_string());
         }
@@ -209,7 +211,7 @@ impl Bot {
         None
     }
 
-    /// The results a `!pick` came from, after its track reached the queue. Newer results
+    /// The results a `!pick` came from, after its tracks reached the queue. Newer results
     /// of the same sender stay.
     pub(super) fn forget_picked(&mut self, picked: Picked) {
         if self
@@ -230,8 +232,9 @@ impl Bot {
     }
 }
 
-/// The results, numbered from 1, each with who uploaded it and how long it plays, or the
-/// format of a station. One message, every line gets an equal share of it.
+/// The results, numbered from 1, each with who uploaded it and how long it plays, the
+/// artist and song count of an album, or the format of a station. One message, every
+/// line gets an equal share of it.
 fn results_message(choices: &[Choice]) -> String {
     let share = chat::line_budget(choices.len(), Some(FOOTER));
     let lines = choices.iter().zip(1..).map(|(choice, number)| {
@@ -240,6 +243,7 @@ fn results_message(choices: &[Choice]) -> String {
                 .about
                 .as_deref()
                 .map(|about| chat::fit(about, ABOUT_LEN, share / 2)),
+            choice.songs.map(songs),
             choice.duration.map(clock),
         ];
         let details: Vec<String> = details.into_iter().flatten().collect();

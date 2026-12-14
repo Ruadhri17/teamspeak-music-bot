@@ -238,11 +238,16 @@ impl Queued {
 /// `added 3 songs from X`, or `added 100 of 182 songs from X` when part of the playlist
 /// was left out. The title comes from outside the bot, so it is escaped.
 fn added_from(added: usize, total: usize, title: &str) -> String {
-    let songs = if total == 1 { "song" } else { "songs" };
     let title = chat::escape(title);
     if added < total {
-        format!("added {added} of {total} {songs} from {title}")
+        format!("added {added} of {} from {title}", songs(total))
     } else {
-        format!("added {added} {songs} from {title}")
+        format!("added {} from {title}", songs(added))
     }
+}
+
+/// `1 song`, `13 songs`.
+pub(super) fn songs(count: usize) -> String {
+    let songs = if count == 1 { "song" } else { "songs" };
+    format!("{count} {songs}")
 }

@@ -34,9 +34,6 @@ pub enum CommandError {
     #[error("flags are only for search phrases, add a link without them")]
     FlagsWithLink,
 
-    #[error("!search finds songs and radio stations, add an album or a playlist with !play")]
-    SearchKind,
-
     #[error("!search takes a phrase, add a link with !play")]
     SearchLink,
 

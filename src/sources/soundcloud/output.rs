@@ -252,6 +252,7 @@ pub(super) fn parse_choices(json: &[u8]) -> Result<Vec<Choice>, SoundcloudError>
                 .uploader
                 .filter(|uploader| !uploader.trim().is_empty()),
             duration: length(result.duration),
+            songs: None,
         });
     }
     if choices.is_empty() {

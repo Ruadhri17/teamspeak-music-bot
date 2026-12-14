@@ -36,7 +36,7 @@ The bot refuses commands from other channels with a short message, except `!help
 | `!play --album <search phrase>` | Adds all tracks of the first album found |
 | `!play --playlist <search phrase>` | Adds all tracks of the first public playlist found |
 | `!play --source <source> <search phrase>` | Searches another source than the default one |
-| `!search [--source <source>] <search phrase>` | Lists a few results to choose from |
+| `!search [--track \| --album \| --playlist] [--source <source>] <search phrase>` | Lists a few results to choose from |
 | `!pick <number>` | Adds that result of your last `!search` |
 | `!pause` | Pauses, keeping the queue |
 | `!resume` | Resumes the paused song, or starts the queue |
@@ -116,7 +116,7 @@ After adding:
 ### `!search` and `!pick`
 
 ```text
-!search [--source <source>] <search phrase>
+!search [--track | --album | --playlist] [--source <source>] <search phrase>
 !pick <number>
 ```
 
@@ -124,16 +124,24 @@ Examples:
 
 ```text
 !search get lucky
+!search --album random access memories
+!search --playlist chill evening
 !search --source soundcloud get lucky
 !search --source radio jazz
 !pick 2
 ```
 
-`!search` lists numbered results from YouTube, SoundCloud or radio stations, by default from the default source. It refuses other sources (`!search looks only on YouTube, on SoundCloud and for radio stations`). A song shows its uploader and length, e.g. `1. Get Lucky (Daft Punk, 4:09)`, a station the format of its stream, e.g. `1. Jazz Radio (MP3 128 kbit/s)`. A live stream has no length.
+`!search` lists numbered results from YouTube, SoundCloud or radio stations, by default from the default source. It refuses other sources (`!search looks only on YouTube, on SoundCloud and for radio stations`). The flags are the ones of [`!play`](#play), and a link is refused, it goes to `!play`.
 
-- It lists 5 results by default, up to 10 if the administrator changes it. It finds only songs and stations: it refuses `--album`, `--playlist` and links, which go to `!play`.
+- A song shows its uploader and length, e.g. `1. Get Lucky (Daft Punk, 4:09)`. A live stream has no length.
+- A station shows the format of its stream, e.g. `1. Jazz Radio (MP3 128 kbit/s)`.
+- `--album` lists albums of YouTube Music with their artists and song counts, e.g. `1. Random Access Memories (Daft Punk, 13 songs)`. The artist is the one of the first song, so a compilation shows its first performer. It takes a few seconds longer: the search gives only the albums, the bot then reads each of them.
+- `--playlist` lists public playlists of YouTube with their channels, e.g. `1. Chill Evening (Redlist)`. It skips mixes, so the list can be shorter.
+- Albums and playlists are only on YouTube (`!search finds albums and playlists only on YouTube`).
+- `!pick` of an album or a playlist adds all its songs, like `!play --album`, with the same song limit.
+- It lists at most 5 results by default, up to 10 if the administrator changes it.
 - The bot does not check that each result plays. `!pick` looks the result up like a link, so a song the bot cannot play (unavailable, age-restricted, a SoundCloud preview, ...) is refused then, and picks keep the order of your commands. A station plays the first of its links that answers, or gives `this radio station does not play now`.
-- Everyone has their own results. The bot forgets yours when a picked song reaches the queue, when you search again, or after 5 minutes. A result that cannot be added keeps the list, so you can pick another one.
+- Everyone has their own results. The bot forgets yours when what you picked reaches the queue, when you search again, or after 5 minutes. A result that cannot be added keeps the list, so you can pick another one.
 - A new `!search` stops your previous one if it still runs. The results come where you sent the command: the channel or a private message.
 - One `!pick` runs at a time (`your last pick is still being added`), and not before the search ends (`your search is still running, pick when its results come`). `!queue clear` stops a `!pick` being added, but keeps the list.
 - `!pick` without a search gives `no search results, use !search first`. A number past the end gives `no result 7, the search found 5`.

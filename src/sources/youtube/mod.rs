@@ -2,7 +2,7 @@
 //! `yt-dlp` (see `yt_dlp`), with the preferred clients, cookies and the proxy.
 //!
 //! - `link`: what a link points to, a video or a playlist
-//! - `search`: albums and playlists found by a phrase
+//! - `search`: albums and playlists found by a phrase, for `!play` and `!search`
 //! - `output`: the JSON of `yt-dlp` read into tracks
 //! - `stream`: the audio of a video
 
@@ -13,20 +13,20 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use std::{num::NonZeroUsize, path::Path, process::ExitStatus};
+use std::{num::NonZeroUsize, path::Path, process::ExitStatus, time::Duration};
 
 use tracing::warn;
 
-use super::yt_dlp::{LOOKUP, RunError, YtDlp};
+use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, YtDlp};
 use crate::{
     config::YoutubeConfig,
     sources::{Choice, Found, QueryType, SearchKind, cookies::CookieCopy},
 };
 use link::{InvalidId, LinkError, YoutubeLink, parse_link};
 use output::{Live, parse, parse_choices};
-use search::{ListSearch, search_list};
+use search::{ListSearch, search_albums, search_list, search_playlists};
 
-pub use link::{HOSTS, VideoId};
+pub use link::{HOSTS, PlaylistId, VideoId};
 pub use stream::{open, open_with};
 
 /// Messages go to the chat, so they never contain `yt-dlp` output or paths.
@@ -78,18 +78,23 @@ pub async fn resolve(
     }
 }
 
-/// The first `count` videos a search for `phrase` finds, for `!search`. One quick run,
-/// retried with the `yt-dlp` defaults like `resolve`.
+/// The first `count` videos, albums or playlists a search for `phrase` finds, for
+/// `!search`. Retried with the `yt-dlp` defaults like `resolve`.
 pub async fn search(
     yt_dlp: &Path,
     config: &YoutubeConfig,
     phrase: &str,
+    kind: SearchKind,
     count: NonZeroUsize,
 ) -> Result<Vec<Choice>, YoutubeError> {
-    let target = format!("ytsearch{count}:{phrase}");
-    let search = async |clients| {
-        let json = lookup(yt_dlp, config, &target, None, clients).await?;
-        parse_choices(&json, live(config))
+    let search = async |clients| match kind {
+        SearchKind::Track => {
+            let target = format!("ytsearch{count}:{phrase}");
+            let json = lookup(yt_dlp, config, &target, None, clients).await?;
+            parse_choices(&json, live(config))
+        }
+        SearchKind::Album => search_albums(yt_dlp, config, phrase, count, clients).await,
+        SearchKind::Playlist => search_playlists(yt_dlp, config, phrase, count, clients).await,
     };
     match search(Clients::Preferred).await {
         Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
@@ -151,6 +156,57 @@ async fn lookup(
     limit: Option<NonZeroUsize>,
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
+    let run = lookup_command(yt_dlp, config, limit, clients);
+    Ok(run.output(&[target], LOOKUP, recognised).await?)
+}
+
+/// `lookup` of several playlists in one run, the JSON of each on its own line, in the
+/// order of `targets`. A playlist `yt-dlp` could not read has the line `null`. A run that
+/// failed or took too long gives the lines it printed, as long as one of them is a
+/// playlist. Otherwise it is an error, so `search` tries the default clients.
+async fn lookup_each(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    targets: &[&str],
+    limit: NonZeroUsize,
+    clients: Clients,
+) -> Result<Vec<u8>, YoutubeError> {
+    let run = lookup_command(yt_dlp, config, Some(limit), clients);
+    let len = u32::try_from(targets.len()).unwrap_or(u32::MAX);
+    let limits = Limits {
+        total: LOOKUP_TIMEOUT.saturating_add(PLAYLIST_TIME.saturating_mul(len)),
+        silence: yt_dlp::silence(),
+    };
+    // A reason in the error output belongs to one of them, not to the whole run.
+    match run.output(targets, limits, |_| None).await {
+        Ok(lines) => Ok(lines),
+        Err(RunError::Failed { stdout, .. } | RunError::Timeout { stdout })
+            if has_playlist(&stdout) =>
+        {
+            Ok(stdout)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+/// How much longer `lookup_each` may take for each playlist. One takes about a second.
+const PLAYLIST_TIME: Duration = Duration::from_secs(3);
+
+/// Whether the lines of `lookup_each` have one that is not `null`.
+fn has_playlist(lines: &[u8]) -> bool {
+    lines
+        .split(|&byte| byte == b'\n')
+        .map(<[u8]>::trim_ascii)
+        .any(|line| !line.is_empty() && line != b"null")
+}
+
+/// The run of `lookup`, without its targets.
+fn lookup_command(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    limit: Option<NonZeroUsize>,
+    clients: Clients,
+) -> YtDlp {
     let mut run = yt_dlp_command(yt_dlp, config, clients);
     // Private and deleted videos are left out of playlists instead of listed under a placeholder.
     run.command
@@ -161,7 +217,7 @@ async fn lookup(
             .arg("--playlist-items")
             .arg(format!("1:{limit}"));
     }
-    Ok(run.output(&[target], LOOKUP, recognised).await?)
+    run
 }
 
 impl From<RunError<Self>> for YoutubeError {
