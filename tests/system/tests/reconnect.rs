@@ -52,6 +52,12 @@ async fn the_song_goes_on_after_the_server_restarts(#[case] server: Server) {
     );
     bob.say("!queue");
     assert_eq!(bob.reply_from(&bot).await.text, "Now: tone\n1. beep");
+    let log = stack.bot_log().await;
+    let warnings: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("audio could not be sent"))
+        .collect();
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 #[rstest]
