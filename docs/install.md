@@ -118,4 +118,5 @@ A fresh installation from main: `curl ... | TSMUSIC_CHANNEL=main sh`.
 ## Notes
 
 - The service may write only to `/var/lib/tsmusic` and to `/etc/tsmusic`, and cannot read home directories, see [the music directory](config.md#local-files).
+- Setup unpacks yt-dlp into `/usr/local/lib/tsmusic/yt-dlp` and compiles it once, so it starts about twice as fast as the single file from GitHub. `/usr/local/bin/yt-dlp` starts it. Update it with `sudo tsmusic setup --update`, `yt-dlp -U` cannot update it. After an upgrade of Python it starts slowly again until the next `sudo tsmusic setup --update`.
 - Running setup again is safe: it installs what you select and rewrites the unit, but keeps the config and the secrets. Change the unit with `sudo systemctl edit tsmusic`, as setup overwrites the unit file.

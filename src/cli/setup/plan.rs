@@ -12,6 +12,8 @@ pub const BIN: &str = "/usr/local/bin/tsmusic";
 /// `yt-dlp` and `deno` from GitHub. Before `/usr/bin` in `PATH`, so it wins over an old
 /// copy from the package manager.
 pub const TOOLS_DIR: &str = "/usr/local/bin";
+/// The programs setup unpacks, each in its own directory. Only root writes here.
+pub const LIB_DIR: &str = "/usr/local/lib/tsmusic";
 /// What the admin writes: the config and the secrets.
 pub const CONFIG_DIR: &str = "/etc/tsmusic";
 pub const CONFIG_FILE: &str = crate::config::DEFAULT_FILE;
@@ -68,8 +70,8 @@ impl Tool {
         }
     }
 
-    /// Packages its installation needs. `yt-dlp` is a Python zipapp, it does not unpack itself
-    /// into `/tmp` like the standalone build. Python also unpacks the zip of `deno`.
+    /// Packages its installation needs. `yt-dlp` is a Python zipapp, setup unpacks and
+    /// compiles it, see `Form::Zipapp`. Python also unpacks the zip of `deno`.
     pub fn packages(self) -> &'static [Package] {
         match self {
             Tool::Ffmpeg => &[Package::Ffmpeg],
@@ -87,7 +89,7 @@ impl Tool {
                 sums_url: "https://github.com/yt-dlp/yt-dlp/releases/latest/download/SHA2-256SUMS"
                     .into(),
                 file: "yt-dlp".into(),
-                zipped: false,
+                form: Form::Zipapp,
             }),
             Tool::Deno => {
                 let file = format!("deno-{}.zip", deno_target(arch)?);
@@ -96,7 +98,7 @@ impl Tool {
                     url: format!("{base}/{file}"),
                     sums_url: format!("{base}/{file}.sha256sum"),
                     file,
-                    zipped: true,
+                    form: Form::Zip,
                 })
             }
         }
@@ -110,8 +112,31 @@ pub struct Download {
     pub sums_url: String,
     /// The name in the sums file.
     pub file: String,
+    pub form: Form,
+}
+
+/// What a download is and how setup installs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// The program itself.
+    Program,
     /// A zip with the program inside, under the name of the tool.
-    pub zipped: bool,
+    Zip,
+    /// A Python zipapp. Python compiles the files of a zipapp again at every start, which
+    /// for yt-dlp takes longer than its work. So setup unpacks it into `LIB_DIR`, compiles
+    /// it once and puts a launcher by its name into `TOOLS_DIR`.
+    Zipapp,
+}
+
+/// Where setup unpacks the zipapp of `tool`.
+pub fn unpacked_dir(tool: Tool) -> String {
+    format!("{LIB_DIR}/{}", tool.name())
+}
+
+/// The program in `TOOLS_DIR` that starts the zipapp unpacked into `dir`. Python finds the
+/// zipapp's modules next to its `__main__.py`, like in the zip.
+pub fn launcher(dir: &str) -> String {
+    format!("#!/bin/sh\nexec python3 {dir} \"$@\"\n")
 }
 
 /// Where the releases of the bot are: `repository` in Cargo.toml, a GitHub URL.
@@ -158,7 +183,7 @@ pub fn bot_download(tag: &str, arch: &str) -> Option<Download> {
         url: format!("{base}/{file}"),
         sums_url: format!("{base}/SHA256SUMS"),
         file,
-        zipped: false,
+        form: Form::Program,
     })
 }
 

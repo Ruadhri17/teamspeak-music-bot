@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, bail};
 use tempfile::TempDir;
 
-use super::plan::{self, Download, Package, PackageManager, Tool};
+use super::plan::{self, Download, Form, Package, PackageManager, Tool};
 
 /// The last lines of a failed command shown in the error.
 const OUTPUT_TAIL_LINES: usize = 15;
@@ -93,18 +93,72 @@ impl Runner {
     }
 
     /// Installs `tool` from its GitHub release into `TOOLS_DIR`, after checking its sum.
-    pub fn install_download(&mut self, tool: Tool, download: &Download) -> anyhow::Result<()> {
+    /// Returns a warning to show once the step is done.
+    pub fn install_download(
+        &mut self,
+        tool: Tool,
+        download: &Download,
+    ) -> anyhow::Result<Option<String>> {
         let file = self.download(download)?;
-        let program = if download.zipped {
-            let dir = self.work_file(format!("{}-unzipped", tool.name()))?;
-            let (zip, dir_text) = (file.display().to_string(), dir.display().to_string());
-            self.run(&["python3", "-m", "zipfile", "-e", &zip, &dir_text])?;
-            dir.join(tool.name())
-        } else {
-            file
+        let program = match download.form {
+            Form::Program => file,
+            Form::Zip => {
+                let dir = self.work_file(format!("{}-unzipped", tool.name()))?;
+                let (zip, dir_text) = (file.display().to_string(), dir.display().to_string());
+                self.run(&["python3", "-I", "-m", "zipfile", "-e", &zip, &dir_text])?;
+                dir.join(tool.name())
+            }
+            Form::Zipapp => return self.install_zipapp(tool, &file, &plan::unpacked_dir(tool)),
         };
         let dest = format!("{}/{}", plan::TOOLS_DIR, tool.name());
-        install_file(self, &program, &dest, "0755", ("root", "root"))
+        install_file(self, &program, &dest, "0755", ("root", "root"))?;
+        Ok(None)
+    }
+
+    /// Unpacks the zipapp `file` of `tool` into `dir` and compiles it, then installs its
+    /// launcher. The old copy is moved away and the new one in with two renames, for that
+    /// moment there is none. Returns a warning when the zipapp could not be compiled.
+    fn install_zipapp(
+        &mut self,
+        tool: Tool,
+        file: &Path,
+        dir: &str,
+    ) -> anyhow::Result<Option<String>> {
+        let (new, old) = (format!("{dir}.new"), format!("{dir}.old"));
+        let zip = file.display().to_string();
+        // Left by a setup that stopped halfway.
+        self.run(&["rm", "-rf", &new, &old])?;
+        let lib = ["install", "-d", "-m", "0755", "-o", "root", "-g", "root"];
+        self.run(&[&lib[..], &[plan::LIB_DIR]].concat())?;
+        self.run(&["python3", "-I", "-m", "zipfile", "-e", &zip, &new])?;
+        // Python cannot save what it compiles here, the service may not write to `/usr`.
+        // The whole copy is replaced at once, so the files need no check against their
+        // sources. Without them yt-dlp works, only slower, so a failure does not stop setup.
+        let compiled = self.run(&[
+            "python3",
+            "-I",
+            "-m",
+            "compileall",
+            "-q",
+            "--invalidation-mode",
+            "unchecked-hash",
+            &new,
+        ]);
+        // Readable by the service whatever the umask of setup.
+        self.run(&["chmod", "-R", "u=rwX,go=rX", &new])?;
+        if look(dir, self.dry_run)? != Some(false) {
+            self.run(&["mv", "-T", dir, &old])?;
+        }
+        self.run(&["mv", "-T", &new, dir])?;
+        let launcher = format!("{}/{}", plan::TOOLS_DIR, tool.name());
+        self.write_file(&plan::launcher(dir), &launcher, "0755", ("root", "root"))?;
+        self.run(&["rm", "-rf", &old])?;
+        Ok(compiled.err().map(|err| {
+            format!(
+                "{} could not be compiled and starts slower: {err:#}",
+                tool.name()
+            )
+        }))
     }
 
     /// Downloads `url` to `dest` over HTTPS only.
@@ -475,6 +529,65 @@ mod tests {
         assert_eq!(look(&inside_a_file, true).unwrap(), None);
         let err = look(&inside_a_file, false).unwrap_err().to_string();
         assert!(err.contains("cannot check whether"), "{err}");
+    }
+
+    fn zipapp_commands(dir: &str) -> Vec<String> {
+        let mut runner = Runner::new(true);
+        let installed = runner
+            .install_zipapp(Tool::YtDlp, Path::new("/work/yt-dlp"), dir)
+            .unwrap();
+        assert_eq!(installed, None);
+        runner.take_shown()
+    }
+
+    #[test]
+    fn a_zipapp_is_unpacked_and_compiled_before_it_replaces_the_old_one() {
+        let lib = tempfile::tempdir().unwrap();
+        let dir = lib.path().join("yt-dlp");
+        fs::create_dir(&dir).unwrap();
+        let dir = dir.display().to_string();
+        let shown = zipapp_commands(&dir);
+        let at = |command: String| {
+            shown
+                .iter()
+                .position(|shown| *shown == command)
+                .unwrap_or_else(|| panic!("{command} not in {shown:#?}"))
+        };
+        let order = [
+            at(format!("rm -rf {dir}.new {dir}.old")),
+            at("install -d -m 0755 -o root -g root /usr/local/lib/tsmusic".to_owned()),
+            at(format!("python3 -I -m zipfile -e /work/yt-dlp {dir}.new")),
+            at(format!(
+                "python3 -I -m compileall -q --invalidation-mode unchecked-hash {dir}.new"
+            )),
+            at(format!("chmod -R u=rwX,go=rX {dir}.new")),
+            at(format!("mv -T {dir} {dir}.old")),
+            at(format!("mv -T {dir}.new {dir}")),
+            at(format!(
+                "install -m 0755 -o root -g root {}/tsmusic-setup-XXXXXX/yt-dlp /usr/local/bin/yt-dlp",
+                std::env::temp_dir().display()
+            )),
+            at(format!("rm -rf {dir}.old")),
+        ];
+        assert!(order.is_sorted(), "{shown:#?}");
+        assert_eq!(shown.len(), order.len(), "{shown:#?}");
+    }
+
+    #[test]
+    fn a_first_zipapp_has_no_old_copy_to_move_away() {
+        let lib = tempfile::tempdir().unwrap();
+        let dir = lib.path().join("yt-dlp").display().to_string();
+        let shown = zipapp_commands(&dir);
+        assert!(
+            !shown
+                .iter()
+                .any(|shown| shown.starts_with(&format!("mv -T {dir} "))),
+            "{shown:#?}"
+        );
+        assert!(
+            shown.contains(&format!("mv -T {dir}.new {dir}")),
+            "{shown:#?}"
+        );
     }
 
     const BINARY_SHA256: &str = "9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd";
