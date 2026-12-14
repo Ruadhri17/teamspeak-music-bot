@@ -56,6 +56,9 @@ pub struct TrackRef {
     pub artist: Option<String>,
     /// How long it plays, when the source knows. A live stream and a local file have none.
     pub duration: Option<Duration>,
+    /// A picture of the song for the avatar: its cover, its thumbnail or the logo of its
+    /// station. An `http` or `https` link from the source, never shown, see `picture_link`.
+    pub picture: Option<Url>,
 }
 
 impl TrackRef {
@@ -67,6 +70,17 @@ impl TrackRef {
             None => Cow::Borrowed(&self.title),
         }
     }
+}
+
+/// The longest link of a picture kept, in bytes.
+const MAX_PICTURE_LINK: usize = 2048;
+
+/// The link of a picture as a source gives it: `http` or `https`, not too long. `None`
+/// for anything else. The bot fetches it only from a public address, like a radio.
+fn picture_link(text: &str) -> Option<Url> {
+    let url = Url::parse(text.trim()).ok()?;
+    let usable = matches!(url.scheme(), "http" | "https") && url.as_str().len() <= MAX_PICTURE_LINK;
+    usable.then_some(url)
 }
 
 /// What a lookup found: one track, or the tracks of a playlist in order.

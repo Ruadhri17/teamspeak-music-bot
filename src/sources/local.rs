@@ -46,6 +46,7 @@ pub fn resolve(music_dir: &Path, query: &str) -> Result<TrackRef, LocalError> {
         title,
         artist: None,
         duration: None,
+        picture: None,
     })
 }
 

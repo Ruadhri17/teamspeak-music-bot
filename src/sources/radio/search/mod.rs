@@ -211,12 +211,22 @@ pub(super) async fn search_in(
 pub struct Candidate {
     name: String,
     homepage: String,
+    /// A link to the logo of the station, see `Listed::logo`.
+    logo: String,
     links: Vec<StreamUrl>,
 }
 
 impl Candidate {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    fn listed(&self) -> Listed<'_> {
+        Listed {
+            name: &self.name,
+            homepage: &self.homepage,
+            logo: &self.logo,
+        }
     }
 }
 
@@ -306,10 +316,7 @@ pub(super) async fn choices_in(
 pub(super) async fn pick(candidate: &Candidate, bitrate: Bitrate) -> Result<TrackRef, RadioError> {
     let deadline = Deadline(Instant::now() + SEARCH_TIMEOUT.get());
     let mut tries = Tries::new(bitrate);
-    let listed = Listed {
-        name: &candidate.name,
-        homepage: &candidate.homepage,
-    };
+    let listed = candidate.listed();
     for link in &candidate.links {
         if let Some(track) = tries.station(&deadline, link.0.clone(), listed).await {
             return Ok(track);

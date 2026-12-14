@@ -155,15 +155,24 @@ fn a_listed_name_and_page_come_before_the_stations_own() {
     let listed = Listed {
         name: "Listed FM",
         homepage: "https://listed.example/",
+        logo: "https://listed.example/logo.png",
     };
     let track = station(stream.clone(), Delivery::Stream, &own, Some(listed)).unwrap();
     assert_eq!(track.title, "Listed FM");
     assert_eq!(page(&track).as_deref(), Some("https://listed.example/"));
+    assert_eq!(
+        track.picture.as_ref().map(Url::as_str),
+        Some("https://listed.example/logo.png")
+    );
     let placeholder = Listed {
         name: "-",
         homepage: "N/A",
+        logo: "N/A",
     };
-    let track = station(stream, Delivery::Stream, &own, Some(placeholder)).unwrap();
+    let track = station(stream.clone(), Delivery::Stream, &own, Some(placeholder)).unwrap();
     assert_eq!(track.title, "Own FM");
     assert_eq!(page(&track).as_deref(), Some("https://own.example/"));
+    assert_eq!(track.picture, None);
+    let track = station(stream, Delivery::Stream, &own, None).unwrap();
+    assert_eq!(track.picture, None);
 }

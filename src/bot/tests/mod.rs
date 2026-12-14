@@ -7,6 +7,7 @@ mod lookups;
 mod outbox;
 mod parts;
 mod permissions;
+mod pictures;
 mod playlists;
 mod search;
 mod song;

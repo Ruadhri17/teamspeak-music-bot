@@ -311,6 +311,70 @@ fn pages_of(found: &Found) -> Vec<Option<String>> {
         .collect()
 }
 
+fn pictures_of(found: &Found) -> Vec<Option<String>> {
+    found
+        .tracks
+        .iter()
+        .map(|track| track.picture.as_ref().map(ToString::to_string))
+        .collect()
+}
+
+#[test]
+fn the_lines_ask_for_the_picture() {
+    assert!(TRACK_LINE.contains(r#""picture": %(thumbnail)j"#));
+    assert!(CHECKED_LINE.contains(r#""picture": %(thumbnail)j"#));
+}
+
+#[test]
+fn a_track_gives_its_picture_when_it_is_a_web_link() {
+    for (picture, expected) in [
+        (
+            r#""https://i1.sndcdn.com/artworks-1-original.jpg""#,
+            Some("https://i1.sndcdn.com/artworks-1-t500x500.jpg"),
+        ),
+        (
+            r#""https://i1.sndcdn.com/artworks-1-original.png?x=1""#,
+            Some("https://i1.sndcdn.com/artworks-1-t500x500.jpg?x=1"),
+        ),
+        (
+            r#""https://i1.sndcdn.com/avatars-2-large.jpg""#,
+            Some("https://i1.sndcdn.com/avatars-2-large.jpg"),
+        ),
+        (
+            r#""https://i1.sndcdn.com/a-original.dir/cover.jpg""#,
+            Some("https://i1.sndcdn.com/a-original.dir/cover.jpg"),
+        ),
+        ("null", None),
+        (r#""file:///etc/passwd""#, None),
+        (r#""not a link""#, None),
+    ] {
+        let line = format!(
+            r#"{{"kind": "checked", "id": "293", "title": "Flickermood", "picture": {picture}, "formats": ["hls_aac_96k"]}}"#
+        );
+        let found = track_result(&line).unwrap();
+        assert_eq!(
+            pictures_of(&found),
+            [expected.map(str::to_owned)],
+            "{picture}"
+        );
+    }
+}
+
+#[test]
+fn the_tracks_of_a_set_give_their_pictures() {
+    let set = [
+        set_line("Soulhack", 2),
+        r#"{"kind": "track", "id": "1", "title": "One", "duration": 100, "picture": "https://i1.sndcdn.com/one.jpg"}"#.to_owned(),
+        track_line("2", "Two", 100.0),
+    ]
+    .join("\n");
+    let found = set_result(&set, "").unwrap();
+    assert_eq!(
+        pictures_of(&found),
+        [Some("https://i1.sndcdn.com/one.jpg".to_owned()), None]
+    );
+}
+
 #[test]
 fn the_lines_ask_for_the_page() {
     assert!(TRACK_LINE.contains(r#""page": %(webpage_url)j"#));

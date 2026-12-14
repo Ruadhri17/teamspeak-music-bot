@@ -25,7 +25,7 @@ The bot reads the secrets only at start: after changing them, run `sudo systemct
 - `nickname` and `description`: `{id}` in them is the bot's number, 1 for the first, e.g. `"MusicBot{id}"`, and `{{` and `}}` write one brace. With more bots, a nickname without `{id}` gets the number after the first bot: MusicBot, MusicBot 2. To set its description, the bot needs the server permission `b_client_modify_own_description`.
 - `identity_file`: relative to `paths.state_dir`.
 - `home_channel`: an ID or a name or path (`"Parent/Channel"`). Not set, it is the server's default channel. A channel missing on the server leaves the bot in the channel it joined, and a reload that names a missing channel keeps the old home and logs a warning.
-- `avatar`: an image the bot shows as its avatar, in any format ffmpeg reads (PNG, JPEG, GIF, WebP). The bot scales it down to fit 300x300 pixels and uploads it as a JPEG, or as a PNG when it has transparent parts. Not set, the bot clears its avatar. A reload reads the image again, so a changed image under the same name is uploaded too. The upload needs the server's file transfer port (TCP 30033 by default) open to the bot and the permission `i_client_max_avatar_filesize`, which a fresh server gives guests. The bot's user must be able to read it, and the service does not see `/home` or `/tmp`: keep it next to the config, e.g. `/etc/tsmusic/avatar.png`. A missing file stops the start, and a missing file or an image ffmpeg cannot read fails a reload. At the start, an image ffmpeg cannot read only logs a warning and the bot keeps the avatar it had.
+- `avatar`: an image the bot shows as its avatar, in any format ffmpeg reads (PNG, JPEG, GIF, WebP), up to 50 megapixels. The bot scales it down to fit 300x300 pixels and uploads it as a JPEG, or as a PNG when it has transparent parts. Not set, the bot clears its avatar. A reload reads the image again, so a changed image under the same name is uploaded too. The upload needs the server's file transfer port (TCP 30033 by default) open to the bot and the permission `i_client_max_avatar_filesize`, which a fresh server gives guests. The bot's user must be able to read it, and the service does not see `/home` or `/tmp`: keep it next to the config, e.g. `/etc/tsmusic/avatar.png`. A missing file stops the start, and a missing file or an image ffmpeg cannot read fails a reload. At the start, an image ffmpeg cannot read only logs a warning and the bot keeps the avatar it had.
 
 ## Audio
 
@@ -61,6 +61,7 @@ Every action is optional, and an event without actions does nothing. A section w
 | `delay` | Waits this long after the condition is met, `"0s"` by default. `on_idle` and `on_alone` need more than 0 |
 | `set_volume` | 0-100, at most `audio.max_volume`, or `"{default}"` for `audio.default_volume`. Like `!volume`, so the sound plays with it already |
 | `message` | A channel message |
+| `avatar` | Only in `on_song_start`: `"song"` shows the picture of the song as the bot's avatar, see [Song pictures](#song-pictures) |
 | `sound` | Plays a sound outside the queue, to its end, see [Event sounds](#event-sounds) |
 | `move_to` | `"home"`, or `{ channel = 22 }` / `{ channel = "Parent/Channel" }` |
 | `description` | Sets the bot's description, `""` clears it |
@@ -71,6 +72,12 @@ They run in this order, whatever the order in the file, and the actions after `s
 ### Event sounds
 
 A sound is a file, or a link to a YouTube, SoundCloud or Twitch video. The bot looks a link up once after it starts, and each time a link plays it starts a few seconds later than a file. A playlist link plays only its first track. A live Twitch channel or a radio cannot be a sound, as it never ends, and neither can a link to any other site, as it plays as a radio.
+
+### Song pictures
+
+With `avatar = "song"` in `on_song_start`, the bot's avatar is the picture of the song that plays: the thumbnail of a YouTube video or a Twitch broadcast, the artwork of a SoundCloud track (or its uploader's picture), or the logo a directory lists for a station found by its name. A local file, or a station played by its link, has none, and the bot shows `teamspeak.avatar` for it. Once no song plays, after the last song or `!queue clear`, the avatar is `teamspeak.avatar` again, or none when ffmpeg could not read that image. A pause keeps the picture.
+
+The bot fetches the picture itself, from public addresses only, like a radio. Each new picture is an upload, which needs what `teamspeak.avatar` needs. A `delay` of a few seconds keeps a quick `!next` from changing the avatar for every song it skips.
 
 ### Welcome and goodbye
 

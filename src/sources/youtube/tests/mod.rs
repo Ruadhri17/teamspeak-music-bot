@@ -19,7 +19,7 @@ use crate::{
     sources::{
         Found, Location, TrackRef,
         youtube::{
-            YoutubeError, open,
+            VideoId, YoutubeError, open,
             output::{Live, parse},
         },
     },
@@ -41,8 +41,10 @@ const VIDEO_JSON: &str = r#"{
 }"#;
 
 fn track(id: &str, title: &str) -> TrackRef {
+    let id: VideoId = id.parse().unwrap();
     TrackRef {
-        location: Location::Youtube(id.parse().unwrap()),
+        picture: Some(id.picture()),
+        location: Location::Youtube(id),
         title: title.to_owned(),
         artist: None,
         duration: None,

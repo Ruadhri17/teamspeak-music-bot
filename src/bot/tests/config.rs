@@ -412,6 +412,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
         title: "old".into(),
         artist: None,
         duration: None,
+        picture: None,
     };
     h.bot
         .sound_lookups

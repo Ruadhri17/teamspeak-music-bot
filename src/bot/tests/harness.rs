@@ -234,6 +234,13 @@ impl Harness {
         }
     }
 
+    pub async fn settle_pictures(&mut self) {
+        while let Some(joined) = self.bot.pictures.join_next().await {
+            self.bot.picture_done(joined);
+            self.bot.end_turn();
+        }
+    }
+
     pub async fn settle_searches(&mut self) {
         while let Some(joined) = self.bot.searches.join_next_with_id().await {
             self.bot.search_done(joined);

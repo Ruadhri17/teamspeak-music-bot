@@ -2,6 +2,9 @@
 //! the client uploads it over the file transfer port of the server and then sets its MD5
 //! hash, which tells the TeamSpeak clients to fetch it.
 //!
+//! The picture of the song that plays, when the bot is asked for it, is shown over
+//! `teamspeak.avatar` until the music ends, see `AvatarState::set_song`.
+//!
 //! Making and uploading take time, so both run as tasks of `AvatarState` and the client
 //! takes their results in its loop, it never waits for them. `AvatarState` decides what
 //! to do, the client does it on the connection.
@@ -25,13 +28,21 @@ use tsclientlib::{
     prelude::M2BClientUpdateExt,
 };
 
-use super::{Client, request::Sent};
+use super::{
+    Client,
+    request::{Sent, TeamspeakRequest},
+};
 use crate::process::{TermOnDrop, lower_priority};
 
 /// The longer side of the avatar in pixels, TeamSpeak clients show it at most this large.
 const SIZE: u32 = 300;
 /// A larger image is not read. A photo straight from a camera is about 10 MB.
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
+/// A larger image is not decoded, a small file may say it is huge and take gigabytes.
+/// A photo of 48 megapixels still fits, ffmpeg counts a few more for its rows.
+const MAX_PIXELS: u32 = 50_000_000;
+/// What ffmpeg says of an image over `MAX_PIXELS`.
+const TOO_MANY_PIXELS: &str = "exceeds specified max pixel count";
 /// How long ffmpeg may take for one image.
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long sending may take, from the open connection to the server closing it.
@@ -59,7 +70,7 @@ impl Avatar {
 }
 
 /// What the client wants on the server.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum Wanted {
     /// No `teamspeak.avatar`, an avatar on the server is cleared.
     Nothing,
@@ -103,7 +114,13 @@ pub enum AvatarDone {
 /// The client's part of the avatar: what it wants, the upload in progress and the tasks.
 #[derive(Debug)]
 pub struct AvatarState {
+    /// From `teamspeak.avatar`.
     wanted: Wanted,
+    /// The picture of the song, shown over `wanted` while it is `Some`.
+    song: Option<Arc<Avatar>>,
+    /// The hash the client set last. The server tells it back a moment later, until then
+    /// the book still has the one before, see `next_step`.
+    last_set: Option<String>,
     /// One at a time: all go to the same file on the server, a second one could finish
     /// first and leave the older image under the newer hash.
     upload: Option<Upload>,
@@ -123,6 +140,8 @@ impl Default for AvatarState {
     fn default() -> Self {
         Self {
             wanted: Wanted::Nothing,
+            song: None,
+            last_set: None,
             upload: None,
             overwritten: false,
             next_id: 0,
@@ -150,6 +169,42 @@ impl AvatarState {
         };
     }
 
+    /// Takes the requests about the avatar, any other is given back. The client then
+    /// brings the server in line, see `Client::sync_avatar`.
+    pub fn take(&mut self, request: TeamspeakRequest) -> Option<TeamspeakRequest> {
+        match request {
+            TeamspeakRequest::SetAvatar(avatar) => self.set(avatar),
+            TeamspeakRequest::SetSongAvatar(avatar) => self.set_song(avatar),
+            request => return Some(request),
+        }
+        None
+    }
+
+    /// The picture of the song that plays, shown over `teamspeak.avatar`. `None` shows
+    /// `teamspeak.avatar` again. An avatar kept while `teamspeak.avatar` is made, or
+    /// because it could not be made, is gone once a picture replaces it: the server is
+    /// cleared after the song unless `teamspeak.avatar` is ready by then.
+    pub fn set_song(&mut self, avatar: Option<Arc<Avatar>>) {
+        if avatar.is_some() && matches!(self.wanted, Wanted::Keep) {
+            self.wanted = Wanted::Nothing;
+        }
+        self.song = avatar;
+    }
+
+    /// What the server should show: the picture of the song over `teamspeak.avatar`.
+    fn target(&self) -> Wanted {
+        self.song
+            .clone()
+            .map_or_else(|| self.wanted.clone(), Wanted::Ready)
+    }
+
+    /// Whether `avatar` is the picture of the song, not `teamspeak.avatar`.
+    fn is_song(&self, avatar: &Avatar) -> bool {
+        self.song
+            .as_ref()
+            .is_some_and(|song| song.hash == avatar.hash)
+    }
+
     /// A new load starts, whatever is on the server stays until it is done. Returns its
     /// number for `loaded`.
     pub fn start_load(&mut self) -> u64 {
@@ -171,9 +226,10 @@ impl AvatarState {
         load == self.loads
     }
 
-    /// What to do while the server has the avatar `on_server`, empty for none. Nothing
-    /// while an upload runs: the end of it brings the next step. An upload that took
-    /// longer than `UPLOAD_GIVE_UP` is given up.
+    /// What to do while the book says the server has the avatar `on_server`, empty for
+    /// none. The hash the client set last counts until the book has it too. Nothing while
+    /// an upload runs: the end of it brings the next step. An upload that took longer
+    /// than `UPLOAD_GIVE_UP` is given up.
     pub fn next_step(&mut self, on_server: &str, now: Instant) -> Option<Step> {
         if let Some(upload) = &self.upload {
             if now.saturating_duration_since(upload.started) < UPLOAD_GIVE_UP {
@@ -186,12 +242,16 @@ impl AvatarState {
             self.upload = None;
             self.overwritten = true;
         }
-        match &self.wanted {
+        if self.last_set.as_deref() == Some(on_server) {
+            self.last_set = None;
+        }
+        let on_server = self.last_set.as_deref().unwrap_or(on_server);
+        match self.target() {
             Wanted::Keep => None,
             Wanted::Nothing if on_server.is_empty() => None,
             Wanted::Nothing => Some(Step::Clear),
             Wanted::Ready(avatar) if avatar.hash == on_server && !self.overwritten => None,
-            Wanted::Ready(avatar) => Some(Step::Upload(Arc::clone(avatar))),
+            Wanted::Ready(avatar) => Some(Step::Upload(avatar)),
         }
     }
 
@@ -240,13 +300,19 @@ impl AvatarState {
     }
 
     /// The hash of the uploaded avatar was set, the server's file and hash agree.
-    pub fn shown(&mut self) {
+    pub fn shown(&mut self, hash: &str) {
         self.overwritten = false;
+        self.last_set = Some(hash.to_owned());
+    }
+
+    /// The avatar was cleared.
+    pub fn cleared(&mut self) {
+        self.last_set = Some(String::new());
     }
 
     /// Whether `avatar` is still the one wanted.
     pub fn is_wanted(&self, avatar: &Avatar) -> bool {
-        matches!(&self.wanted, Wanted::Ready(wanted) if wanted.hash == avatar.hash)
+        matches!(self.target(), Wanted::Ready(wanted) if wanted.hash == avatar.hash)
     }
 
     /// The upload of the old connection is gone with it, maybe halfway.
@@ -254,6 +320,7 @@ impl AvatarState {
         if self.upload.take().is_some() {
             self.overwritten = true;
         }
+        self.last_set = None;
     }
 }
 
@@ -293,7 +360,10 @@ impl Client {
                     .set_avatar_hash("")
                     .send_with_result(&mut self.connection);
                 match sent {
-                    Ok(handle) => self.track(Some(Sent::new(handle, "clearing the avatar"))),
+                    Ok(handle) => {
+                        self.avatar.cleared();
+                        self.track(Some(Sent::new(handle, "clearing the avatar")));
+                    }
                     Err(err) => warn!("could not clear the avatar: {err}"),
                 }
             }
@@ -425,8 +495,13 @@ impl Client {
             .send_with_result(&mut self.connection);
         match sent {
             Ok(handle) => {
-                info!("avatar uploaded");
-                self.avatar.shown();
+                // Every song may have its own, the log names only `teamspeak.avatar`.
+                if self.avatar.is_song(&avatar) {
+                    debug!("the picture of the song uploaded");
+                } else {
+                    info!("avatar uploaded");
+                }
+                self.avatar.shown(&avatar.hash);
                 self.track(Some(Sent::new(handle, "setting the avatar")));
             }
             Err(err) => warn!("could not set the avatar: {err}"),
@@ -434,10 +509,12 @@ impl Client {
     }
 
     /// An upload failed. The wanted avatar is tried again at the next reconnect or reload,
-    /// not at once, a lasting problem would repeat it endlessly. One no longer wanted gives
-    /// way to the next step.
+    /// or with the next song, not at once, a lasting problem would repeat it endlessly.
+    /// One no longer wanted gives way to the next step.
     fn avatar_not_uploaded(&mut self, avatar: &Avatar, reason: &str) {
-        if self.avatar.is_wanted(avatar) {
+        if self.avatar.is_song(avatar) {
+            warn!("could not upload the picture of the song: {reason}. The next song tries again");
+        } else if self.avatar.is_wanted(avatar) {
             warn!(
                 "could not upload the avatar: {reason}. The bot tries again at the next \
                  reconnect or reload"
@@ -454,7 +531,7 @@ pub async fn load_image(ffmpeg: &Path, path: &Path) -> anyhow::Result<Avatar> {
     let image = read(path)
         .await
         .with_context(|| format!("cannot read {}", path.display()))?;
-    convert(ffmpeg, image).await
+    make_avatar(ffmpeg, image).await
 }
 
 async fn read(path: &Path) -> anyhow::Result<Vec<u8>> {
@@ -474,7 +551,7 @@ async fn read(path: &Path) -> anyhow::Result<Vec<u8>> {
 /// size. A JPEG, or a PNG when the image has transparent parts, which a JPEG would turn
 /// black. ffmpeg reads the image from its stdin, so the same works for an image that is
 /// not a file.
-pub async fn convert(ffmpeg: &Path, image: Vec<u8>) -> anyhow::Result<Avatar> {
+pub async fn make_avatar(ffmpeg: &Path, image: Vec<u8>) -> anyhow::Result<Avatar> {
     let scale =
         format!("scale='min({SIZE},iw)':'min({SIZE},ih)':force_original_aspect_ratio=decrease");
     let alpha_filter = format!("{scale},format=rgba,alphaextract");
@@ -514,7 +591,11 @@ pub async fn convert(ffmpeg: &Path, image: Vec<u8>) -> anyhow::Result<Avatar> {
 async fn run_ffmpeg(ffmpeg: &Path, image: &[u8], output: &[&str]) -> anyhow::Result<Vec<u8>> {
     let mut command = Command::new(ffmpeg);
     command
-        .args(["-hide_banner", "-loglevel", "error", "-i", "pipe:0"])
+        .args(["-hide_banner", "-loglevel", "error"])
+        // The image may come from anyone, as defense in depth ffmpeg opens nothing else.
+        .args(["-protocol_whitelist", "fd,pipe", "-max_pixels"])
+        .arg(MAX_PIXELS.to_string())
+        .args(["-i", "pipe:0"])
         .args(["-frames:v", "1"])
         .args(output)
         .arg("pipe:1")
@@ -540,6 +621,9 @@ async fn run_ffmpeg(ffmpeg: &Path, image: &[u8], output: &[&str]) -> anyhow::Res
         .context("cannot read the output of ffmpeg")?;
     let stderr = String::from_utf8_lossy(&output.stderr);
     let reason = stderr.lines().rfind(|line| !line.trim().is_empty());
+    if stderr.contains(TOO_MANY_PIXELS) {
+        bail!("larger than {} megapixels", MAX_PIXELS / 1_000_000);
+    }
     if !output.status.success() {
         bail!(
             "ffmpeg could not read the image ({}): {}",

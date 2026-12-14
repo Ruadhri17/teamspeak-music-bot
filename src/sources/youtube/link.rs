@@ -6,6 +6,8 @@ use url::Url;
 
 const YT_VIDEO_URL: &str = "https://www.youtube.com/watch?v=";
 const YT_PLAYLIST_URL: &str = "https://www.youtube.com/playlist?list=";
+/// Where YouTube keeps the thumbnails of videos.
+const YT_PICTURE_URL: &str = "https://i.ytimg.com/vi/";
 /// The start of the ID of a mix, a playlist YouTube makes for each viewer.
 pub(super) const MIX_ID: &str = "RD";
 
@@ -38,6 +40,12 @@ pub(super) fn is_id(s: &str, len: RangeInclusive<usize>) -> bool {
 impl VideoId {
     pub fn url(&self) -> String {
         format!("{YT_VIDEO_URL}{}", self.0)
+    }
+
+    /// Its thumbnail of 320x180 pixels, every video has one.
+    pub fn picture(&self) -> Url {
+        Url::parse(&format!("{YT_PICTURE_URL}{}/mqdefault.jpg", self.0))
+            .expect("an ID of safe characters makes a valid link")
     }
 }
 

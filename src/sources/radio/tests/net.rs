@@ -12,6 +12,7 @@ use crate::{
     sources::radio::{
         RadioError,
         net::{Blocked, head_end, icy_head, is_public, own_addresses, public_only, reachable},
+        picture,
         station::{Delivery, station},
     },
 };
@@ -327,4 +328,94 @@ fn a_head_ends_at_the_first_empty_line() {
     assert_eq!(head_end(b"ICY 200 OK\na: b\n\r\nabcd"), Some((15, 18)));
     assert_eq!(head_end(b"ICY 200 OK\n\nab\r\n\r\n"), Some((10, 12)));
     assert_eq!(head_end(b"ICY 200 OK\r\na: b\r\n"), None);
+}
+
+#[tokio::test]
+async fn a_picture_is_fetched_after_a_redirect() {
+    let server = serve(&[
+        (
+            "/old.png",
+            reply(
+                "HTTP/1.1 302 Found\nLocation: /logo.png\nContent-Length: 0",
+                b"",
+            ),
+        ),
+        (
+            "/logo.png",
+            reply("HTTP/1.1 200 OK\nContent-Length: 4", b"\x89PNG"),
+        ),
+    ])
+    .await;
+    let url = Url::parse(&server.url("/old.png")).unwrap();
+    assert_eq!(picture(&url).await.unwrap(), b"\x89PNG");
+}
+
+#[tokio::test]
+async fn a_missing_picture_tells_the_status_without_its_link() {
+    let server = serve(&[]).await;
+    let url = Url::parse(&server.url("/logo.png?token=secret")).unwrap();
+    assert_eq!(
+        picture(&url).await.unwrap_err(),
+        "the server answered with status 404"
+    );
+}
+
+#[tokio::test]
+async fn a_picture_on_a_private_network_is_never_fetched() {
+    let server = serve(&[(
+        "/logo.png",
+        reply("HTTP/1.1 200 OK\nContent-Length: 4", b"\x89PNG"),
+    )])
+    .await;
+    let link = server.url("/logo.png").replace("127.0.0.1", "localhost");
+    let err = picture(&Url::parse(&link).unwrap()).await.unwrap_err();
+    assert_eq!(err, "the link points to a private network");
+    assert!(server.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_picture_that_redirects_to_a_private_address_is_never_fetched() {
+    let private = serve(&[(
+        "/logo.png",
+        reply("HTTP/1.1 200 OK\nContent-Length: 4", b"\x89PNG"),
+    )])
+    .await;
+    let target = private.url("/logo.png").replace("127.0.0.1", "localhost");
+    let server = serve(&[(
+        "/old.png",
+        reply(
+            &format!("HTTP/1.1 302 Found\nLocation: {target}\nContent-Length: 0"),
+            b"",
+        ),
+    )])
+    .await;
+    let url = Url::parse(&server.url("/old.png")).unwrap();
+    assert_eq!(
+        picture(&url).await.unwrap_err(),
+        "the link points to a private network"
+    );
+    assert!(private.requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_picture_over_10_mb_is_not_kept() {
+    let body = vec![0u8; 10 * 1024 * 1024 + 1];
+    let head = format!("HTTP/1.1 200 OK\nContent-Length: {}", body.len());
+    let server = serve(&[("/logo.png", reply(&head, &body))]).await;
+    let url = Url::parse(&server.url("/logo.png")).unwrap();
+    assert_eq!(picture(&url).await.unwrap_err(), "larger than 10 MB");
+}
+
+#[tokio::test]
+async fn a_picture_that_never_ends_times_out() {
+    let server = serve(&[(
+        "/logo.png",
+        reply("HTTP/1.1 200 OK\nContent-Type: image/png", b"").trickling_every(100),
+    )])
+    .await;
+    let url = Url::parse(&server.url("/logo.png")).unwrap();
+    assert_eq!(
+        picture(&url).await.unwrap_err(),
+        "the server did not answer in time"
+    );
 }

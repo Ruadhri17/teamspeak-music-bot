@@ -93,6 +93,7 @@ fn track(id_text: &str, title: &str) -> TrackRef {
         title: title.to_owned(),
         artist: None,
         duration: None,
+        picture: None,
     }
 }
 

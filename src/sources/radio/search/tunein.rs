@@ -140,11 +140,13 @@ impl Tune {
     }
 }
 
-/// What TuneIn says about a station, its homepage.
+/// What TuneIn says about a station: its homepage and its logo.
 #[derive(Default, Deserialize)]
 struct Description {
     #[serde(default, deserialize_with = "or_default")]
     url: String,
+    #[serde(default, deserialize_with = "or_default")]
+    logo: String,
 }
 
 /// The stations of `found` whose names hold every word of `phrase`, in its order.
@@ -174,7 +176,7 @@ impl TuneIn<'_> {
             if tries.links.len() == limit {
                 return Ok(None);
             }
-            let (tunes, homepage) = match self.describe(station).await {
+            let (tunes, description) = match self.describe(station).await {
                 Ok(described) => described,
                 Err(err) => {
                     unanswered = Some(err);
@@ -183,7 +185,8 @@ impl TuneIn<'_> {
             };
             let listed = Listed {
                 name: &station.title,
-                homepage: &homepage,
+                homepage: &description.url,
+                logo: &description.logo,
             };
             for link in tunes.iter().filter_map(Tune::link) {
                 if tries.links.len() == limit {
@@ -221,7 +224,7 @@ impl TuneIn<'_> {
         let mut unanswered = None;
         let mut candidates = Vec::with_capacity(stations.len());
         for (station, described) in stations.into_iter().zip(described) {
-            let (tunes, homepage) = match described {
+            let (tunes, description) = match described {
                 Ok(described) => described,
                 Err(err) => {
                     unanswered = Some(err);
@@ -242,7 +245,8 @@ impl TuneIn<'_> {
             let about = stream_format(&first.media_type, first.bitrate);
             let candidate = Candidate {
                 name: station.title.clone(),
-                homepage,
+                homepage: description.url,
+                logo: description.logo,
                 links: playable
                     .into_iter()
                     .map(|(_, link)| StreamUrl(link))
@@ -270,9 +274,9 @@ impl TuneIn<'_> {
             .await
     }
 
-    /// The links of a station and its homepage, empty when TuneIn does not describe it.
-    /// `Err` when TuneIn gives no links.
-    async fn describe(&self, station: &Entry) -> Result<(Vec<Tune>, String), BoxError> {
+    /// The links of a station and what TuneIn says about it, empty when it does not
+    /// describe it. `Err` when TuneIn gives no links.
+    async fn describe(&self, station: &Entry) -> Result<(Vec<Tune>, Description), BoxError> {
         let id = [("id", station.guide_id.as_str())];
         let (tunes, description) = tokio::join!(
             self.ask::<Tune>("Tune.ashx", &id, ASK_TIMEOUT.get()),
@@ -285,7 +289,7 @@ impl TuneIn<'_> {
                 chain(err.as_ref())
             );
         })?;
-        let homepage = description
+        let description = description
             .inspect_err(|err| {
                 debug!(
                     "TuneIn gave no description of the station {}: {}",
@@ -295,9 +299,8 @@ impl TuneIn<'_> {
             })
             .ok()
             .and_then(|description| description.into_iter().next())
-            .unwrap_or_default()
-            .url;
-        Ok((tunes, homepage))
+            .unwrap_or_default();
+        Ok((tunes, description))
     }
 
     /// The entries of `method` with `params`, as JSON, within `limit`.

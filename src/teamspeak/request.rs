@@ -44,6 +44,9 @@ pub enum TeamspeakRequest {
     /// The avatar to show, `None` clears it. After each reload, the image may have changed
     /// under the same name.
     SetAvatar(Option<Arc<Avatar>>),
+    /// The picture of the song that plays, shown over the avatar of `SetAvatar`. `None`
+    /// shows that avatar again.
+    SetSongAvatar(Option<Arc<Avatar>>),
 }
 
 /// A command sent to the server, its result comes later as `StreamItem::MessageResult`.
@@ -177,7 +180,7 @@ pub fn execute(
         TeamspeakRequest::Move(destination) => move_bot(connection, destination, home),
         TeamspeakRequest::SetDescription(text) => set_description(connection, &text),
         TeamspeakRequest::SetNickname(name) => set_nickname(connection, &name),
-        TeamspeakRequest::SetAvatar(_) => {
+        TeamspeakRequest::SetAvatar(_) | TeamspeakRequest::SetSongAvatar(_) => {
             debug!("the avatar is set by the client, not here");
             Ok(None)
         }

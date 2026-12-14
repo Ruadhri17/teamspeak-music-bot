@@ -7,7 +7,7 @@ use reqwest::header::HeaderMap;
 use url::Url;
 
 use super::{RadioError, metadata::metaint, net::is_web};
-use crate::sources::{Location, TrackRef};
+use crate::sources::{Location, TrackRef, picture_link};
 
 /// The longest station name or song title kept, in characters.
 const MAX_TEXT: usize = 200;
@@ -64,10 +64,13 @@ impl Station {
 pub(super) struct Listed<'a> {
     pub(super) name: &'a str,
     pub(super) homepage: &'a str,
+    /// A link to the logo of the station, see `picture_link`.
+    pub(super) logo: &'a str,
 }
 
 /// The station as a track. Its name as the title: the one `listed` gives, the one the
-/// station gives (`icy-name`), or its host without either. Its page the same way.
+/// station gives (`icy-name`), or its host without either. Its page the same way. Its
+/// logo only from `listed`.
 pub(super) fn station(
     stream: Url,
     delivery: Delivery,
@@ -93,6 +96,7 @@ pub(super) fn station(
         title,
         artist: None,
         duration: None,
+        picture: listed.and_then(|listed| picture_link(listed.logo)),
     })
 }
 

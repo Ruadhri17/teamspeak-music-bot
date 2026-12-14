@@ -1,6 +1,6 @@
-//! Running the actions of events: the volume, the message, the sound, and after the sound
-//! the move, description and nickname, with their placeholders filled in. Also the bot's own rules:
-//! clearing the queue at home.
+//! Running the actions of events: the volume, the message, the avatar, the sound, and after
+//! the sound the move, description and nickname, with their placeholders filled in. Also the
+//! bot's own rules: clearing the queue at home.
 //!
 //! The rest of an event waits for its sound in `Bot::waiting`. The player reports how the
 //! sound ended:
@@ -24,7 +24,7 @@ use url::Url;
 use super::Bot;
 use crate::{
     chat,
-    config::{Config, EventVolume, Sound, SourceKind},
+    config::{Config, EventAvatar, EventVolume, Sound, SourceKind},
     events::{Action, Trigger},
     sources::{self, Location, QueryType, SearchKind, TrackRef, twitch},
     teamspeak::{ReplyTo, TeamspeakRequest},
@@ -61,6 +61,7 @@ impl Bot {
                     location: Location::File(path),
                     artist: None,
                     duration: None,
+                    picture: None,
                 };
                 self.sounds.insert(trigger, track);
             }
@@ -126,7 +127,8 @@ impl Bot {
         }
     }
 
-    /// The volume and the message at once, then the sound, the rest after the sound.
+    /// The volume, the message and the avatar at once, then the sound, the rest after the
+    /// sound.
     fn run_event(&mut self, trigger: Trigger) {
         // A later song or a stop came first, there is nothing to fill `{song}` with.
         if trigger == Trigger::SongStart && self.player.current().is_none() {
@@ -151,6 +153,10 @@ impl Bot {
         if let Some(message) = &self.events.event(trigger).message {
             let text = self.fill(trigger, message, "", true);
             self.say(ReplyTo::Channel, text);
+        }
+        // Validation allows it only in `on_song_start`, whose song plays.
+        if self.events.event(trigger).avatar == Some(EventAvatar::Song) {
+            self.show_picture();
         }
         if self.events.event(trigger).sound.is_some() && self.play_event_sound(trigger) {
             self.waiting = Some(trigger);
