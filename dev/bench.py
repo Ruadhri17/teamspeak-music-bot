@@ -40,8 +40,8 @@ PROGRAMS = ["bot", "ffmpeg", "yt-dlp", "deno"]
 
 # Runs inside the container: the exact bytes of its network, then per process the
 # program, its CPU seconds and its memory. `docker stats` rounds the network to three
-# digits, too coarse for a sample every two seconds. yt-dlp is a Python zipapp, it is
-# told apart from this script by its command line.
+# digits, too coarse for a sample every two seconds. yt-dlp runs in Python, it is told
+# apart from this script by its command line.
 PROCESSES = r"""
 import os
 rx = tx = 0

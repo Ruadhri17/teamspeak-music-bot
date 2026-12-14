@@ -84,7 +84,7 @@ fn missing_tools_are_preselected() {
 fn deno_has_builds_for_two_architectures() {
     let download = Tool::Deno.download("x86_64").unwrap();
     assert_eq!(download.file, "deno-x86_64-unknown-linux-gnu.zip");
-    assert!(download.zipped);
+    assert_eq!(download.form, Form::Zip);
     assert_eq!(
         download.sums_url,
         "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip.sha256sum"
@@ -99,6 +99,17 @@ fn yt_dlp_is_the_zipapp() {
     let download = Tool::YtDlp.download("aarch64").unwrap();
     assert_eq!(download.file, "yt-dlp");
     assert!(download.url.ends_with("/releases/latest/download/yt-dlp"));
+    assert_eq!(download.form, Form::Zipapp);
+}
+
+#[test]
+fn the_launcher_starts_the_unpacked_zipapp_with_its_arguments() {
+    let dir = unpacked_dir(Tool::YtDlp);
+    assert_eq!(dir, "/usr/local/lib/tsmusic/yt-dlp");
+    assert_eq!(
+        launcher(&dir),
+        "#!/bin/sh\nexec python3 /usr/local/lib/tsmusic/yt-dlp \"$@\"\n"
+    );
 }
 
 #[test]

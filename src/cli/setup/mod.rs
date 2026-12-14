@@ -507,11 +507,14 @@ fn install_tools(
             }
             continue;
         };
-        step(
+        let warning = step(
             runner,
             format!("Installing {} from GitHub", tool.name()),
             |runner| runner.install_download(*tool, &download),
         )?;
+        if let Some(warning) = warning {
+            log::warning(warning)?;
+        }
     }
     Ok(())
 }
