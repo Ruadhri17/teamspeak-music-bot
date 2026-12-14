@@ -24,7 +24,7 @@ A parked bot that cannot get on the server, for example when it is full, stays p
 
 ## Each bot's own file
 
-A bot may have its own file, `bots/botN.toml` next to `config.toml`, with its own values of the settings tagged `[bot]`: its nickname, description and home channel, its volumes, events, queue, permissions and default source. For example, in `bots/bot2.toml`:
+A bot may have its own file, `bots/botN.toml` next to `config.toml`, with its own values of the settings tagged `[bot]`: its nickname, description, home channel and avatar, its volumes, events, queue, permissions and default source. For example, in `bots/bot2.toml`:
 
 ```toml
 [teamspeak]

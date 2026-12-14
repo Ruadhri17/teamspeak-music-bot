@@ -95,6 +95,7 @@ pub const KEYS: &[Key] = &[
     live("teamspeak.description").per_bot(),
     restart("teamspeak.identity_file").file_only(),
     live("teamspeak.home_channel").per_bot(),
+    live("teamspeak.avatar").file_only().per_bot(),
     live("audio.bitrate"),
     live("audio.complexity"),
     restart("audio.start_buffer"),

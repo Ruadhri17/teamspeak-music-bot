@@ -194,6 +194,7 @@ impl Launcher {
         }
         config.sources.youtube.proxy = self.proxy.clone();
         crate::deps::check_cookies(&config)?;
+        crate::deps::check_avatar(&config)?;
         Ok(config)
     }
 

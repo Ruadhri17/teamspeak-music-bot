@@ -23,7 +23,7 @@ use crate::{
     events::Trigger,
     process::TermOnDrop,
     sources,
-    teamspeak::ReplyTo,
+    teamspeak::{Avatar, ReplyTo, TeamspeakRequest, load_image},
 };
 
 impl Bot {
@@ -95,16 +95,17 @@ impl Bot {
                     None => (None, read_from.load()?),
                 };
                 crate::deps::check_cookies(&new)?;
+                crate::deps::check_avatar(&new)?;
                 Ok((edit, new))
             });
             let (result, reach, unsaved) = match read.await {
-                Ok(Ok((edit, new))) => match check_programs(&old, &new).await {
-                    Ok(()) => match edit {
+                Ok(Ok((edit, new))) => match check_new(&old, &new).await {
+                    Ok(avatar) => match edit {
                         Some((edit, reach)) => {
                             let unsaved = save(location, edit).await;
-                            (Ok(new), Some(reach), unsaved)
+                            (Ok((new, avatar)), Some(reach), unsaved)
                         }
-                        None => (Ok(new), None, None),
+                        None => (Ok((new, avatar)), None, None),
                     },
                     Err(reason) => (Err(reason), None, None),
                 },
@@ -154,6 +155,11 @@ impl Bot {
             Some(Reach::All { .. }) if unsaved.is_some() => Some(Reach::Bot(self.number)),
             reach => reach,
         };
+        let had_avatar = self.config().teamspeak.avatar.is_some();
+        let (result, avatar) = match result {
+            Ok((new, avatar)) => (Ok(new), avatar),
+            Err(reason) => (Err(reason), None),
+        };
         let answer = result
             .and_then(|new| self.take_config(new))
             .map(|changes| changes.describe(key.as_deref(), reach.as_ref(), unsaved.as_deref()))
@@ -163,6 +169,11 @@ impl Bot {
                     format!("the config was not reloaded, the bot keeps the running one: {reason}")
                 }
             });
+        // The image may have changed under the same name, which the config does not show.
+        if answer.is_ok() && (had_avatar || avatar.is_some()) {
+            self.outbox
+                .push(TeamspeakRequest::SetAvatar(avatar.map(Arc::new)));
+        }
         let text = match answer {
             Ok(text) => {
                 info!("{label}: {text}");
@@ -285,7 +296,8 @@ pub(super) struct Reload {
     reply_to: Option<ReplyTo>,
     /// The key of `!config set`, `None` for a reload.
     key: Option<String>,
-    result: Result<Config, String>,
+    /// The config read, with the avatar made of its `teamspeak.avatar`.
+    result: Result<(Config, Option<Avatar>), String>,
     /// The bots a set reaches.
     reach: Option<Reach>,
     /// Why the file of a set was not saved.
@@ -378,6 +390,19 @@ const PROGRAM_CHECK_TIMEOUT: Duration = if cfg!(test) {
 
 /// What the start checks beyond the file and the cookies, so a reload does not take what
 /// would stop the next start: the programs, when their paths changed.
+/// Checks what `new` names: the programs that changed and the image of the avatar, which
+/// ffmpeg must be able to read. Returns the avatar made of it, for the client.
+async fn check_new(old: &Config, new: &Config) -> Result<Option<Avatar>, String> {
+    check_programs(old, new).await?;
+    let Some(path) = &new.teamspeak.avatar else {
+        return Ok(None);
+    };
+    load_image(&new.paths.ffmpeg_path, path)
+        .await
+        .map(Some)
+        .map_err(|err| format!("teamspeak.avatar: {err:#}"))
+}
+
 async fn check_programs(old: &Config, new: &Config) -> Result<(), String> {
     let programs = [
         (

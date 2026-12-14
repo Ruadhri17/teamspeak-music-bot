@@ -14,6 +14,7 @@ nickname = "MusicBot"               # [live] [bot] {id} = the bot's number
 description = "Exemplary description"   # [live] [bot] needs b_client_modify_own_description
 identity_file = "identity.toml"     # [restart] relative to paths.state_dir
 # home_channel = 22                 # [live] [bot] ID or "Parent/Channel", not set = default channel
+# avatar = "avatar.png"             # [live] [bot] an image, not set = no avatar
 
 [audio]
 bitrate = 96                        # [live] Opus kb/s, 32-192

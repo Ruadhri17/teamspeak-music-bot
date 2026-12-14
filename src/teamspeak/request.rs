@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use tokio::time::Instant;
 use tracing::{debug, warn};
@@ -8,7 +8,9 @@ use tsclientlib::{
 };
 
 use super::{
-    ReplyTo, TeamspeakError, TeamspeakResult, channel_infos,
+    ReplyTo, TeamspeakError, TeamspeakResult,
+    avatar::Avatar,
+    channel_infos,
     home::{self, Summon},
 };
 use crate::{
@@ -39,6 +41,9 @@ pub enum TeamspeakRequest {
     SetDescription(String),
     /// From an event or a change of the config.
     SetNickname(String),
+    /// The avatar to show, `None` clears it. After each reload, the image may have changed
+    /// under the same name.
+    SetAvatar(Option<Arc<Avatar>>),
 }
 
 /// A command sent to the server, its result comes later as `StreamItem::MessageResult`.
@@ -172,6 +177,10 @@ pub fn execute(
         TeamspeakRequest::Move(destination) => move_bot(connection, destination, home),
         TeamspeakRequest::SetDescription(text) => set_description(connection, &text),
         TeamspeakRequest::SetNickname(name) => set_nickname(connection, &name),
+        TeamspeakRequest::SetAvatar(_) => {
+            debug!("the avatar is set by the client, not here");
+            Ok(None)
+        }
     }
 }
 

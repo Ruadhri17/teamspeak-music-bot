@@ -61,6 +61,24 @@ pub fn check_cookies(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// An avatar that cannot be read is a mistake in the config, like a missing cookies file.
+/// Whether ffmpeg can make an avatar of it shows once the bot is on the server.
+pub fn check_avatar(config: &Config) -> anyhow::Result<()> {
+    if let Some(path) = &config.teamspeak.avatar {
+        readable_file(path).context("teamspeak.avatar")?;
+    }
+    Ok(())
+}
+
+/// The type is checked before the file is opened: opening a FIFO would wait for a writer.
+fn readable_file(path: &Path) -> anyhow::Result<()> {
+    let metadata =
+        std::fs::metadata(path).with_context(|| format!("cannot read {}", path.display()))?;
+    anyhow::ensure!(metadata.is_file(), "{} is not a file", path.display());
+    std::fs::File::open(path).with_context(|| format!("cannot read {}", path.display()))?;
+    Ok(())
+}
+
 /// How long a program may take to print its version. One that hangs would hold the start,
 /// `yt-check` or `setup`.
 const PROBE_TIMEOUT: Duration = if cfg!(test) {
@@ -209,6 +227,41 @@ mod tests {
             version_flag: "--version",
             origin: format!("{name}_path"),
         }
+    }
+
+    #[test]
+    fn an_avatar_must_be_a_readable_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        assert!(check_avatar(&config).is_ok());
+
+        config.teamspeak.avatar = Some(dir.path().join("missing.png"));
+        let err = check_avatar(&config).unwrap_err();
+        assert!(
+            format!("{err:#}").starts_with("teamspeak.avatar: cannot read "),
+            "{err:#}"
+        );
+
+        config.teamspeak.avatar = Some(dir.path().to_owned());
+        let err = check_avatar(&config).unwrap_err();
+        assert!(format!("{err:#}").ends_with("is not a file"), "{err:#}");
+
+        let fifo = dir.path().join("fifo");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        config.teamspeak.avatar = Some(fifo);
+        let err = check_avatar(&config).unwrap_err();
+        assert!(format!("{err:#}").ends_with("is not a file"), "{err:#}");
+
+        let file = dir.path().join("avatar.png");
+        std::fs::write(&file, b"image").unwrap();
+        config.teamspeak.avatar = Some(file);
+        assert!(check_avatar(&config).is_ok());
     }
 
     #[test]

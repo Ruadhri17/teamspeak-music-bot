@@ -1,6 +1,7 @@
 //! Translates server events into `TeamspeakEvent` for the rest of the bot and executes
 //! `TeamspeakRequest`s on the connection.
 //!
+//! - `avatar`: making the avatar of `teamspeak.avatar` and uploading it
 //! - `connect`: building the connection from the config
 //! - `event`: `TeamspeakEvent` (chat) and `ClientEvent` (channel, connecting, heard streams),
 //!   and translation from tsclientlib events
@@ -10,6 +11,7 @@
 //! - `request`: `TeamspeakRequest` and executing it on the connection
 //! - `error`: `TeamspeakError` for the whole module
 
+mod avatar;
 mod connect;
 mod error;
 mod event;
@@ -20,6 +22,7 @@ mod request;
 #[cfg(test)]
 mod tests;
 
+pub use avatar::{Avatar, load_image};
 pub use error::{TeamspeakError, TeamspeakResult};
 pub use event::{Author, ClientEvent, CurrentChannel, ReplyTo, TeamspeakEvent};
 pub use request::{TeamspeakRequest, relayed};
@@ -43,6 +46,7 @@ use tsclientlib::{
 };
 use tsproto_packets::packets::{AudioData, CodecType, OutAudio};
 
+use avatar::AvatarState;
 use frames::{Frames, Streams};
 use home::ChannelInfo;
 use metrics::AudioMetrics;
@@ -231,6 +235,7 @@ pub struct Client {
     /// Where the bots of the fleet are, this one tells where it is.
     roster: Roster,
     number: BotNumber,
+    avatar: AvatarState,
     shutdown: CancellationToken,
 }
 
@@ -305,6 +310,7 @@ impl Client {
             waiting_summons: WaitingSummons::default(),
             roster,
             number,
+            avatar: AvatarState::default(),
             shutdown,
         })
     }
@@ -322,6 +328,7 @@ impl Client {
             Instant::now() + self.metrics_interval,
             self.metrics_interval,
         );
+        self.load_avatar();
 
         loop {
             tokio::select! {
@@ -343,6 +350,7 @@ impl Client {
                 Some(request) = self.requests.recv() => self.execute(request),
                 // `Err` only once the bot is gone, during shutdown.
                 Ok(()) = self.config.changed() => self.reconfigure(),
+                done = self.avatar.next_done() => self.avatar_done(done),
                 scheduled = ticker.tick() => {
                     let late = Instant::now().saturating_duration_since(scheduled);
                     self.metrics.tick(late);
@@ -395,6 +403,7 @@ impl Client {
         // Commands of the old connection get no answer.
         self.sent.clear();
         self.roster.seen(self.number, None);
+        self.avatar.connection_lost();
         // The voice stream ends with the connection, its end cannot be sent over a lost
         // connection. After the reconnect a new stream starts.
         if self.talking {
@@ -431,6 +440,8 @@ impl Client {
             }
             StreamItem::IdentityLevelIncreased => self.save_identity(),
             StreamItem::MessageResult(handle, result) => self.command_done(handle, result),
+            StreamItem::FileUpload(id, open) => self.avatar_upload_open(id, open),
+            StreamItem::FiletransferFailed(id, err) => self.avatar_upload_failed(id, &err),
             // tsclientlib reconnects on its own, the setup runs again after that.
             StreamItem::DisconnectedTemporarily(reason) => {
                 warn!("disconnected from the server ({reason:?}), reconnecting");
@@ -454,6 +465,7 @@ impl Client {
         let Err(err) = result else {
             return;
         };
+        self.avatar_refused(handle);
         let label = sent.as_ref().map_or("a command", |sent| sent.label);
         match err.missing_permission {
             Some(permission) => {
@@ -470,7 +482,7 @@ impl Client {
     }
 
     /// Runs once the channel list is complete: finds the home channel, subscribes to all
-    /// channels and sets the description.
+    /// channels, sets the description and the avatar.
     fn on_connected(&mut self) {
         let rejoined = std::mem::take(&mut self.rejoining);
         let Ok(state) = self.connection.get_state() else {
@@ -540,6 +552,7 @@ impl Client {
             let nickname = self.applied.teamspeak.nickname.clone();
             self.execute(TeamspeakRequest::SetNickname(nickname));
         }
+        self.sync_avatar();
     }
 
     /// The home channel of the running config on the server. When it is not there, the last
@@ -639,6 +652,11 @@ impl Client {
         if relayed_summon && self.home.is_none() {
             debug!("!summon before the home channel is known, done once it is");
             self.waiting_summons.push(Instant::now(), request);
+            return;
+        }
+        if let TeamspeakRequest::SetAvatar(avatar) = request {
+            self.avatar.set(avatar);
+            self.sync_avatar();
             return;
         }
         let request = self.check_relayed(request);

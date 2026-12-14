@@ -206,6 +206,7 @@ fn paths_to_files_and_programs_are_changed_only_in_the_file() {
         file_only,
         [
             "teamspeak.identity_file",
+            "teamspeak.avatar",
             "events.*.sound",
             "sources.youtube.cookies_file",
             "sources.local.music_dir",
@@ -395,6 +396,7 @@ fn the_keys_of_a_bot_are_its_name_its_sound_and_its_rules() {
             "teamspeak.nickname",
             "teamspeak.description",
             "teamspeak.home_channel",
+            "teamspeak.avatar",
             "audio.default_volume",
             "audio.max_volume",
             "events.on_disconnect.message",

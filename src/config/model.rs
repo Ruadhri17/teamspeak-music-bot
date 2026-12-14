@@ -47,6 +47,8 @@ pub struct TeamspeakConfig {
     pub identity_file: PathBuf,
     /// `None` uses the server's default channel.
     pub home_channel: Option<ChannelRef>,
+    /// An image the bot shows as its avatar. `None` clears the avatar.
+    pub avatar: Option<PathBuf>,
 }
 
 impl Default for TeamspeakConfig {
@@ -57,6 +59,7 @@ impl Default for TeamspeakConfig {
             description: "Exemplary description".into(),
             identity_file: "identity.toml".into(),
             home_channel: None,
+            avatar: None,
         }
     }
 }

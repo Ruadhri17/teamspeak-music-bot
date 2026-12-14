@@ -193,6 +193,9 @@ fn load_reports_out_of_range_value_with_line() {
 fn load_resolves_relative_paths_against_config_dir() {
     let (dir, location) = setup_with(
         r#"
+[teamspeak]
+avatar = "images/avatar.png"
+
 [paths]
 state_dir = "data/state"
 secrets_file = "private/secrets.toml"
@@ -219,6 +222,10 @@ cookies_file = "youtube-cookies.txt"
     let base = dir.path();
     assert_eq!(config.paths.state_dir, base.join("data/state"));
     assert_eq!(config.paths.secrets_file, base.join("private/secrets.toml"));
+    assert_eq!(
+        config.teamspeak.avatar,
+        Some(base.join("images/avatar.png"))
+    );
     assert_eq!(
         config.events.on_idle.sound,
         Some(Sound::File(base.join("sounds/bye.wav")))
@@ -269,6 +276,7 @@ music_dir = "/srv/music"
 fn load_keeps_missing_optional_paths_empty() {
     let (_dir, location) = setup_with("");
     let config = location.load().unwrap();
+    assert_eq!(config.teamspeak.avatar, None);
     assert_eq!(config.events.on_idle.sound, None);
     assert_eq!(config.events.on_alone.sound, None);
     assert_eq!(config.events.on_party.sound, None);
