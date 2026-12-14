@@ -26,7 +26,7 @@ const QUEUE_COMMANDS: &str = "!queue [page]|remove|jump|clear|help";
 const CONFIG_COMMANDS: &str = "!config list|get|set|reload|help";
 
 const PLAY_USAGE: &str = "!play <link> | [--track|--album|--playlist] [--source <name>] <phrase>";
-const SEARCH_USAGE: &str = "!search [--source <name>] <phrase>";
+const SEARCH_USAGE: &str = "!search [--track|--album|--playlist] [--source <name>] <phrase>";
 const PICK_USAGE: &str = "!pick <number>";
 const VOLUME_USAGE: &str = "!volume [0-100]";
 const SUMMON_USAGE: &str = "!summon [number]";
@@ -44,7 +44,7 @@ const SET_USAGE: &str = "!config set [--all] <section.key> <value>";
 const GENERAL_HELP: &str = "\
 Available commands:
 !play <link> | [--track|--album|--playlist] [--source <name>] <phrase> - add to the queue, see !play --help
-!search [--source <name>] <phrase> - list songs or radio stations to choose from
+!search [--track|--album|--playlist] [--source <name>] <phrase> - list songs, albums, playlists or radio stations to choose from
 !pick <number> - add one from your last !search to the queue
 !pause - pause what is playing
 !resume - continue playing
@@ -95,11 +95,12 @@ pub enum Command {
         /// Always the default for a link, it carries its own type.
         kind: SearchKind,
     },
-    /// `!search [--source <name>] <phrase>`.
+    /// `!search [flags] <phrase>`.
     Search {
         phrase: String,
         /// `None` means `sources.default`.
         source: Option<SourceKind>,
+        kind: SearchKind,
     },
     /// `!pick <number>`, counted from 1 as shown by `!search`.
     Pick { number: NonZeroUsize },
@@ -246,16 +247,24 @@ fn typo_distance(a: &str, b: &str) -> usize {
     previous[b.len()]
 }
 
+/// The flags of `!play` and `!search`, before the phrase.
+enum Flags<'a> {
+    /// `--help` came before the phrase.
+    Help,
+    Phrase {
+        source: Option<SourceKind>,
+        kind: Option<SearchKind>,
+        /// The words of the phrase.
+        words: &'a [&'a str],
+    },
+}
+
 /// Flags come before the phrase, in any order. The phrase starts at the first word
-/// that is not a flag.
-fn parse_play(mut words: &[&str]) -> CommandResult {
-    // Like `!queue help`. One word is a short search, `!play --track help` still runs it.
-    if words == ["help"] {
-        return Ok(Command::Help(PLAY_HELP));
-    }
+/// that is not a flag. Any other `--` word must be a kind flag, so a typo is an error,
+/// not part of the phrase.
+fn parse_flags<'a>(mut words: &'a [&'a str]) -> Result<Flags<'a>, CommandError> {
     let mut source = None;
     let mut kind = None;
-
     loop {
         match words {
             ["--source", name, tail @ ..] => {
@@ -268,8 +277,7 @@ fn parse_play(mut words: &[&str]) -> CommandResult {
             }
             ["--source"] => return Err(CommandError::MissingValue("--source")),
             // Only before the phrase, so `!play the beatles --help` is a search.
-            ["--help", ..] => return Ok(Command::Help(PLAY_HELP)),
-            // Any other `--` word must be a kind flag, so a typo is an error, not part of the phrase.
+            ["--help", ..] => return Ok(Flags::Help),
             [flag, tail @ ..] if flag.starts_with("--") => {
                 let parsed =
                     search_kind(flag).ok_or_else(|| CommandError::UnknownFlag(flag.to_string()))?;
@@ -278,9 +286,30 @@ fn parse_play(mut words: &[&str]) -> CommandResult {
                 }
                 words = tail;
             }
-            _ => break,
+            _ => {
+                return Ok(Flags::Phrase {
+                    source,
+                    kind,
+                    words,
+                });
+            }
         }
     }
+}
+
+fn parse_play(words: &[&str]) -> CommandResult {
+    // Like `!queue help`. One word is a short search, `!play --track help` still runs it.
+    if words == ["help"] {
+        return Ok(Command::Help(PLAY_HELP));
+    }
+    let Flags::Phrase {
+        source,
+        kind,
+        words,
+    } = parse_flags(words)?
+    else {
+        return Ok(Command::Help(PLAY_HELP));
+    };
 
     let text = words.join(" ");
     let text = strip_bbcode(&text).trim();
@@ -302,27 +331,16 @@ fn parse_play(mut words: &[&str]) -> CommandResult {
     }
 }
 
-/// Only `--source`, before the phrase. A link is refused, it plays with `!play`.
-fn parse_search(mut words: &[&str]) -> CommandResult {
-    let mut source = None;
-    loop {
-        match words {
-            ["--source", name, tail @ ..] => {
-                let parsed = source_kind(name)
-                    .ok_or_else(|| CommandError::UnknownSource(name.to_string()))?;
-                if source.replace(parsed).is_some() {
-                    return Err(CommandError::RepeatedFlag("--source"));
-                }
-                words = tail;
-            }
-            ["--source"] => return Err(CommandError::MissingValue("--source")),
-            // Songs are what it finds anyway, the flag is accepted as `!play` accepts it.
-            ["--track", tail @ ..] => words = tail,
-            ["--album" | "--playlist", ..] => return Err(CommandError::SearchKind),
-            [flag, ..] if flag.starts_with("--") => return Err(CommandError::Usage(SEARCH_USAGE)),
-            _ => break,
-        }
-    }
+/// The flags of `!play`, then a phrase. A link is refused, it plays with `!play`.
+fn parse_search(words: &[&str]) -> CommandResult {
+    let Flags::Phrase {
+        source,
+        kind,
+        words,
+    } = parse_flags(words)?
+    else {
+        return Err(CommandError::Usage(SEARCH_USAGE));
+    };
     let text = words.join(" ");
     let phrase = strip_bbcode(&text).trim();
     if phrase.is_empty() {
@@ -330,7 +348,11 @@ fn parse_search(mut words: &[&str]) -> CommandResult {
     }
     match parse_query(phrase) {
         QueryType::Link(_) => Err(CommandError::SearchLink),
-        QueryType::Phrase(phrase) => Ok(Command::Search { phrase, source }),
+        QueryType::Phrase(phrase) => Ok(Command::Search {
+            phrase,
+            source,
+            kind: kind.unwrap_or_default(),
+        }),
     }
 }
 

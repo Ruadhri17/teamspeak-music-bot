@@ -1,3 +1,4 @@
+mod choice;
 mod cookies;
 mod local;
 mod logged;

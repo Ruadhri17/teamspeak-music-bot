@@ -4,12 +4,18 @@ use super::parse::{err, ok};
 use crate::{
     commands::{Command, CommandError, PICK_USAGE, SEARCH_USAGE},
     config::SourceKind,
+    sources::SearchKind,
 };
 
 fn search(phrase: &str, source: Option<SourceKind>) -> Command {
+    search_for(phrase, source, SearchKind::Track)
+}
+
+fn search_for(phrase: &str, source: Option<SourceKind>, kind: SearchKind) -> Command {
     Command::Search {
         phrase: phrase.to_owned(),
         source,
+        kind,
     }
 }
 
@@ -58,9 +64,35 @@ fn a_wrong_source_or_flag_is_told() {
         err("!search --source radio --source youtube x"),
         CommandError::RepeatedFlag("--source")
     );
-    assert_eq!(err("!search --album x"), CommandError::SearchKind);
-    assert_eq!(err("!search --playlist x"), CommandError::SearchKind);
-    assert_eq!(err("!search --fast x"), CommandError::Usage(SEARCH_USAGE));
+    assert_eq!(
+        err("!search --fast x"),
+        CommandError::UnknownFlag("--fast".to_owned())
+    );
+    assert_eq!(
+        err("!search --album --playlist x"),
+        CommandError::ConflictingKinds
+    );
+    assert_eq!(err("!search --help"), CommandError::Usage(SEARCH_USAGE));
+}
+
+#[test]
+fn albums_and_playlists_are_searched_like_with_play() {
+    assert_eq!(
+        ok("!search --album random access memories"),
+        search_for("random access memories", None, SearchKind::Album)
+    );
+    assert_eq!(
+        ok("!search --source youtube --playlist chill evening"),
+        search_for(
+            "chill evening",
+            Some(SourceKind::Youtube),
+            SearchKind::Playlist
+        )
+    );
+    assert_eq!(
+        ok("!search --playlist --source soundcloud chill"),
+        search_for("chill", Some(SourceKind::Soundcloud), SearchKind::Playlist)
+    );
 }
 
 #[test]

@@ -40,6 +40,18 @@ case $target in
         phrase=${target#ytsearch5:}
         list "$(entry aaaaaaaaaaa "$phrase one" ', "channel": "Band", "duration": 249'), $(entry bbbbbbbbbbb "$phrase two")"
         ;;
+    *music.youtube.com/search*) list "$(entry MPREb_aaaaaaaaaaa ''), $(entry MPREb_bbbbbbbbbbb '')" ;;
+    *browse/*)
+        for arg; do
+            case $arg in
+                *browse/MPREb_aaaaaaaaaaa) printf '{"_type": "playlist", "id": "OLAK5uy_aaaaaaaaaaa", "title": "Album - First", "playlist_count": 13, "entries": [%s]}\n' "$(entry ddddddddddd one ', "channel": "Band - Topic"')" ;;
+                *browse/MPREb_bbbbbbbbbbb) printf '{"_type": "playlist", "id": "OLAK5uy_bbbbbbbbbbb", "title": "Single - Second", "playlist_count": 1, "entries": []}\n' ;;
+            esac
+        done
+        ;;
+    *youtube.com/results*) list "$(entry RDCLAK5uy_aaaaaaaaaaa Mix), $(entry PLaaaaaaaaaaa Evening ', "channel": "Someone"')" ;;
+    *list=OLAK5uy_aaaaaaaaaaa) printf '{"_type": "playlist", "id": "OLAK5uy_aaaaaaaaaaa", "title": "Album - First", "playlist_count": 2, "entries": [%s, %s]}' "$(entry ddddddddddd one ', "channel": "Band"')" "$(entry eeeeeeeeeee two ', "channel": "Band"')" ;;
+    *list=PLaaaaaaaaaaa) printf '{"_type": "playlist", "id": "PLaaaaaaaaaaa", "title": "Evening", "entries": [%s]}' "$(entry ddddddddddd one)" ;;
     *v=fffffffffff) echo "ERROR: [youtube] fffffffffff: Video unavailable" >&2; exit 1 ;;
     *v=*) printf '{"_type": "video", "id": "%s", "title": "video %s"}' "${target#*v=}" "${target#*v=}" ;;
 esac
@@ -412,4 +424,60 @@ async fn a_search_of_another_sender_is_not_yours() {
         h.send_as(ReplyTo::Channel, &user(2), "!pick 1"),
         reply("no search results, use !search first")
     );
+}
+
+#[tokio::test]
+async fn an_album_search_lists_the_albums_and_a_pick_queues_all_its_songs() {
+    let mut h = harness();
+    assert_eq!(
+        search(&mut h, "!search --album first").await,
+        on_channel(
+            "1. First (Band, 13 songs)\n2. Second (1 song)\nadd one to the queue with !pick <number>"
+        )
+    );
+    assert_eq!(
+        h.add_outbox("!pick 1").await,
+        on_channel("added 2 songs from First")
+    );
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(h.queued(), ["two"]);
+    assert_eq!(
+        h.send("!pick 2"),
+        reply("no search results, use !search first")
+    );
+}
+
+#[tokio::test]
+async fn a_playlist_search_lists_the_playlists_without_mixes() {
+    let mut h = harness();
+    assert_eq!(
+        search(&mut h, "!search --playlist evening").await,
+        on_channel("1. Evening (Someone)\nadd one to the queue with !pick <number>")
+    );
+    assert_eq!(
+        h.add_outbox("!pick 1").await,
+        on_channel("added 1 song from Evening")
+    );
+    assert_eq!(h.playing(), Some("one"));
+}
+
+#[tokio::test]
+async fn albums_and_playlists_are_searched_only_on_youtube_and_keep_the_results() {
+    let mut h = harness();
+    search(&mut h, "!search daft punk").await;
+    for text in [
+        "!search --source soundcloud --album x",
+        "!search --source radio --playlist x",
+    ] {
+        assert_eq!(
+            h.send(text),
+            reply("!search finds albums and playlists only on YouTube")
+        );
+    }
+    assert_eq!(
+        h.send("!search --source local --album x"),
+        reply("!search looks only on YouTube, on SoundCloud and for radio stations")
+    );
+    assert_eq!(h.add_outbox("!pick 2").await, []);
+    assert_eq!(h.playing(), Some("video bbbbbbbbbbb"));
 }

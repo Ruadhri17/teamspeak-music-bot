@@ -33,12 +33,14 @@ async fn a_search_lists_its_results_with_their_uploaders() {
                 name: "Get Lucky".to_owned(),
                 about: Some("DJ KB".to_owned()),
                 duration: Some(Duration::from_secs(246)),
+                songs: None,
                 pick: Pick::Soundcloud(id("22")),
             },
             Choice {
                 name: "Other".to_owned(),
                 about: None,
                 duration: None,
+                songs: None,
                 pick: Pick::Soundcloud(id("33")),
             },
         ]
