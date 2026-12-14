@@ -334,7 +334,7 @@ fn ask_server() -> io::Result<plan::Server> {
         .required(false)
         .interact()?;
     let home_channel = home_channel.trim();
-    let bots: String = input("How many bots: more people can listen to their own music at once")
+    let bots: String = input("How many bots: more users can listen to their own music at once")
         .default_input("1")
         .validate(|text: &String| plan::parse_bots(text).map(drop))
         .interact()?;
