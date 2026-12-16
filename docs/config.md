@@ -71,7 +71,7 @@ They run in this order, whatever the order in the file, and the actions after `s
 
 ### Event sounds
 
-A sound is a file, or a link to a YouTube, SoundCloud or Twitch video. The bot looks a link up once after it starts, and each time a link plays it starts a few seconds later than a file. A playlist link plays only its first track. A live Twitch channel or a radio cannot be a sound, as it never ends, and neither can a link to any other site, as it plays as a radio.
+A sound is a file, or a link to a YouTube, SoundCloud or Twitch video. The bot looks a link up once after it starts, and each time a link plays it starts a few seconds later than a file. A playlist link plays only its first track. A live stream on Twitch or YouTube or a radio cannot be a sound, as it never ends, and neither can a link to any other site, as it plays as a radio.
 
 ### Song pictures
 
@@ -88,6 +88,8 @@ A sound before `on_idle` or `on_alone` moves the bot home is a goodbye, and it e
 - adding or resuming a song, `!queue jump`, or `!next` with songs in the queue cancels the return, and the bot stays. A song asked for during the goodbye keeps the bot even when finding it takes longer than the sound, and the bot leaves if nothing is found;
 - `!next` with an empty queue or `!queue clear` ends the goodbye, and the bot leaves at once;
 - dragging the bot to another channel cancels the return.
+
+With or without a sound, a song still being looked up when `on_idle` or `on_alone` fires keeps the bot the same way.
 
 Arriving home, however it got there, the bot clears the queue. Music playing for nobody at home stops after `on_alone`'s delay.
 
@@ -126,7 +128,7 @@ A nickname with placeholders is cut to 30 characters. With more bots, an event's
 
 - `default`: the source of a search phrase without `--source`: `youtube`, `soundcloud` or `local`.
 - `max_playlist_len`: the most songs one playlist link adds. The rest is left out.
-- `max_parallel_lookups`: the lookups of `!play`, `!search` and `!pick` running at once, one yt-dlp each, in all bots together. The rest wait their turn. Raise it on a stronger machine.
+- `max_parallel_lookups`: the lookups of `!play`, `!search` and `!pick` running at once, one yt-dlp each, in all bots together. The rest wait their turn, at most 10 `!play` and `!pick` on one bot: more are refused until their songs reach the queue. Raise it on a stronger machine.
 - `search_results`: the results `!search` lists, at most 10. `!search --album` reads each album it found, about a second each, so 10 results take about 10 s there.
 
 ### YouTube
