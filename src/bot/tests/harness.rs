@@ -6,7 +6,7 @@ use std::{
 };
 
 use tempfile::TempDir;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, mpsc, watch};
 
 use crate::{
     audio::{AudioInput, FRAME_DURATION, PlayResult},
@@ -248,6 +248,20 @@ impl Harness {
             self.bot.search_done(joined);
             self.bot.end_turn();
         }
+    }
+
+    pub async fn settle_sounds(&mut self) {
+        while let Some(joined) = self.bot.sound_lookups.join_next_with_id().await {
+            self.bot.sound_found(joined);
+        }
+    }
+
+    pub async fn take_lookup_slots(&self) -> OwnedSemaphorePermit {
+        let free = self.bot.lookup_slots.available_permits();
+        Arc::clone(&self.bot.lookup_slots)
+            .acquire_many_owned(free.try_into().unwrap())
+            .await
+            .unwrap()
     }
 
     pub async fn next_part(&mut self) {
