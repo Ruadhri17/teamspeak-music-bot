@@ -9,11 +9,10 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 
 - **[Sources](docs/sources.md):** YouTube and YouTube Music, SoundCloud, Twitch, internet radio (also stations found by name) and local files, by link or by search.
 - **Queue:** pause, skip, jump, remove songs, and `!search` to pick from a few results.
-- **Sound:** the Opus Music codec, 96 kb/s by default, and a volume change is heard at once.
 - **[More bots](docs/fleet.md):** up to 20 in one service. `!summon` sent to a busy bot brings a free one.
 - **[Events](docs/config.md#events):** on connecting, idling, being alone, users arriving or a song starting, the bot can set the volume, send a message, play a sound, move, or change its nickname or description.
 - **Permissions:** admins and blocked users by TeamSpeak server group.
-- **A quiet chat:** the bot answers errors and questions, not every command.
+- **Low CPU and RAM use:** a playing bot takes a few percent of one CPU core and a few dozen MiB of RAM, not counting yt-dlp.
 - **Settings from the chat:** admins change them with `!config`, most without a restart. A wrong key or value stops the bot at start and names the line.
 - **Installer:** `tsmusic setup` installs the dependencies, writes the config and sets up a hardened systemd service. `tsmusic update` moves to a new release.
 
@@ -22,9 +21,9 @@ An open source music bot for TeamSpeak, written in Rust. It joins a channel as a
 | | |
 | --- | --- |
 | **System** | Linux on x86_64 or aarch64, glibc 2.35 or newer |
-| **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno. Setup installs them |
+| **Runtime dependencies** | ffmpeg 6.0 or newer, yt-dlp with Python 3.11 or newer, deno |
 | **Service** | systemd, optionally with the secrets encrypted by systemd credentials (systemd 250 or newer). Without systemd the bot runs in the foreground |
-| **TeamSpeak server** | TeamSpeak 3 or TeamSpeak 6 (tested with the 6.0 beta server); users may connect with TeamSpeak 3 or 6 clients. The bot's server group (one group for all bots) needs `b_client_modify_own_description` to set its description, and should be permanent (`b_group_is_permanent`), or the bot loses it on every reconnect |
+| **TeamSpeak server** | TeamSpeak 3 or TeamSpeak 6 (tested with the 6.0 beta server); users may connect with TeamSpeak 3 or 6 clients. The bot needs a few [settings on the server](docs/install.md#the-bot-on-the-teamspeak-server) |
 
 ## Quick install
 

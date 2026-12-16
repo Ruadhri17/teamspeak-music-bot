@@ -8,7 +8,7 @@ For the administrator of the server the bot runs on, Linux on x86_64 or aarch64.
 | ffmpeg | 6.0 or newer (older versions cannot play local files and event sounds) | `ffmpeg -version` |
 | Python | 3.11 or newer, for yt-dlp | `python3 --version` |
 
-Setup installs ffmpeg and Python from the package manager, so your system's packages must be new enough. The other requirements, such as the bot's permissions on the TeamSpeak server, are in the [README](../README.md#requirements).
+Setup installs ffmpeg and Python from the package manager, so your system's packages must be new enough.
 
 ## Quick install
 
@@ -46,7 +46,19 @@ Every command reads `/etc/tsmusic/config.toml` unless `--config` names another f
 
 - With `--yes`, setup asks nothing and the config has one bot and the server `localhost`. Before the first start, set `address`, `nickname` and `home_channel` in `/etc/tsmusic/config.toml` and the passwords in `/etc/tsmusic/secrets.toml`.
 - Nobody is an admin, so nobody can use `!config`, until you set `permissions.admin_groups` in `config.toml` to your admins' server groups, by name or ID, e.g. `admin_groups = ["Server Admin"]`, and reload as below.
-- Give the bot a server group with the permissions it needs, see the [requirements](../README.md#requirements).
+- Give the bot a server group with what it needs, see [The bot on the TeamSpeak server](#the-bot-on-the-teamspeak-server).
+
+## The bot on the TeamSpeak server
+
+The bot works with TeamSpeak 3 and TeamSpeak 6 servers (tested with the 6.0 beta), and users may connect with either client.
+
+Give the bot a server group, one for all bots. A bot in a group of its own is no longer a guest, so make the group a copy of Guest: the bot keeps what guests may do, such as joining channels. The group then needs:
+
+| Setting on the server | What for |
+| --- | --- |
+| `b_client_modify_own_description` | The bot sets its description (`teamspeak.description`). |
+| `b_group_is_permanent` on the group | The bot keeps the group when it reconnects. |
+| `i_client_max_avatar_filesize`, and the file transfer port (TCP 30033 by default) open to the bot | The bot uploads its avatar (`teamspeak.avatar` and the pictures of songs). A copy of Guest on a fresh server has enough. |
 
 ## Changing the settings
 

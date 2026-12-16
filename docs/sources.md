@@ -8,13 +8,12 @@ For everyone who adds music with [`!play`](commands.md#play) or [`!search`](comm
 - `youtube.com/playlist?list=...` (also on `music.youtube.com`) adds the playlist, skipping private and deleted videos.
 - A video opened from a playlist (`watch?v=...&list=...`) adds **only that video**. To add the playlist, copy the link of the playlist page.
 - **Mixes** (playlists starting with `RD`, made by YouTube while you listen) are not supported.
-- A playlist link adds at most **500** songs by default and leaves out the rest.
 - Live streams play until you skip them. Streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.
 - Age-restricted videos play only with the cookies of an account, see [Cookies](youtube.md#cookies).
 
 ## SoundCloud
 
-- `soundcloud.com/<artist>/<track>` adds a track, `soundcloud.com/<artist>/sets/<name>` an album or playlist, with the same song limit as YouTube. Deleted or private tracks of a set are skipped, and the bot says how many songs it added: `added 2 of 3 songs from ...`.
+- `soundcloud.com/<artist>/<track>` adds a track, `soundcloud.com/<artist>/sets/<name>` an album or playlist. Deleted or private tracks of a set are skipped, and the bot says how many songs it added: `added 2 of 3 songs from ...`.
 - A long set starts playing after a few seconds, and the rest joins the queue as the bot reads it. Songs added later still come after the whole set, and `!queue clear` stops the reading. If a part cannot be read, the set ends there: `added 10 of 182 songs from ..., SoundCloud did not answer in time`.
 - Short links from the app (`on.soundcloud.com/...`) work when they lead to a track or a set.
 - Private links (`.../s-...`), profiles and other pages (`soundcloud.com/<artist>`, `/discover`) are refused.
