@@ -73,8 +73,10 @@ pub async fn resolve(
 ) -> Result<Found, YoutubeError> {
     let lookup = |clients| resolve_with(yt_dlp, config, query, kind, max_playlist_len, clients);
     match lookup(Clients::Preferred).await {
-        Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
-            warn!("yt-dlp lookup failed with the preferred clients, retrying with its defaults");
+        Err(err) if worth_retry(&err, config) => {
+            warn!(
+                "yt-dlp lookup with the preferred clients failed ({err}), retrying with its defaults"
+            );
             lookup(Clients::Default).await
         }
         result => result,
@@ -100,12 +102,35 @@ pub async fn search(
         SearchKind::Playlist => search_playlists(yt_dlp, config, phrase, count, clients).await,
     };
     match search(Clients::Preferred).await {
-        Err(YoutubeError::Failed { .. }) if !config.player_clients.is_empty() => {
-            warn!("yt-dlp search failed with the preferred clients, retrying with its defaults");
+        Err(err) if worth_retry(&err, config) => {
+            warn!(
+                "yt-dlp search with the preferred clients failed ({err}), retrying with its defaults"
+            );
             search(Clients::Default).await
         }
         result => result,
     }
+}
+
+/// Whether a run with the preferred clients that failed with `err` is tried again with the
+/// `yt-dlp` defaults. An age check is passed only with the cookies, see `cookies_left_out`.
+fn worth_retry(err: &YoutubeError, config: &YoutubeConfig) -> bool {
+    match err {
+        YoutubeError::Failed { .. } => !config.player_clients.is_empty(),
+        YoutubeError::AgeRestricted => cookies_left_out(config, Clients::Preferred),
+        _ => false,
+    }
+}
+
+/// Whether a run with `clients` goes without the cookies of the config, which a run with
+/// the `yt-dlp` defaults takes, see `yt_dlp_command`.
+fn cookies_left_out(config: &YoutubeConfig, clients: Clients) -> bool {
+    uses_player_clients(config, clients) && config.cookies_file.is_some()
+}
+
+/// Whether a run with `clients` passes `player_clients`, which take no cookies.
+fn uses_player_clients(config: &YoutubeConfig, clients: Clients) -> bool {
+    clients == Clients::Preferred && !config.player_clients.is_empty()
 }
 
 /// Whether live streams may be found: not through a proxy ffmpeg cannot use.
@@ -282,7 +307,7 @@ pub enum Clients {
 /// Callers add their own options, see `YtDlp`.
 fn yt_dlp_command(yt_dlp: &Path, config: &YoutubeConfig, clients: Clients) -> YtDlp {
     let mut run = YtDlp::new(yt_dlp);
-    let preferred = clients == Clients::Preferred && !config.player_clients.is_empty();
+    let preferred = uses_player_clients(config, clients);
     if preferred {
         run.command.arg("--extractor-args").arg(format!(
             "youtube:player_client={}",

@@ -15,7 +15,7 @@ use crate::{
     sources::{
         QueryType, SearchKind,
         tests::{fake_yt_dlp, logged, runs},
-        youtube::{Clients, open_with, resolve, resolve_with},
+        youtube::{Clients, YoutubeError, open_with, resolve, resolve_with, search},
     },
 };
 
@@ -166,4 +166,120 @@ async fn without_a_cookie_file_no_cookies_are_passed() {
     .await
     .unwrap();
     assert!(!runs(&dir)[0].contains("--cookies"));
+}
+
+const AGE_GATE: &str = "echo 'ERROR: [youtube] x: Sign in to confirm your age' >&2; exit 1";
+
+fn age_gated_without_cookies(body: &str) -> (TempDir, PathBuf, YoutubeConfig) {
+    let script = format!("if [ -n \"$c\" ]; then\n{body}\nelse {AGE_GATE}; fi");
+    let (dir, path) = fake_yt_dlp(&reading_cookies(&script));
+    let config = with_cookies(&cookie_file(&dir, 0o600));
+    (dir, path, config)
+}
+
+fn video_link() -> QueryType {
+    QueryType::Link(
+        "https://www.youtube.com/watch?v=5NV6Rdv1a3I"
+            .parse()
+            .unwrap(),
+    )
+}
+
+fn cookies_only_in_the_second(dir: &TempDir) {
+    let runs = runs(dir);
+    assert_eq!(runs.len(), 2);
+    assert!(!runs[0].contains("--cookies"));
+    assert!(runs[1].contains("--cookies"));
+}
+
+#[tokio::test]
+async fn an_age_gated_lookup_is_retried_with_the_cookies() {
+    let (dir, path, config) = age_gated_without_cookies(&video_script());
+    resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
+    cookies_only_in_the_second(&dir);
+}
+
+#[tokio::test]
+async fn an_age_gated_search_is_retried_with_the_cookies() {
+    let (dir, path, config) = age_gated_without_cookies(&video_script());
+    search(&path, &config, "x", SearchKind::Track, LIMIT)
+        .await
+        .unwrap();
+    cookies_only_in_the_second(&dir);
+}
+
+#[tokio::test]
+async fn a_lookup_age_gated_also_with_the_cookies_is_not_retried_again() {
+    let (dir, path, config) = age_gated_without_cookies(AGE_GATE);
+    let result = resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT).await;
+    assert!(
+        matches!(result, Err(YoutubeError::AgeRestricted)),
+        "{result:?}"
+    );
+    cookies_only_in_the_second(&dir);
+}
+
+#[test]
+fn an_age_gated_stream_is_retried_with_the_cookies() {
+    let (dir, path, config) = age_gated_without_cookies("printf audio");
+    let mut audio = Vec::new();
+    open_config(&path, &config).read_to_end(&mut audio).unwrap();
+    assert_eq!(audio, b"audio");
+    cookies_only_in_the_second(&dir);
+}
+
+#[test]
+fn a_stream_age_gated_also_with_the_cookies_ends_after_the_second_attempt() {
+    let (dir, path, config) = age_gated_without_cookies(AGE_GATE);
+    let err = open_config(&path, &config)
+        .read_to_end(&mut Vec::new())
+        .unwrap_err();
+    assert_eq!(err.to_string(), "this video is age-restricted");
+    cookies_only_in_the_second(&dir);
+}
+
+#[test]
+fn a_single_attempt_with_the_preferred_clients_tells_the_age_gate() {
+    let (dir, path, config) = age_gated_without_cookies("printf audio");
+    let id = "5NV6Rdv1a3I".parse().unwrap();
+    let AudioInput::Stream(mut stream) =
+        open_with(&path, &config, &id, Clients::Preferred, &Stopper::new()).unwrap()
+    else {
+        panic!("expected a stream");
+    };
+    let err = stream.read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(err.to_string(), "this video is age-restricted");
+    assert_eq!(runs(&dir).len(), 1);
+}
+
+fn age_gated_with_cookies_first() -> (TempDir, PathBuf, YoutubeConfig) {
+    let (dir, path, config) = age_gated_without_cookies(AGE_GATE);
+    let config = YoutubeConfig {
+        player_clients: Vec::new(),
+        ..config
+    };
+    (dir, path, config)
+}
+
+#[tokio::test]
+async fn without_player_clients_an_age_gated_lookup_runs_once() {
+    let (dir, path, config) = age_gated_with_cookies_first();
+    let result = resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT).await;
+    assert!(
+        matches!(result, Err(YoutubeError::AgeRestricted)),
+        "{result:?}"
+    );
+    assert_eq!(runs(&dir).len(), 1);
+}
+
+#[test]
+fn without_player_clients_an_age_gated_stream_runs_once() {
+    let (dir, path, config) = age_gated_with_cookies_first();
+    let err = open_config(&path, &config)
+        .read_to_end(&mut Vec::new())
+        .unwrap_err();
+    assert_eq!(err.to_string(), "this video is age-restricted");
+    assert_eq!(runs(&dir).len(), 1);
 }

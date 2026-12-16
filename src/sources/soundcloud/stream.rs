@@ -22,7 +22,7 @@ pub fn open(yt_dlp: &Path, id: TrackId, stop: &Stopper) -> Result<AudioInput, So
         url: id.url(),
         format: STREAM_FORMAT,
         prepare: Box::new(move |_| YtDlp::new(&path)),
-        known: |stderr| recognised(stderr).map(io::Error::other),
+        known: Box::new(|_, stderr| recognised(stderr).map(io::Error::other)),
     };
     yt_dlp::stream(spec, OPEN_ATTEMPTS, stop.clone()).map_err(SoundcloudError::Spawn)
 }

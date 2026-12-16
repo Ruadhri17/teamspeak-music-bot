@@ -2,7 +2,9 @@
 
 use std::{io, path::Path};
 
-use super::{Clients, YoutubeError, is_age_restricted, link::VideoId, yt_dlp_command};
+use super::{
+    Clients, YoutubeError, cookies_left_out, is_age_restricted, link::VideoId, yt_dlp_command,
+};
 use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
@@ -41,7 +43,8 @@ pub fn open_with(
     start(yt_dlp, config, id, clients, 1, stop)
 }
 
-/// The first attempt uses `clients`, retries always use the `yt-dlp` defaults.
+/// The first attempt uses `clients`, retries always use the `yt-dlp` defaults. An age check
+/// ends the stream, unless the first attempt went without the cookies the next one takes.
 fn start(
     yt_dlp: &Path,
     config: &YoutubeConfig,
@@ -52,6 +55,8 @@ fn start(
 ) -> Result<AudioInput, YoutubeError> {
     let yt_dlp = yt_dlp.to_path_buf();
     let config = config.clone();
+    // Only when another attempt follows, `yt-check` runs one and needs the reason.
+    let cookies_next = attempts > 1 && cookies_left_out(&config, clients);
     let spec = StreamSpec {
         url: id.url(),
         format: STREAM_FORMAT,
@@ -63,9 +68,12 @@ fn start(
             };
             yt_dlp_command(&yt_dlp, &config, clients)
         }),
-        known: |stderr| {
+        known: Box::new(move |attempt, stderr| {
+            if attempt == 1 && cookies_next {
+                return None;
+            }
             is_age_restricted(stderr).then(|| io::Error::other(YoutubeError::AgeRestricted))
-        },
+        }),
     };
     yt_dlp::stream(spec, attempts, stop.clone()).map_err(YoutubeError::Spawn)
 }
