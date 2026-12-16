@@ -161,7 +161,7 @@ impl Bot {
         if self.events.event(trigger).sound.is_some() && self.play_event_sound(trigger) {
             self.waiting = Some(trigger);
         } else {
-            self.run_rest(trigger);
+            self.rest_or_hold(trigger);
         }
     }
 
@@ -273,9 +273,10 @@ impl Bot {
         self.rest_or_hold(trigger);
     }
 
-    /// The rest of an event after its sound. A goodbye waits while songs are looked up,
-    /// they may have been asked for during it: a lookup slower than the sound would
-    /// otherwise find the bot gone home, where the queue is cleared and the lookup with it.
+    /// The rest of an event, after its sound or at once without one. A goodbye waits while
+    /// songs are looked up, they may have been asked for just before or during it: the
+    /// lookup would otherwise find the bot gone home, where the queue is cleared and the
+    /// lookup with it.
     fn rest_or_hold(&mut self, trigger: Trigger) {
         if trigger.is_leaving() && !self.pending.is_empty() {
             debug!("{} waits for the songs being looked up", trigger.name());
@@ -315,6 +316,9 @@ impl Bot {
         {
             debug!("songs came during {}, the bot stays", trigger.name());
             self.player.start_queue();
+            // A goodbye without a sound leaves a song playing or paused, so the start of
+            // music cannot end the event. Ended here, its timers start again.
+            self.events.actions_done(trigger, Instant::now());
             self.report();
         }
     }

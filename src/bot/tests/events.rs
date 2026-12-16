@@ -1067,3 +1067,60 @@ async fn a_failure_is_told_before_the_song_that_starts_after_it() {
         ]
     );
 }
+
+fn with_slow_lookups_and_a_silent_goodbye() -> Harness {
+    Harness::with_yt_dlp_in(SLOW_YT_DLP, |config, dir| {
+        sounds(config, dir);
+        config.events.on_alone.sound = None;
+        config.events.on_party = Event::default();
+    })
+}
+
+#[tokio::test]
+async fn a_goodbye_without_a_sound_waits_for_a_song_being_looked_up() {
+    let mut h = with_slow_lookups_and_a_silent_goodbye();
+    assert_eq!(h.send("!play song"), None);
+    h.run(&[alone()]);
+    assert_eq!(h.teamspeak_requests(), [say("bye")]);
+    h.settle().await;
+    assert_eq!(h.playing(), Some("song"));
+    assert!(h.teamspeak_requests().is_empty());
+}
+
+#[tokio::test]
+async fn a_goodbye_without_a_sound_goes_home_when_the_lookup_finds_nothing() {
+    let mut h = with_slow_lookups_and_a_silent_goodbye();
+    assert_eq!(h.send("!play fail"), None);
+    h.run(&[alone()]);
+    assert_eq!(h.teamspeak_requests(), [say("bye")]);
+    h.settle().await;
+    assert_eq!(
+        h.teamspeak_requests(),
+        [say("YouTube lookup failed"), GO_HOME]
+    );
+}
+
+#[tokio::test]
+async fn a_goodbye_without_a_sound_kept_by_a_lookup_during_music_fires_again_later() {
+    let mut h = with_slow_lookups_and_a_silent_goodbye();
+    h.channel(home_channel());
+    h.channel(room_with_people(2));
+    h.add(&["one"]).await;
+    assert_eq!(h.send("!play two"), None);
+    h.channel(CurrentChannel {
+        id: 2,
+        at_home: false,
+        others: 0,
+    });
+    h.teamspeak_requests();
+    let later = tokio::time::Instant::now() + Duration::from_secs(61);
+    let actions = h.bot.events.tick(true, later);
+    assert_eq!(actions, [alone()]);
+    h.run(&actions);
+    assert_eq!(h.teamspeak_requests(), [say("bye")]);
+    h.settle().await;
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(h.queued(), ["two"]);
+    let again = tokio::time::Instant::now() + Duration::from_secs(61);
+    assert_eq!(h.bot.events.tick(true, again), [alone()]);
+}
