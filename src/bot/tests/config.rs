@@ -996,3 +996,44 @@ async fn a_youtube_video_can_be_an_event_sound() {
     h.settle_sounds().await;
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
 }
+
+#[tokio::test]
+async fn an_event_sound_waits_for_a_lookup_slot() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let script = r#"touch "$(dirname "$0")/ran"
+printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Intro", "duration": 5}'"#;
+    let mut h = Harness::with_yt_dlp_and(script, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let taken = h.take_lookup_slots().await;
+    let waited = tokio::time::timeout(Duration::from_millis(200), h.settle_sounds()).await;
+    assert!(waited.is_err());
+    let ran = h.scripts.as_ref().unwrap().path().join("ran");
+    assert!(!ran.exists());
+
+    drop(taken);
+    h.settle_sounds().await;
+    assert!(ran.exists());
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
+}
+
+#[tokio::test]
+async fn an_event_sound_holds_its_lookup_slot_until_it_is_found() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let script = r#"dir=$(dirname "$0")
+echo $$ > "$dir/hang.pid"
+while [ ! -e "$dir/go" ]; do sleep 0.01; done
+printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Intro", "duration": 5}'"#;
+    let mut h = Harness::with_yt_dlp_and(script, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    let free = h.bot.lookup_slots.available_permits();
+    let scripts = h.scripts.as_ref().unwrap().path().to_path_buf();
+    super::lookups::wait_for(&scripts.join("hang.pid")).await;
+    assert_eq!(h.bot.lookup_slots.available_permits(), free - 1);
+
+    fs::write(scripts.join("go"), "").unwrap();
+    h.settle_sounds().await;
+    assert_eq!(h.bot.lookup_slots.available_permits(), free);
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
+}

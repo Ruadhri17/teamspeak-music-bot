@@ -12,9 +12,10 @@
 //!   the sound is skipped, the rest runs, so the bot still leaves
 //! - the bot moved, or another event's sound: the rest is dropped
 
-use std::{borrow::Cow, num::NonZeroUsize, path::Path};
+use std::{borrow::Cow, num::NonZeroUsize, path::Path, sync::Arc};
 
 use tokio::{
+    sync::Semaphore,
     task::{AbortHandle, Id, JoinError},
     time::Instant,
 };
@@ -67,8 +68,10 @@ impl Bot {
             }
             Some(Sound::Link(url)) => {
                 let config = self.config();
+                let slots = Arc::clone(&self.lookup_slots);
                 let task = self.sound_lookups.spawn(
-                    async move { (trigger, find_sound(&config, url).await) }.in_current_span(),
+                    async move { (trigger, find_sound(&config, &slots, url).await) }
+                        .in_current_span(),
                 );
                 self.sound_tasks.insert(trigger, task);
             }
@@ -330,7 +333,8 @@ impl Bot {
 }
 
 /// One track from a link, of the service the link is from. A playlist gives its first track.
-async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
+/// The lookup takes a slot like `!play`: every bot of a fleet looks its sounds up at start.
+async fn find_sound(config: &Config, slots: &Semaphore, url: Url) -> Result<TrackRef, String> {
     // Refused before the lookup, also when the channel is offline now.
     if let Ok(twitch::Target::Channel(_)) = twitch::parse_link(&url) {
         return Err("a live broadcast never ends, it cannot be an event sound".to_string());
@@ -342,6 +346,7 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
         );
     }
     let query = QueryType::Link(url);
+    let _slot = slots.acquire().await.expect("never closed");
     let found = sources::resolve(
         config,
         &query,
