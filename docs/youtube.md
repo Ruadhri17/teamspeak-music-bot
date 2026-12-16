@@ -87,7 +87,7 @@ When the file is missing, readable by other users or owned by another user, the 
 
 ### How the bot uses the file
 
-- The cookies go only to yt-dlp runs with its default clients: with `player_clients` set, the retry after the preferred clients failed, with `player_clients = []`, every run.
+- The cookies go only to yt-dlp runs with its default clients: with `player_clients` set, the retry after the preferred clients failed or met an age check, with `player_clients = []`, every run.
 - yt-dlp writes its cookie file back on exit, which two runs at once could break. So each run gets its own copy in a private temporary directory, removed afterwards, and the bot only reads your file.
 - The bot reads the file for every run: to replace expired cookies, install a new export over it, without a restart or reload.
 

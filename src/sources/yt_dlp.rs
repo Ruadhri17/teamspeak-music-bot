@@ -357,10 +357,14 @@ pub(super) struct StreamSpec {
     pub(super) format: &'static str,
     /// The run of attempt `n`, counting from 1, before the options of a stream are added.
     pub(super) prepare: Box<dyn Fn(u32) -> YtDlp + Send>,
-    /// A reason in the error output that another attempt does not fix, as the error the
-    /// stream ends with. Its message may reach the chat, see `player::chat_reason`.
-    pub(super) known: fn(&str) -> Option<io::Error>,
+    /// A reason in the error output of attempt `n` that another attempt does not fix, as
+    /// the error the stream ends with. Its message may reach the chat, see
+    /// `player::chat_reason`.
+    pub(super) known: Known,
 }
+
+/// See `StreamSpec::known`: the attempt and the error output give the error, if known.
+pub(super) type Known = Box<dyn Fn(u32, &str) -> Option<io::Error> + Send>;
 
 impl StreamSpec {
     /// Attempt `attempt` of the stream, counting from 1.
@@ -420,7 +424,10 @@ impl Read for ChildReader {
             if self.stop.is_stopped() {
                 return Ok(0);
             }
-            match self.running.finish(self.spec.known) {
+            match self
+                .running
+                .finish(|tail| (self.spec.known)(self.attempt, tail))
+            {
                 Ok(()) => return Ok(0),
                 Err(failure)
                     if failure.can_retry() && !self.started && self.attempt < self.attempts =>
@@ -478,7 +485,7 @@ struct Running {
 
 impl Running {
     /// A stream that ends because `yt-dlp` failed is an error, not the end of the track.
-    fn finish(&mut self, known: fn(&str) -> Option<io::Error>) -> Result<(), Failure> {
+    fn finish(&mut self, known: impl Fn(&str) -> Option<io::Error>) -> Result<(), Failure> {
         let status = self.child.wait().map_err(Failure::Wait)?;
         if status.success() {
             return Ok(());
