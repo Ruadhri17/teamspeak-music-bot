@@ -13,7 +13,7 @@ With more bots, all share the address, the proxy and the cookies, so YouTube see
 
 ## A proxy
 
-Only yt-dlp goes through the proxy, both the lookups and the audio. TeamSpeak keeps its direct connection.
+Only yt-dlp goes through the proxy, both the lookups and the audio. TeamSpeak keeps its direct connection, and so does the bot when it fetches the picture of a song for the avatar.
 
 1. Run a proxy that leads out through the VPN, listening only on `127.0.0.1`, e.g. WireGuard exposed as a local SOCKS5 proxy with wireproxy, or the HTTP proxy of the gluetun container.
 2. Add it to `/etc/tsmusic/secrets.toml`, or with `sudo tsmusic secrets edit` when the secrets are encrypted (the service then ignores a plain file):
