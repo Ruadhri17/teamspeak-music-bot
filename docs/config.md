@@ -128,7 +128,7 @@ A nickname with placeholders is cut to 30 characters. With more bots, an event's
 
 - `default`: the source of a search phrase without `--source`: `youtube`, `soundcloud` or `local`.
 - `max_playlist_len`: the most songs one playlist link adds. The rest is left out.
-- `max_parallel_lookups`: the lookups of `!play`, `!search` and `!pick` running at once, one yt-dlp each, in all bots together. The rest wait their turn, at most 10 `!play` and `!pick` on one bot: more are refused until their songs reach the queue. Raise it on a stronger machine.
+- `max_parallel_lookups`: the lookups of `!play`, `!search`, `!pick` and event sound links running at once, one yt-dlp each, in all bots together. The rest wait their turn, at most 10 `!play` and `!pick` on one bot: more are refused until their songs reach the queue. Raise it on a stronger machine.
 - `search_results`: the results `!search` lists, at most 10. `!search --album` reads each album it found, about a second each, so 10 results take about 10 s there.
 
 ### YouTube
