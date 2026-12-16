@@ -486,12 +486,7 @@ async fn albums_and_playlists_are_searched_only_on_youtube_and_keep_the_results(
 async fn a_pick_is_refused_while_the_bot_waits_for_ten_lookups() {
     let mut h = harness();
     search(&mut h, "!search daft punk").await;
-    let slots = h.bot.lookup_slots.clone();
-    let _taken = slots
-        .clone()
-        .acquire_many_owned(slots.available_permits().try_into().unwrap())
-        .await
-        .unwrap();
+    let _taken = h.take_lookup_slots().await;
     for n in 0..10 {
         assert_eq!(h.send(&format!("!play song {n}")), None);
     }
@@ -500,4 +495,19 @@ async fn a_pick_is_refused_while_the_bot_waits_for_ten_lookups() {
         reply("too many songs are being looked up, try again in a moment")
     );
     assert!(h.bot.results.contains_key("uid1"));
+}
+
+#[tokio::test]
+async fn picks_and_plays_count_together_toward_the_ten_lookups() {
+    let mut h = harness();
+    search(&mut h, "!search daft punk").await;
+    let _taken = h.take_lookup_slots().await;
+    for n in 0..9 {
+        assert_eq!(h.send(&format!("!play song {n}")), None);
+    }
+    assert_eq!(h.send("!pick 1"), None);
+    assert_eq!(
+        h.send("!play one more"),
+        reply("too many songs are being looked up, try again in a moment")
+    );
 }

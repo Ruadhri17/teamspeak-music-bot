@@ -918,6 +918,14 @@ fn with_slow_lookups() -> Harness {
     Harness::with_yt_dlp_in(SLOW_YT_DLP, sounds)
 }
 
+fn with_slow_lookups_and_a_silent_goodbye() -> Harness {
+    Harness::with_yt_dlp_in(SLOW_YT_DLP, |config, dir| {
+        sounds(config, dir);
+        config.events.on_alone.sound = None;
+        config.events.on_party = Event::default();
+    })
+}
+
 #[tokio::test]
 async fn a_song_asked_for_during_the_goodbye_keeps_the_bot_however_slow_its_lookup() {
     let mut h = with_slow_lookups();
@@ -1068,14 +1076,6 @@ async fn a_failure_is_told_before_the_song_that_starts_after_it() {
     );
 }
 
-fn with_slow_lookups_and_a_silent_goodbye() -> Harness {
-    Harness::with_yt_dlp_in(SLOW_YT_DLP, |config, dir| {
-        sounds(config, dir);
-        config.events.on_alone.sound = None;
-        config.events.on_party = Event::default();
-    })
-}
-
 #[tokio::test]
 async fn a_goodbye_without_a_sound_waits_for_a_song_being_looked_up() {
     let mut h = with_slow_lookups_and_a_silent_goodbye();
@@ -1123,4 +1123,14 @@ async fn a_goodbye_without_a_sound_kept_by_a_lookup_during_music_fires_again_lat
     assert_eq!(h.queued(), ["two"]);
     let again = tokio::time::Instant::now() + Duration::from_secs(61);
     assert_eq!(h.bot.events.tick(true, again), [alone()]);
+}
+
+#[tokio::test]
+async fn queue_clear_during_a_goodbye_without_a_sound_goes_home_at_once() {
+    let mut h = with_slow_lookups_and_a_silent_goodbye();
+    assert_eq!(h.send("!play song"), None);
+    h.run(&[alone()]);
+    assert_eq!(h.teamspeak_requests(), [say("bye")]);
+    assert_eq!(h.send("!queue clear"), None);
+    assert_eq!(h.teamspeak_requests(), [GO_HOME]);
 }

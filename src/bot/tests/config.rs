@@ -423,9 +423,7 @@ async fn a_sound_found_before_a_reload_does_not_come_back() {
         config.events.on_party.sound = Some(Sound::File(hi))
     });
     reload(&mut h).await;
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "hi.wav");
 }
 
@@ -655,9 +653,7 @@ async fn a_replaced_link_stops_its_lookup() {
     });
     reload(&mut h).await;
     assert_ne!(h.bot.sound_tasks[&Trigger::Party].id(), earlier.id());
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert!(earlier.is_finished());
     assert!(!h.bot.sounds.contains_key(&Trigger::Party));
 }
@@ -781,9 +777,7 @@ async fn a_live_channel_is_no_event_sound() {
     let mut h = Harness::with_yt_dlp_and(LIVE, |config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert!(!h.bot.sounds.contains_key(&Trigger::Party));
 }
 
@@ -796,9 +790,7 @@ async fn a_radio_is_no_event_sound_and_is_never_fetched() {
     let mut h = Harness::with_config(|config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert!(!h.bot.sounds.contains_key(&Trigger::Party));
     let accepted =
         tokio::time::timeout(std::time::Duration::from_millis(100), listener.accept()).await;
@@ -820,9 +812,7 @@ async fn a_twitch_video_can_be_an_event_sound() {
     let mut h = Harness::with_yt_dlp_and(script, |config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
 }
 
@@ -992,9 +982,7 @@ async fn a_live_youtube_video_is_no_event_sound() {
     let mut h = Harness::with_yt_dlp_and(script, |config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert!(!h.bot.sounds.contains_key(&Trigger::Party));
 }
 
@@ -1005,8 +993,6 @@ async fn a_youtube_video_can_be_an_event_sound() {
     let mut h = Harness::with_yt_dlp_and(script, |config| {
         config.events.on_party.sound = Some(Sound::Link(link));
     });
-    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
-        h.bot.sound_found(joined);
-    }
+    h.settle_sounds().await;
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
 }
