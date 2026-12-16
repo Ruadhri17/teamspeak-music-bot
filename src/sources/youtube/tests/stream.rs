@@ -81,16 +81,57 @@ fn missing_yt_dlp_cannot_be_opened() {
     assert!(matches!(result, Err(YoutubeError::Spawn(_))));
 }
 
+const FORBIDDEN: &str =
+    "echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1";
+
+const BOT_CHECK: &str =
+    "echo \"ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot\" >&2; exit 1";
+
+fn preferred(run: &str) -> bool {
+    run.contains("--extractor-args youtube:player_client=visionos")
+}
+
 #[test]
-fn failure_before_any_audio_is_retried_with_default_clients() {
-    let (dir, path) = fake_yt_dlp(&logged(r#"[ "$run" -ge 2 ] || exit 1; printf audio"#));
+fn a_failure_before_any_audio_is_retried_with_the_preferred_clients() {
+    let (dir, path) = fake_yt_dlp(&logged(&format!(
+        r#"[ "$run" -ge 2 ] || {{ {FORBIDDEN}; }}; printf audio"#
+    )));
     let mut data = Vec::new();
     open_stream(&path).read_to_end(&mut data).unwrap();
     assert_eq!(data, b"audio");
 
     let runs = runs(&dir);
     assert_eq!(runs.len(), 2);
-    assert!(runs[0].contains("--extractor-args youtube:player_client=visionos"));
+    assert!(runs.iter().all(|run| preferred(run)), "{runs:?}");
+}
+
+#[test]
+fn the_last_attempt_uses_the_default_clients() {
+    let (dir, path) = fake_yt_dlp(&logged(&format!(
+        r#"[ "$run" -ge 3 ] || {{ {FORBIDDEN}; }}; printf audio"#
+    )));
+    let mut data = Vec::new();
+    open_stream(&path).read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"audio");
+
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 3);
+    assert!(preferred(&runs[0]) && preferred(&runs[1]), "{runs:?}");
+    assert!(!runs[2].contains("--extractor-args"));
+}
+
+#[test]
+fn a_bot_check_is_retried_with_the_default_clients_at_once() {
+    let (dir, path) = fake_yt_dlp(&logged(&format!(
+        r#"[ "$run" -ge 2 ] || {{ {BOT_CHECK}; }}; printf audio"#
+    )));
+    let mut data = Vec::new();
+    open_stream(&path).read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"audio");
+
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 2);
+    assert!(preferred(&runs[0]));
     assert!(!runs[1].contains("--extractor-args"));
 }
 
@@ -180,7 +221,9 @@ fn a_start_that_hangs_is_stopped_and_retried() {
     let mut data = Vec::new();
     open_stream(&path).read_to_end(&mut data).unwrap();
     assert_eq!(data, b"audio");
-    assert_eq!(runs(&dir).len(), 2);
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 2);
+    assert!(runs.iter().all(|run| preferred(run)), "{runs:?}");
     assert!(start.elapsed() >= Duration::from_millis(500));
     assert!(start.elapsed() < Duration::from_secs(5));
 }

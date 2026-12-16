@@ -135,7 +135,7 @@ A nickname with placeholders is cut to 30 characters. With more bots, an event's
 
 `[sources.youtube]`:
 
-- `player_clients`: the YouTube clients tried first, faster than yt-dlp's defaults. If they fail, yt-dlp retries with its own choice. `[]` always lets yt-dlp choose.
+- `player_clients`: the YouTube clients tried first, much faster than yt-dlp's defaults. A lookup that fails with them is retried with yt-dlp's own choice. A song that does not start gets one more try with them, then the last try goes to yt-dlp's choice. After `Sign in to confirm you're not a bot`, or an age check with `cookies_file` set, yt-dlp's choice comes at once, since only an account passes these. Without `cookies_file` an age check ends the song. `[]` always lets yt-dlp choose.
 - `cookies_file`: the cookies of a YouTube account, for a server YouTube blocks and for age-restricted videos. Not set, no account is used. The file belongs to the bot's user with mode `0600`, and only yt-dlp's default clients use it: on a blocked server set `player_clients = []` too, or every song first fails without the account. See [Cookies](youtube.md#cookies).
 
 A proxy for yt-dlp goes into `secrets.toml`, see [A proxy](youtube.md#a-proxy).
