@@ -10,7 +10,7 @@ Setup asks how many bots to run the first time. Later, set `fleet.bots` with `!c
 
 Each bot has its own identity: `bot1` the one of `teamspeak.identity_file`, the others theirs in `bots/botN/identity.toml` in `paths.state_dir` (`/var/lib/tsmusic` after setup). So a bot comes back the same after the number goes down and up again.
 
-The server sees each bot as its own client, and a bot gets its identity when it first joins (the log says `created TeamSpeak identity`). Add every bot, from its menu in TeamSpeak, to one server group with what a bot needs, see the [requirements](../README.md#requirements). To have every bot join once, set `fleet.ready` to the number of bots for a while.
+The server sees each bot as its own client, and a bot gets its identity when it first joins (the log says `created TeamSpeak identity`). Add every bot, from its menu in TeamSpeak, to one server group with what a bot needs, see [The bot on the TeamSpeak server](install.md#the-bot-on-the-teamspeak-server). To have every bot join once, set `fleet.ready` to the number of bots for a while.
 
 ## Nicknames
 
