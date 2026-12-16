@@ -46,7 +46,19 @@ struct Queued {
     full: Option<QueueFull>,
 }
 
+/// The most `!play` and `!pick` one bot keeps before their songs reach the queue: those
+/// waiting for a slot, those looked up, and those found that wait for an earlier one. The
+/// slots are shared by all bots, so a flood of commands on one bot would hold the lookups
+/// of every bot back for minutes.
+pub(super) const MAX_LOOKUPS: usize = 10;
+
 impl Bot {
+    /// Why `!play` or `!pick` cannot start another lookup now, `None` when it can.
+    pub(super) fn too_many_lookups(&self) -> Option<&'static str> {
+        (self.pending.len() >= MAX_LOOKUPS)
+            .then_some("too many songs are being looked up, try again in a moment")
+    }
+
     /// `!play`. Starts the lookup, `lookup_part` and `lookup_done` queue its tracks in
     /// the order of the commands.
     /// The lookup waits for a free slot first, so a burst of commands starts at most

@@ -481,3 +481,23 @@ async fn albums_and_playlists_are_searched_only_on_youtube_and_keep_the_results(
     assert_eq!(h.add_outbox("!pick 2").await, []);
     assert_eq!(h.playing(), Some("video bbbbbbbbbbb"));
 }
+
+#[tokio::test]
+async fn a_pick_is_refused_while_the_bot_waits_for_ten_lookups() {
+    let mut h = harness();
+    search(&mut h, "!search daft punk").await;
+    let slots = h.bot.lookup_slots.clone();
+    let _taken = slots
+        .clone()
+        .acquire_many_owned(slots.available_permits().try_into().unwrap())
+        .await
+        .unwrap();
+    for n in 0..10 {
+        assert_eq!(h.send(&format!("!play song {n}")), None);
+    }
+    assert_eq!(
+        h.send("!pick 1"),
+        reply("too many songs are being looked up, try again in a moment")
+    );
+    assert!(h.bot.results.contains_key("uid1"));
+}

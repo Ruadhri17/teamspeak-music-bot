@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::{
     audio::{AudioInput, FRAME_DURATION, PlayResult},
-    bot::{Bot, BotChannels, FleetLink},
+    bot::{Bot, BotChannels, FleetLink, lookups::MAX_LOOKUPS},
     config::{BotNumber, Config, ConfigLocation, SourceKind},
     events::Action,
     permissions::Role,
@@ -208,10 +208,12 @@ impl Harness {
     }
 
     pub async fn add(&mut self, names: &[&str]) {
-        for name in names {
-            assert_eq!(self.send(&format!("!play {name}")), None);
+        for batch in names.chunks(MAX_LOOKUPS) {
+            for name in batch {
+                assert_eq!(self.send(&format!("!play {name}")), None);
+            }
+            self.settle().await;
         }
-        self.settle().await;
     }
 
     pub async fn add_outbox(&mut self, text: &str) -> Vec<(ReplyTo, String)> {
