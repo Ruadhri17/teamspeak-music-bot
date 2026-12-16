@@ -54,7 +54,7 @@ fn copies(dir: &TempDir) -> Vec<PathBuf> {
 #[test]
 fn cookies_go_only_to_runs_with_the_default_clients() {
     let (dir, path) = fake_yt_dlp(&reading_cookies(
-        r#"[ "$run" -ge 2 ] || exit 1; printf audio"#,
+        r#"[ "$run" -ge 3 ] || exit 1; printf audio"#,
     ));
     let cookies = cookie_file(&dir, 0o600);
     open_config(&path, &with_cookies(&cookies))
@@ -62,9 +62,10 @@ fn cookies_go_only_to_runs_with_the_default_clients() {
         .unwrap();
 
     let runs = runs(&dir);
-    assert_eq!(runs.len(), 2);
+    assert_eq!(runs.len(), 3);
     assert!(!runs[0].contains("--cookies"));
-    assert!(runs[1].contains("--cookies"));
+    assert!(!runs[1].contains("--cookies"));
+    assert!(runs[2].contains("--cookies"));
     assert_eq!(
         fs::read_to_string(dir.path().join("seen")).unwrap(),
         COOKIES
@@ -238,6 +239,23 @@ fn a_stream_age_gated_also_with_the_cookies_ends_after_the_second_attempt() {
         .unwrap_err();
     assert_eq!(err.to_string(), "this video is age-restricted");
     cookies_only_in_the_second(&dir);
+}
+
+#[test]
+fn an_age_gate_on_a_preferred_retry_is_retried_with_the_cookies() {
+    let script = format!(
+        "[ \"$run\" -ge 2 ] || exit 1\nif [ -n \"$c\" ]; then printf audio; else {AGE_GATE}; fi"
+    );
+    let (dir, path) = fake_yt_dlp(&reading_cookies(&script));
+    let config = with_cookies(&cookie_file(&dir, 0o600));
+    let mut audio = Vec::new();
+    open_config(&path, &config).read_to_end(&mut audio).unwrap();
+    assert_eq!(audio, b"audio");
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 3);
+    assert!(!runs[0].contains("--cookies"));
+    assert!(!runs[1].contains("--cookies"));
+    assert!(runs[2].contains("--cookies"));
 }
 
 #[test]

@@ -294,6 +294,12 @@ fn is_age_restricted(stderr: &str) -> bool {
         .any(|reason| stderr.contains(reason))
 }
 
+/// A check only a signed-in account passes: an age gate, or YouTube taking the address
+/// for a bot. The preferred clients run without the cookies, another run of them would not help.
+fn needs_account(stderr: &str) -> bool {
+    is_age_restricted(stderr) || stderr.to_ascii_lowercase().contains("not a bot")
+}
+
 /// Which YouTube clients a `yt-dlp` run may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Clients {
