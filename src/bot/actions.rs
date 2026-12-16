@@ -354,11 +354,20 @@ async fn find_sound(config: &Config, url: Url) -> Result<TrackRef, String> {
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first track plays");
     }
-    found
+    let track = found
         .tracks
         .into_iter()
         .next()
-        .ok_or_else(|| "the link has no track".to_string())
+        .ok_or_else(|| "the link has no track".to_string())?;
+    // A YouTube video without a length is a live stream, or one whose length yt-dlp did not
+    // find. Neither is sure to end, and the rest of the event waits for the end.
+    if matches!(track.location, Location::Youtube(_)) && track.duration.is_none() {
+        return Err(
+            "a YouTube video without a length may be a live stream, it cannot be an event sound"
+                .to_string(),
+        );
+    }
+    Ok(track)
 }
 
 /// The file name for the log, the whole path when it has none.

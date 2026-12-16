@@ -984,3 +984,29 @@ async fn a_bot_reads_the_config_file_once_for_the_changes_waiting() {
     assert_eq!(h.bot.reloads.len(), 1);
     assert_eq!(h.bot.changed.try_recv(), Err(TryRecvError::Empty));
 }
+
+#[tokio::test]
+async fn a_live_youtube_video_is_no_event_sound() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let script = r#"printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Radio", "live_status": "is_live", "duration": null}'"#;
+    let mut h = Harness::with_yt_dlp_and(script, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert!(!h.bot.sounds.contains_key(&Trigger::Party));
+}
+
+#[tokio::test]
+async fn a_youtube_video_can_be_an_event_sound() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let script = r#"printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Intro", "live_status": "not_live", "duration": 5}'"#;
+    let mut h = Harness::with_yt_dlp_and(script, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    while let Some(joined) = h.bot.sound_lookups.join_next_with_id().await {
+        h.bot.sound_found(joined);
+    }
+    assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
+}
