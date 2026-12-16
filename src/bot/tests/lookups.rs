@@ -296,3 +296,27 @@ async fn a_panicked_lookup_is_told_and_does_not_hold_back_the_next() {
     assert_eq!(h.outbox(), on_channel("the lookup failed"));
     assert_eq!(h.playing(), Some("a"));
 }
+
+#[tokio::test]
+async fn a_bot_waits_for_at_most_ten_lookups() {
+    let mut h = harness();
+    let slots = h.bot.lookup_slots.clone();
+    let taken = slots
+        .clone()
+        .acquire_many_owned(slots.available_permits().try_into().unwrap())
+        .await
+        .unwrap();
+    for n in 0..10 {
+        assert_eq!(h.send(&format!("!play song {n}")), None);
+    }
+    assert_eq!(
+        h.send("!play one more"),
+        reply("too many songs are being looked up, try again in a moment")
+    );
+
+    drop(taken);
+    h.settle().await;
+    assert_eq!(h.playing(), Some("song 0"));
+    assert_eq!(h.queued().len(), 9);
+    assert_eq!(h.send("!play one more"), None);
+}

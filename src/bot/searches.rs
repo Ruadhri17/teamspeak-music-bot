@@ -197,6 +197,9 @@ impl Bot {
         if let Some(full) = self.player.queue_full() {
             return Some(full.to_string());
         }
+        if let Some(refusal) = self.too_many_lookups() {
+            return Some(refusal.to_string());
+        }
         let pick = choice.pick.clone();
         let config = self.config();
         let slots = Arc::clone(&self.lookup_slots);
