@@ -7,7 +7,7 @@ use std::{num::NonZeroUsize, time::Duration};
 use url::Url;
 
 use super::{
-    Found, QueryType, SearchKind, radio, soundcloud,
+    Early, Found, QueryType, SearchKind, radio, soundcloud,
     soundcloud::TrackId,
     told, youtube,
     youtube::{PlaylistId, VideoId},
@@ -97,8 +97,9 @@ pub async fn search(
 }
 
 /// The tracks of a result of `!search`, looked up again with every check of `!play`.
-/// `Err` is safe to show on the chat.
-pub async fn pick(config: &Config, pick: &Pick) -> Result<Found, String> {
+/// A long YouTube list sends its first part to `early`, like on `!play`. `Err` is safe to
+/// show on the chat.
+pub async fn pick(config: &Config, pick: &Pick, early: Option<Early<'_>>) -> Result<Found, String> {
     let yt_dlp = &config.paths.yt_dlp_path;
     let sources = &config.sources;
     let youtube_link = async |link: String| {
@@ -109,6 +110,7 @@ pub async fn pick(config: &Config, pick: &Pick) -> Result<Found, String> {
             &QueryType::Link(link),
             SearchKind::Track,
             sources.max_playlist_len,
+            early,
         )
         .await
         .map_err(|err| told(&err))

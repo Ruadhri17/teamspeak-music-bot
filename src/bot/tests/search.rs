@@ -49,9 +49,25 @@ case $target in
             esac
         done
         ;;
+    *youtube.com/results*cut*) list "$(entry PLccccccccccc Cut)" ;;
+    *list=PLccccccccccc)
+        case "$*" in
+            *"--playlist-items 1:"*) printf '{"_type": "playlist", "id": "PLccccccccccc", "title": "Cut", "playlist_count": 150, "entries": [%s]}' "$(entry ddddddddddd one)" ;;
+            *) echo "ERROR: [youtube] something went wrong" >&2; exit 1 ;;
+        esac
+        ;;
+    *youtube.com/results*long*) list "$(entry PLbbbbbbbbbbb Long)" ;;
+    *list=PLbbbbbbbbbbb)
+        for a; do [ "$p" = --playlist-items ] && items=$a; p=$a; done
+        case $items in
+            1:*) first="$(entry ddddddddddd one)" ;;
+            *) first="$(entry eeeeeeeeeee two)" ;;
+        esac
+        printf '{"_type": "playlist", "id": "PLbbbbbbbbbbb", "title": "Long", "playlist_count": 150, "entries": [%s]}' "$first"
+        ;;
     *youtube.com/results*) list "$(entry RDCLAK5uy_aaaaaaaaaaa Mix), $(entry PLaaaaaaaaaaa Evening ', "channel": "Someone"')" ;;
     *list=OLAK5uy_aaaaaaaaaaa) printf '{"_type": "playlist", "id": "OLAK5uy_aaaaaaaaaaa", "title": "Album - First", "playlist_count": 2, "entries": [%s, %s]}' "$(entry ddddddddddd one ', "channel": "Band"')" "$(entry eeeeeeeeeee two ', "channel": "Band"')" ;;
-    *list=PLaaaaaaaaaaa) printf '{"_type": "playlist", "id": "PLaaaaaaaaaaa", "title": "Evening", "entries": [%s]}' "$(entry ddddddddddd one)" ;;
+    *list=PLaaaaaaaaaaa) printf '{"_type": "playlist", "id": "PLaaaaaaaaaaa", "title": "Evening", "playlist_count": 1, "entries": [%s]}' "$(entry ddddddddddd one)" ;;
     *v=fffffffffff) echo "ERROR: [youtube] fffffffffff: Video unavailable" >&2; exit 1 ;;
     *v=*) printf '{"_type": "video", "id": "%s", "title": "video %s"}' "${target#*v=}" "${target#*v=}" ;;
 esac
@@ -459,6 +475,44 @@ async fn a_playlist_search_lists_the_playlists_without_mixes() {
         on_channel("added 1 song from Evening")
     );
     assert_eq!(h.playing(), Some("one"));
+}
+
+#[tokio::test]
+async fn a_picked_long_playlist_is_queued_in_two_parts() {
+    let mut h = harness();
+    search(&mut h, "!search --playlist long").await;
+    assert_eq!(
+        h.add_outbox("!pick 1").await,
+        on_channel("added 2 of 150 songs from Long")
+    );
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(h.queued(), ["two"]);
+}
+
+#[tokio::test]
+async fn a_long_playlist_found_by_a_phrase_is_queued_in_two_parts() {
+    let mut h = harness();
+    assert_eq!(
+        h.add_outbox("!play --playlist long").await,
+        on_channel("added 2 of 150 songs from Long")
+    );
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(h.queued(), ["two"]);
+}
+
+#[tokio::test]
+async fn a_pick_whose_rest_fails_still_uses_up_the_results() {
+    let mut h = harness();
+    search(&mut h, "!search --playlist cut").await;
+    assert_eq!(
+        h.add_outbox("!pick 1").await,
+        on_channel("added 1 of 150 songs from Cut, YouTube lookup failed")
+    );
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(
+        h.send("!pick 1"),
+        reply("no search results, use !search first")
+    );
 }
 
 #[tokio::test]

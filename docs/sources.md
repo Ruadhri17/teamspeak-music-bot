@@ -6,6 +6,7 @@ For everyone who adds music with [`!play`](commands.md#play) or [`!search`](comm
 
 - `youtube.com/watch?v=...`, `youtu.be/...`, `/shorts/...`, `/live/...` and `music.youtube.com/watch?v=...` add one video.
 - `youtube.com/playlist?list=...` (also on `music.youtube.com`) adds the playlist, skipping private and deleted videos.
+- A playlist longer than 100 videos starts playing after its first 100 are read, and the rest joins the queue a few seconds later. `!queue clear` stops the reading. If the rest cannot be read, the playlist ends there: `added 100 of 500 songs from ..., YouTube did not answer in time`.
 - A video opened from a playlist (`watch?v=...&list=...`) adds **only that video**. To add the playlist, copy the link of the playlist page.
 - **Mixes** (playlists starting with `RD`, made by YouTube while you listen) are not supported.
 - Live streams play until you skip them. Streams and premieres that have not started yet are refused (`this stream or premiere has not started yet`) and left out of playlists.

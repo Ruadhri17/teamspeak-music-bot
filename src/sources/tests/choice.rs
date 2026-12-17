@@ -1,9 +1,9 @@
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, sync::Mutex};
 
 use super::{fake_yt_dlp, logged, runs};
 use crate::{
     config::{Config, SourceKind},
-    sources::{Pick, SearchKind, cannot_search, pick, search},
+    sources::{Found, Pick, SearchKind, cannot_search, pick, search},
 };
 
 #[test]
@@ -56,7 +56,7 @@ async fn a_picked_list_keeps_the_song_limit() {
     config.paths.yt_dlp_path = path;
     config.sources.max_playlist_len = NonZeroUsize::new(7).unwrap();
     let id = "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP".parse().unwrap();
-    let found = pick(&config, &Pick::YoutubeList(id)).await.unwrap();
+    let found = pick(&config, &Pick::YoutubeList(id), None).await.unwrap();
     assert_eq!(found.playlist.unwrap().title, "Evening");
     let runs = runs(&dir);
     assert!(
@@ -66,4 +66,26 @@ async fn a_picked_list_keeps_the_song_limit() {
         "{}",
         runs[0]
     );
+}
+
+#[tokio::test]
+async fn a_picked_long_list_sends_its_first_page_early() {
+    let script = r#"for a; do [ "$p" = --playlist-items ] && items=$a; p=$a; done
+case $items in
+    1:*) id=aaaaaaaaaa1 ;;
+    *) id=aaaaaaaaaa2 ;;
+esac
+printf '{"_type": "playlist", "title": "Evening", "playlist_count": 150, "entries": [{"id": "%s", "title": "x"}]}' "$id""#;
+    let (dir, path) = fake_yt_dlp(&logged(script));
+    let mut config = Config::default();
+    config.paths.yt_dlp_path = path;
+    let id = "PL5D7fjEEs5yfvPS5Lfb6MB_m07CEeqzjP".parse().unwrap();
+    let parts = Mutex::new(Vec::new());
+    let early = |found: Found| parts.lock().unwrap().push(found);
+    let rest = pick(&config, &Pick::YoutubeList(id), Some(&early))
+        .await
+        .unwrap();
+    assert_eq!(parts.into_inner().unwrap().len(), 1);
+    assert_eq!(rest.tracks.len(), 1);
+    assert_eq!(runs(&dir).len(), 2);
 }

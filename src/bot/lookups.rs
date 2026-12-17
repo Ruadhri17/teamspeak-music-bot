@@ -3,7 +3,10 @@
 
 use std::{future::Future, sync::Arc};
 
-use tokio::task::{AbortHandle, Id, JoinError};
+use tokio::{
+    sync::mpsc,
+    task::{AbortHandle, Id, JoinError},
+};
 use tracing::{Instrument, debug, warn};
 
 use super::{Bot, searches::Picked};
@@ -14,6 +17,16 @@ use crate::{
     sources::{self, Early, Found, Playlist, QueryType, SearchKind},
     teamspeak::ReplyTo,
 };
+
+/// Sends the parts of the lookup that calls it to `early_parts` of the bot, under the id
+/// of its task. Called inside the task.
+pub(super) fn part_sender(sender: mpsc::UnboundedSender<(Id, Found)>) -> impl Fn(Found) + Sync {
+    let id = tokio::task::id();
+    move |found| {
+        // Fails only when the bot is gone, and nobody waits for the part then.
+        let _ = sender.send((id, found));
+    }
+}
 
 /// A `!play` whose lookup runs in `Bot::lookups`, kept in the order of the commands.
 #[derive(Debug)]
@@ -78,11 +91,7 @@ impl Bot {
             async move {
                 // The semaphore is never closed. Waiting is fair, the oldest lookup goes first.
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                let id = tokio::task::id();
-                let early = move |found| {
-                    // Fails only when the bot is gone, and nobody waits for the part then.
-                    let _ = sender.send((id, found));
-                };
+                let early = part_sender(sender);
                 let max_playlist_len = config.sources.max_playlist_len;
                 let early: Early<'_> = &early;
                 sources::resolve(&config, &query, kind, source, max_playlist_len, Some(early)).await
@@ -93,6 +102,7 @@ impl Bot {
     }
 
     /// Runs `lookup` in the background, its tracks wait for the lookups started before it.
+    /// Its parts come through `part_sender`.
     pub(super) fn start_lookup(
         &mut self,
         lookup: impl Future<Output = Result<Found, String>> + Send + 'static,
@@ -181,11 +191,6 @@ impl Bot {
                 }
                 Some(Ok(found)) => {
                     self.enqueue_found(&mut entry.queued, found);
-                    if entry.queued.added > 0
-                        && let Some(picked) = entry.picked.take()
-                    {
-                        self.forget_picked(picked);
-                    }
                     entry.queued.reply()
                 }
                 // Parts that went out before the error are told with it.
@@ -194,6 +199,12 @@ impl Bot {
                     None => text,
                 }),
             };
+            // A pick that reached the queue is done, even when its rest failed or did not fit.
+            if entry.queued.added > 0
+                && let Some(picked) = entry.picked.take()
+            {
+                self.forget_picked(picked);
+            }
             if let Some(text) = reply {
                 self.say(entry.reply_to, text);
             }

@@ -11,7 +11,7 @@ case $target in
     *list=PLthree) printf '{"_type": "playlist", "title": "Three", "playlist_count": 3, "entries": [%s]}' "$three" ;;
     *list=PLbig) printf '{"_type": "playlist", "title": "Big", "playlist_count": 10, "entries": [%s]}' "$three" ;;
     *list=PLone) printf '{"_type": "playlist", "title": "One", "playlist_count": 1, "entries": [%s]}' "$(entry aaaaaaaaaa1 one)" ;;
-    *list=PLbbcode) printf '{"_type": "playlist", "title": "[b]x", "entries": [%s]}' "$(entry aaaaaaaaaa1 one)" ;;
+    *list=PLbbcode) printf '{"_type": "playlist", "title": "[b]x", "playlist_count": 1, "entries": [%s]}' "$(entry aaaaaaaaaa1 one)" ;;
     *) printf '{"_type": "video", "id": "bbbbbbbbbbb", "title": "%s"}' "${target#ytsearch5:}" ;;
 esac
 "#;
@@ -132,4 +132,23 @@ async fn playlist_summary_goes_to_the_sender() {
     assert_eq!(h.send_from(sender, &text), None);
     h.settle().await;
     assert_eq!(h.outbox(), [(sender, "added 1 song from One".to_owned())]);
+}
+
+const LONG: &str = r#"
+for a; do [ "$p" = --playlist-items ] && items=$a; p=$a; done
+entry() { printf '{"_type": "url", "id": "%s", "title": "%s"}' "$1" "$2"; }
+case $items in
+    1:*) first="$(entry aaaaaaaaaa1 one)" ;;
+    *) first="$(entry aaaaaaaaaa2 two)" ;;
+esac
+printf '{"_type": "playlist", "title": "Long", "playlist_count": 150, "entries": [%s]}' "$first"
+"#;
+
+#[tokio::test]
+async fn a_long_playlist_is_queued_in_two_parts_with_one_summary() {
+    let mut h = Harness::with_yt_dlp(LONG);
+    let outbox = h.add_outbox(&format!("!play {LINK}PLlong")).await;
+    assert_eq!(outbox, on_channel("added 2 of 150 songs from Long"));
+    assert_eq!(h.playing(), Some("one"));
+    assert_eq!(h.queued(), ["two"]);
 }

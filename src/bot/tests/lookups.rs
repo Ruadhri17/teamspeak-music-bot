@@ -263,7 +263,7 @@ const ALBUM: &str = r#"
 for arg; do target=$arg; done
 case $target in
     *search*) printf '{"_type": "playlist", "entries": [{"id": "MPREb_K8qWMWVqXGi"}]}' ;;
-    *) printf '{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c", "title": "Album - Discovery", "entries": [{"id": "aaaaaaaaaaa", "title": "One More Time", "channel": "Daft Punk"}, {"id": "bbbbbbbbbbb", "title": "Aerodynamic", "channel": "Daft Punk"}]}' ;;
+    *) printf '{"_type": "playlist", "id": "OLAK5uy_kNhM2yaBTOVwrcZJepB1C9P3-n5_Sfy5c", "title": "Album - Discovery", "playlist_count": 2, "entries": [{"id": "aaaaaaaaaaa", "title": "One More Time", "channel": "Daft Punk"}, {"id": "bbbbbbbbbbb", "title": "Aerodynamic", "channel": "Daft Punk"}]}' ;;
 esac
 "#;
 

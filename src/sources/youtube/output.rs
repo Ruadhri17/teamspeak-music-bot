@@ -168,7 +168,7 @@ impl Entry {
 }
 
 /// The id is checked again, the output of `yt-dlp` is not trusted.
-/// A playlist shape always gives `playlist`, `resolve_with` drops it for a track search.
+/// A playlist shape always gives `playlist`, `first_part` drops it for a track search.
 /// Channels and playlists among the entries of a search are left out.
 /// Streams that have not started, and with `Live::Refused` live streams, are left out of a
 /// playlist and refused as a video. A playlist of only those gives the refusal of the first.
