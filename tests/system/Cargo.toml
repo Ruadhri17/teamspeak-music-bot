@@ -11,7 +11,7 @@ publish = false
 audiopus = "0.3.0-rc.0"
 futures = "0.3.34"
 # The listener checks a downloaded avatar against the hash the bot set.
-md-5 = "0.10.6"
+md-5 = "0.11.0"
 # No TLS to Docker, the tests use the local socket. `watchdog` removes the containers
 # started so far when a run is stopped with Ctrl+C, `just system-test` removes the rest
 # on its next start.
