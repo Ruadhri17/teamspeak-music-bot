@@ -120,6 +120,7 @@ fn the_copy_is_removed_after_the_stream() {
         &with_cookies(&cookies),
         &id,
         Clients::Default,
+        None,
         &Stopper::new(),
     )
     .unwrap() else {
@@ -262,9 +263,15 @@ fn an_age_gate_on_a_preferred_retry_is_retried_with_the_cookies() {
 fn a_single_attempt_with_the_preferred_clients_tells_the_age_gate() {
     let (dir, path, config) = age_gated_without_cookies("printf audio");
     let id = "5NV6Rdv1a3I".parse().unwrap();
-    let AudioInput::Stream(mut stream) =
-        open_with(&path, &config, &id, Clients::Preferred, &Stopper::new()).unwrap()
-    else {
+    let AudioInput::Stream(mut stream) = open_with(
+        &path,
+        &config,
+        &id,
+        Clients::Preferred,
+        None,
+        &Stopper::new(),
+    )
+    .unwrap() else {
         panic!("expected a stream");
     };
     let err = stream.read_to_end(&mut Vec::new()).unwrap_err();

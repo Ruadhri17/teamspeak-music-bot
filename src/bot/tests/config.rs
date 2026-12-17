@@ -1037,3 +1037,18 @@ printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Intro", "duration": 5}
     assert_eq!(h.bot.lookup_slots.available_permits(), free);
     assert_eq!(h.bot.sounds[&Trigger::Party].title, "Intro");
 }
+
+const VIDEO_WITH_FORMATS: &str = r#"printf '{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Get Lucky", "duration": 249, "formats": [{"format_id": "251"}]}'"#;
+
+#[tokio::test]
+async fn a_youtube_sound_keeps_no_json_of_its_lookup() {
+    let link = Url::parse("https://www.youtube.com/watch?v=5NV6Rdv1a3I").unwrap();
+    let mut h = Harness::with_yt_dlp_and(VIDEO_WITH_FORMATS, |config| {
+        config.events.on_party.sound = Some(Sound::Link(link));
+    });
+    h.settle_sounds().await;
+    let Location::Youtube { prefetched, .. } = &h.bot.sounds[&Trigger::Party].location else {
+        panic!("expected a video");
+    };
+    assert!(prefetched.is_none());
+}

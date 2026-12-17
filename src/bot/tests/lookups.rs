@@ -5,7 +5,7 @@ use std::{
 };
 
 use super::harness::{Harness, on_channel, reply};
-use crate::{config::SourceKind, teamspeak::ReplyTo};
+use crate::{audio::AudioInput, config::SourceKind, teamspeak::ReplyTo};
 
 const SCRIPT: &str = r#"
 for arg; do target=$arg; done
@@ -314,4 +314,34 @@ async fn a_bot_waits_for_at_most_ten_lookups() {
     assert_eq!(h.playing(), Some("song 0"));
     assert_eq!(h.queued().len(), 9);
     assert_eq!(h.send("!play one more"), None);
+}
+
+const LINK_THEN_STREAM: &str = r#"d="$(dirname "$0")"; echo "$*" >> "$d/runs"
+case "$*" in
+    *--load-info-json*) cat > /dev/null; printf audio ;;
+    *) printf '{"_type": "video", "id": "aaaaaaaaaaa", "title": "Song", "duration": 200, "live_status": "not_live", "formats": [{"format_id": "251"}]}' ;;
+esac
+"#;
+
+#[tokio::test]
+async fn a_youtube_link_plays_from_its_lookup() {
+    let mut h = Harness::with_yt_dlp(LINK_THEN_STREAM);
+    h.keep_inputs();
+    h.add(&["https://www.youtube.com/watch?v=aaaaaaaaaaa"])
+        .await;
+    let AudioInput::Stream(mut input) = h.take_input() else {
+        panic!("a video is a stream");
+    };
+    let audio = tokio::task::spawn_blocking(move || {
+        let mut audio = Vec::new();
+        std::io::Read::read_to_end(&mut input, &mut audio).unwrap();
+        audio
+    })
+    .await
+    .unwrap();
+    assert_eq!(audio, b"audio");
+    let runs = fs::read_to_string(h.scripts.as_ref().unwrap().path().join("runs")).unwrap();
+    let runs: Vec<&str> = runs.lines().collect();
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(runs[1].contains("--load-info-json -"), "{runs:?}");
 }
