@@ -1,10 +1,12 @@
-use super::{checked, expanded, id, lasting, lines, result, results, set_line, track, track_line};
+use super::{checked, expanded, lasting, lines, set_line, track, track_line};
 use crate::sources::{
     Found, Playlist,
     soundcloud::{
         SoundcloudError,
         link::{LinkError, SoundcloudLink},
-        output::{CHECKED_LINE, TRACK_LINE, parse_expanded, parse_search, parse_set, parse_track},
+        output::{
+            CHECKED_LINE, TRACK_LINE, parse_expanded, parse_first_playable, parse_set, parse_track,
+        },
     },
 };
 
@@ -16,29 +18,49 @@ fn set_result(set: &str, checks: &str) -> Result<Found, SoundcloudError> {
     parse_set(set.as_bytes(), "")?.finish(checks.as_bytes())
 }
 
+fn search_result(output: &[String]) -> Result<Found, SoundcloudError> {
+    parse_first_playable(lines(output).as_bytes())
+}
+
 #[test]
-fn search_gives_its_results_in_order() {
-    let json = results(&[
-        result("1", "Preview", 30.0),
-        result("2", "Get Lucky", 246.381),
-        "null".to_owned(),
-        result("3", "Other", 200.0),
+fn a_search_gives_its_first_result_with_a_stream() {
+    let found = search_result(&[
+        checked("1", "Preview", &["hls_mp3_1_0_preview"]),
+        checked("2", "Get Lucky", &["hls_aac_96k"]),
+        checked("3", "Other", &["hls_aac_96k"]),
     ]);
-    assert_eq!(
-        parse_search(json.as_bytes()).unwrap(),
-        [id("1"), id("2"), id("3")]
+    assert_eq!(found.unwrap(), Found::track(track("2", "Get Lucky")));
+}
+
+#[test]
+fn a_search_with_no_stream_gives_the_refusal_of_its_first_result() {
+    let found = search_result(&[
+        checked("1", "Original only", &["download"]),
+        checked("2", "Preview", &["hls_mp3_1_0_preview"]),
+    ]);
+    assert!(matches!(found, Err(SoundcloudError::NoStream)), "{found:?}");
+}
+
+#[test]
+fn a_search_line_with_an_invalid_id_is_an_error_not_a_refusal() {
+    let found = search_result(&[
+        checked("1", "Preview", &["hls_mp3_1_0_preview"]),
+        checked("abc", "Get Lucky", &["hls_aac_96k"]),
+        checked("3", "Other", &["hls_aac_96k"]),
+    ]);
+    assert!(
+        matches!(found, Err(SoundcloudError::InvalidId(_))),
+        "{found:?}"
     );
 }
 
 #[test]
-fn empty_search_is_no_results() {
-    for json in [results(&[]), results(&["null".to_owned()])] {
-        let result = parse_search(json.as_bytes());
-        assert!(
-            matches!(result, Err(SoundcloudError::NoResults)),
-            "{result:?}"
-        );
-    }
+fn a_search_without_lines_is_no_results() {
+    let found = search_result(&[]);
+    assert!(
+        matches!(found, Err(SoundcloudError::NoResults)),
+        "{found:?}"
+    );
 }
 
 #[test]
@@ -203,7 +225,7 @@ fn invalid_id_in_the_output_is_rejected() {
                 "{bad:?}: {result:?}"
             );
         }
-        let search = parse_search(results(&[result(bad, "Song", 100.0)]).as_bytes());
+        let search = search_result(&[checked(bad, "Song", &["hls_aac_96k"])]);
         assert!(
             matches!(search, Err(SoundcloudError::InvalidId(_))),
             "{bad:?}: {search:?}"
@@ -249,12 +271,9 @@ fn unknown_shapes_are_json_errors() {
             Err(SoundcloudError::Json(_))
         ));
     }
-    for search in [
-        r#"{"_type": "video", "id": "1"}"#,
-        r#"{"_type": "playlist"}"#,
-    ] {
+    for search in [track_line("1", "x", 1.0), "not json".to_owned()] {
         assert!(matches!(
-            parse_search(search.as_bytes()),
+            search_result(&[search]),
             Err(SoundcloudError::Json(_))
         ));
     }

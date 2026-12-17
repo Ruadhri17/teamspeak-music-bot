@@ -6,7 +6,7 @@ use std::{num::NonZeroUsize, path::Path, time::Duration};
 use tracing::{debug, warn};
 
 use super::{
-    NO_FORMATS, SoundcloudError,
+    NO_FORMATS, SoundcloudError, no_reason,
     output::{SET_LINE, Set, TRACK_LINE, parse_set},
     with_formats,
 };
@@ -26,7 +26,7 @@ const PART: usize = 50;
 
 /// For a run over `len` tracks that prints each one when it is read: enough time for all
 /// of them, but a run that prints nothing for as long as a lookup takes has stalled.
-fn per_track(len: NonZeroUsize) -> Limits {
+pub(super) fn per_track(len: NonZeroUsize) -> Limits {
     let len = u32::try_from(len.get()).unwrap_or(u32::MAX);
     Limits {
         total: LOOKUP_TIMEOUT.saturating_add(SET_TRACK_TIME.saturating_mul(len)),
@@ -170,10 +170,4 @@ async fn read_part(
         Err(err) => return Err(err.into()),
     };
     Ok((set, checked))
-}
-
-/// For a run over several tracks: a reason in the error output belongs to one of them,
-/// not to the whole run.
-fn no_reason(_: &str) -> Option<SoundcloudError> {
-    None
 }

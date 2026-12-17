@@ -27,11 +27,14 @@ mod tests;
 
 use std::{io, num::NonZeroUsize, path::Path, process::ExitStatus};
 
-use super::yt_dlp::{LOOKUP, PRINTING, RunError, YtDlp};
+use tracing::{debug, warn};
+
+use super::yt_dlp::{LOOKUP, PRINTING, Printed, RunError, YtDlp};
 use crate::sources::{Choice, Early, Found, QueryType, SearchKind};
 use link::{InvalidId, LinkError, SoundcloudLink, parse_link};
-use output::{CHECKED_LINE, parse_choices, parse_expanded, parse_search, parse_track};
-use set::set;
+use output::{CHECKED_LINE, parse_choices, parse_expanded, parse_first_playable, parse_track};
+use set::{per_track, set};
+use stream::STREAM_FORMAT;
 
 pub use link::{HOSTS, TrackId, TrackPage};
 pub use stream::open;
@@ -126,27 +129,46 @@ async fn expand(yt_dlp: &Path, short: &str) -> Result<SoundcloudLink, Soundcloud
     parse_expanded(&json)
 }
 
-/// The first result of a search for `phrase` the bot can play. The results come from a
-/// quick run, then each one is read with its formats until one passes.
+/// The first result of a search for `phrase` the bot can play. One run reads the results
+/// with their formats in turn and stops at the first that `STREAM_FORMAT` finds a stream
+/// of. With none, the first refusal of a result it read is told, it is about the best
+/// match. A result it could not read has no line, its reason comes from the error output.
 async fn search(yt_dlp: &Path, phrase: &str) -> Result<Found, SoundcloudError> {
-    let json = quick_search(yt_dlp, phrase, SEARCH_RESULTS).await?;
-    // The first refusal is told when no result passes, it is about the best match.
-    let mut refused = None;
-    for id in parse_search(&json)? {
-        match track(yt_dlp, &id.url()).await {
-            Err(
-                err @ (SoundcloudError::Preview
-                | SoundcloudError::NoStream
-                | SoundcloudError::Drm
-                | SoundcloudError::GeoBlocked
-                | SoundcloudError::Failed { .. }),
-            ) => {
-                refused.get_or_insert(err);
+    let mut run = YtDlp::new(yt_dlp);
+    // Printed before the format is chosen, so a refused result has its line too.
+    let line = format!("pre_process:{CHECKED_LINE}");
+    run.command
+        .args(PRINTING)
+        .args(["--print", &line, "--format", STREAM_FORMAT]);
+    run.stops_after_first();
+    let target = format!("scsearch{SEARCH_RESULTS}:{phrase}");
+    let (stdout, failed) = match run
+        .output_with_warnings(&[&target], per_track(SEARCH_RESULTS), no_reason)
+        .await
+    {
+        Ok(Printed { stdout, warnings }) => {
+            // Without warnings in the run, these are the errors of the results it skipped.
+            if !warnings.is_empty() {
+                debug!("the search for {phrase} skipped results: {warnings}");
             }
-            found => return found,
+            (stdout, None)
         }
+        // Every result was refused or failed, or the search itself did.
+        Err(RunError::Failed {
+            status,
+            stderr,
+            stdout,
+        }) => (stdout, Some((status, stderr))),
+        Err(err) => return Err(err.into()),
+    };
+    match (parse_first_playable(&stdout), failed) {
+        (Err(SoundcloudError::NoResults), Some((status, stderr))) => Err(recognised(&stderr)
+            .unwrap_or_else(|| {
+                warn!("the search for {phrase} failed with {status}: {stderr}");
+                SoundcloudError::Failed { status, stderr }
+            })),
+        (found, _) => found,
     }
-    Err(refused.unwrap_or(SoundcloudError::NoResults))
 }
 
 /// The first `count` tracks a search for `phrase` finds, for `!search`. One quick run:
@@ -201,6 +223,12 @@ impl From<RunError<Self>> for SoundcloudError {
             RunError::Failed { status, stderr, .. } => Self::Failed { status, stderr },
         }
     }
+}
+
+/// For a run over several tracks: a reason in the error output belongs to one of them,
+/// not to the whole run.
+fn no_reason(_: &str) -> Option<SoundcloudError> {
+    None
 }
 
 /// A reason in the error output that the chat can be told as it is.
