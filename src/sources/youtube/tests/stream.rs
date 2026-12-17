@@ -12,6 +12,7 @@ use crate::{
     sources::{
         tests::{fake_yt_dlp, logged, runs},
         youtube::{Clients, YoutubeError, open, open_with},
+        yt_dlp::{StartTimeouts, use_start_timeouts},
     },
 };
 
@@ -255,4 +256,25 @@ fn a_pause_after_the_first_byte_is_not_a_hung_start() {
     open_stream(&path).read_to_end(&mut data).unwrap();
     assert_eq!(data, b"ab");
     assert_eq!(runs(&dir).len(), 1);
+}
+
+#[test]
+fn a_hang_of_the_preferred_clients_is_cut_sooner_than_one_of_the_defaults() {
+    use_start_timeouts(StartTimeouts {
+        usual: Duration::from_secs(3),
+        quick: Duration::from_millis(200),
+    });
+    let (dir, path) = fake_yt_dlp(&logged(
+        r#"case "$*" in *player_client=*) exec sleep 30 ;; esac; sleep 1; printf audio"#,
+    ));
+    let start = Instant::now();
+    let mut data = Vec::new();
+    open_stream(&path).read_to_end(&mut data).unwrap();
+    assert_eq!(data, b"audio");
+    assert_eq!(runs(&dir).len(), 3);
+    assert!(
+        start.elapsed() < Duration::from_millis(2500),
+        "{:?}",
+        start.elapsed()
+    );
 }
