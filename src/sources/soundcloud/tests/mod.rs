@@ -104,10 +104,6 @@ fn lasting(seconds: f64, track: TrackRef) -> TrackRef {
     }
 }
 
-fn result(id: &str, title: &str, duration: f64) -> String {
-    format!(r#"{{"_type": "url", "id": "{id}", "title": "{title}", "duration": {duration}}}"#)
-}
-
 fn results(entries: &[String]) -> String {
     format!(
         r#"{{"_type": "playlist", "id": "x", "title": "x", "entries": [{}]}}"#,

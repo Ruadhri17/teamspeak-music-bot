@@ -345,3 +345,16 @@ async fn a_youtube_link_plays_from_its_lookup() {
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert!(runs[1].contains("--load-info-json -"), "{runs:?}");
 }
+
+#[tokio::test]
+async fn a_soundcloud_phrase_with_only_previews_is_told_why() {
+    let mut h = Harness::with_yt_dlp(
+        r#"printf '{"kind": "checked", "id": "11", "title": "Preview", "duration": 30, "formats": ["hls_mp3_1_0_preview"]}\n'
+echo 'ERROR: [soundcloud] 11: Requested format is not available' >&2
+exit 1"#,
+    );
+    assert_eq!(
+        h.add_outbox("!play --source soundcloud get lucky").await,
+        on_channel("only a 30-second preview of this track is available")
+    );
+}

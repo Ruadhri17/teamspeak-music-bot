@@ -13,7 +13,7 @@ use crate::{
 const OPEN_ATTEMPTS: u32 = 2;
 /// The best stream, never the original upload (`download`, may be a large WAV) or a
 /// preview. A track with only those has no format left, see `has_no_stream`.
-const STREAM_FORMAT: &str = "bestaudio[format_id!=download][format_id!*=preview]";
+pub(super) const STREAM_FORMAT: &str = "bestaudio[format_id!=download][format_id!*=preview]";
 
 /// Starts `yt-dlp` writing the audio of `id` to its stdout, see `yt_dlp::stream`.
 pub fn open(yt_dlp: &Path, id: TrackId, stop: &Stopper) -> Result<AudioInput, SoundcloudError> {

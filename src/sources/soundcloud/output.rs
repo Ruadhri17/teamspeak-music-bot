@@ -67,7 +67,7 @@ enum Search {
 #[derive(Deserialize)]
 struct SearchResult {
     id: String,
-    /// For `!search`, the search of `!play` reads each result again with its formats.
+    /// For `!search`, a result without one is left out, see `parse_choices`.
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
@@ -134,6 +134,19 @@ impl Entry {
 }
 
 impl Checked {
+    /// The track, refused when the bot cannot play it.
+    fn found(self) -> Result<Found, SoundcloudError> {
+        self.playable()?;
+        let track = track_ref(
+            &self.id,
+            self.title,
+            self.duration,
+            self.page.as_deref(),
+            self.picture.as_deref(),
+        )?;
+        Ok(Found::track(track))
+    }
+
     /// Whether `STREAM_FORMAT` finds a format, and if not, why.
     fn playable(&self) -> Result<(), SoundcloudError> {
         let streams: Vec<&str> = self
@@ -219,21 +232,6 @@ pub(super) fn parse_expanded(json: &[u8]) -> Result<SoundcloudLink, SoundcloudEr
     Ok(parse_link(&url)?)
 }
 
-/// The results of a search in order.
-pub(super) fn parse_search(json: &[u8]) -> Result<Vec<TrackId>, SoundcloudError> {
-    let Search::Playlist { entries } =
-        serde_json::from_slice(json).map_err(SoundcloudError::Json)?;
-    let ids = entries
-        .into_iter()
-        .flatten()
-        .map(|result| result.id.parse())
-        .collect::<Result<Vec<TrackId>, _>>()?;
-    if ids.is_empty() {
-        return Err(SoundcloudError::NoResults);
-    }
-    Ok(ids)
-}
-
 /// The results of a search for `!search`, in order, each with who uploaded it. A result
 /// without a title is left out, there would be nothing to show.
 pub(super) fn parse_choices(json: &[u8]) -> Result<Vec<Choice>, SoundcloudError> {
@@ -264,19 +262,28 @@ pub(super) fn parse_choices(json: &[u8]) -> Result<Vec<Choice>, SoundcloudError>
 /// A track read with its formats, refused when the bot cannot play it.
 pub(super) fn parse_track(output: &[u8]) -> Result<Found, SoundcloudError> {
     match lines(output).next().ok_or_else(unexpected)?? {
-        Line::Checked(checked) => {
-            checked.playable()?;
-            let track = track_ref(
-                &checked.id,
-                checked.title,
-                checked.duration,
-                checked.page.as_deref(),
-                checked.picture.as_deref(),
-            )?;
-            Ok(Found::track(track))
-        }
+        Line::Checked(checked) => checked.found(),
         Line::Set { .. } | Line::Track(_) => Err(unexpected()),
     }
+}
+
+/// The first of the results of a search the bot can play, from a run that printed each
+/// with its formats. With none, the refusal of the first one, `NoResults` without lines.
+pub(super) fn parse_first_playable(output: &[u8]) -> Result<Found, SoundcloudError> {
+    let mut refused = None;
+    for line in lines(output) {
+        let Line::Checked(checked) = line? else {
+            return Err(unexpected());
+        };
+        match checked.found() {
+            Ok(found) => return Ok(found),
+            Err(err @ (SoundcloudError::Preview | SoundcloudError::NoStream)) => {
+                refused.get_or_insert(err);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(refused.unwrap_or(SoundcloudError::NoResults))
 }
 
 /// A set from the lines of a run and the warnings it gave, see `drm_protected`.

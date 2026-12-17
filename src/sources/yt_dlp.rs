@@ -41,6 +41,9 @@ pub(super) const LOOKUP: Limits = Limits::at_once(LOOKUP_TIMEOUT);
 /// `null`, and `--simulate` keeps it from checking a stream it would not download.
 pub(super) const PRINTING: [&str; 3] = ["--simulate", "--output-na-placeholder", "null"];
 
+/// The exit code of a run that reached `--max-downloads`, see `YtDlp::stops_after_first`.
+const MAX_DOWNLOADS_REACHED: i32 = 101;
+
 /// How long a run may take: in all, and without printing anything.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Limits {
@@ -141,6 +144,8 @@ pub(super) struct YtDlp {
     info: Option<Arc<str>>,
     /// See `starts_quickly`.
     quick: bool,
+    /// Ends after its first entry that passes, see `stops_after_first`.
+    stops_after_first: bool,
 }
 
 /// Why a run gave no output. Never shown on the chat as it is, each source turns it into
@@ -204,6 +209,7 @@ impl YtDlp {
             proxy: None,
             info: None,
             quick: false,
+            stops_after_first: false,
         }
     }
 
@@ -236,6 +242,16 @@ impl YtDlp {
         self.quick = true;
     }
 
+    /// A lookup of a list that ends after the first entry that passes its `--format`, the
+    /// ones before it fail and are told in the error output. `yt-dlp` then exits with
+    /// `MAX_DOWNLOADS_REACHED`, which `output` takes as success. A failure of every entry
+    /// is logged at debug, the caller knows whether it is one.
+    pub(super) fn stops_after_first(&mut self) {
+        self.command
+            .args(["--ignore-errors", "--max-downloads", "1"]);
+        self.stops_after_first = true;
+    }
+
     /// Runs it to the end on `targets` and returns what it printed. The process is
     /// stopped when this is dropped: when `limits` are reached or when the task of the
     /// lookup is aborted. `recognised` finds a reason in the error output that the chat
@@ -266,6 +282,7 @@ impl YtDlp {
             proxy,
             info: _,
             quick: _,
+            stops_after_first,
         } = self;
         command
             .arg("--")
@@ -293,7 +310,9 @@ impl YtDlp {
             proxy.as_ref(),
             String::from_utf8_lossy(&output.stderr).trim(),
         );
-        if output.status.success() {
+        let stopped_after_first =
+            stops_after_first && output.status.code() == Some(MAX_DOWNLOADS_REACHED);
+        if output.status.success() || stopped_after_first {
             return Ok(Printed {
                 stdout: output.stdout,
                 warnings: stderr,
@@ -308,7 +327,11 @@ impl YtDlp {
                 Err(RunError::Known(known))
             }
             None => {
-                warn!("yt-dlp lookup failed with {status}: {errors}");
+                if stops_after_first {
+                    debug!("yt-dlp lookup failed with {status}: {errors}");
+                } else {
+                    warn!("yt-dlp lookup failed with {status}: {errors}");
+                }
                 Err(RunError::Failed {
                     status,
                     stderr,
@@ -333,6 +356,7 @@ impl YtDlp {
             proxy,
             info,
             quick,
+            stops_after_first: _,
         } = self;
         // Mode `0700`, the audio of the bot is no one else's: `tempfile` follows the umask.
         let workdir = tempfile::Builder::new()
