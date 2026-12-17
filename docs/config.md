@@ -34,7 +34,7 @@ The bot reads the secrets only at start: after changing them, run `sudo systemct
 - `bitrate`: Opus kb/s, 32-192. It also chooses the quality of an [HLS radio](sources.md#hls-streams).
 - `complexity`: the Opus encoder's complexity, 0-10.
 - `start_buffer`: the sound gathered before the bot starts speaking, also after the buffer ran dry. A shorter sound starts once it is all in.
-- `max_buffer`: the upper limit of the buffer, at most 60s. The next song opens this long before the current one ends. Opening a YouTube song takes about 10s, so a shorter buffer leaves a gap.
+- `max_buffer`: the upper limit of the buffer, at most 60s. The next song opens this long before the current one ends, so a buffer shorter than the opening of a song leaves a gap. `tsmusic yt-check` shows how long a YouTube song takes to open on your machine.
 - `default_volume`: the volume after a start, 0-100. The scale is logarithmic: 50 is about -21 dB.
 - `max_volume`: the highest volume `!volume` allows, 0-100.
 - `pause_release_after`: `[unused]`, not implemented yet.
