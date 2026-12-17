@@ -25,6 +25,7 @@ async fn real_search_finds_a_video() {
         &query,
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap()
@@ -45,6 +46,7 @@ async fn real_search_for_an_artist_with_a_channel_finds_a_video() {
         &query,
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -61,6 +63,7 @@ async fn real_link_gives_its_video() {
         &QueryType::Link(url),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap()
@@ -83,6 +86,7 @@ async fn real_album_search_gives_the_album_with_its_artist() {
         &query,
         SearchKind::Album,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -105,6 +109,7 @@ async fn real_playlist_search_gives_a_playlist() {
         &query,
         SearchKind::Playlist,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -122,6 +127,7 @@ async fn real_playlist_search_for_an_artist_with_a_channel_finds_a_playlist() {
         &query,
         SearchKind::Playlist,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -140,6 +146,7 @@ async fn real_playlist_gives_its_videos() {
         &QueryType::Link(url),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap()
@@ -158,6 +165,7 @@ async fn missing_yt_dlp_is_a_spawn_error() {
         &query,
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await;
     assert!(matches!(result, Err(YoutubeError::Spawn(_))), "{result:?}");
@@ -204,7 +212,7 @@ JSON"#
     );
     let (dir, path) = fake_yt_dlp(&logged(&script));
     let query = QueryType::Phrase("get lucky".to_owned());
-    let tracks = resolve(&path, &config(), &query, SearchKind::Track, LIMIT)
+    let tracks = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap()
         .tracks;
@@ -228,7 +236,7 @@ async fn lookup_without_player_clients_is_not_retried() {
         ..config()
     };
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&path, &config, &query, SearchKind::Track, LIMIT).await;
+    let result = resolve(&path, &config, &query, SearchKind::Track, LIMIT, None).await;
     assert!(
         matches!(result, Err(YoutubeError::Failed { .. })),
         "{result:?}"
@@ -240,7 +248,7 @@ async fn lookup_without_player_clients_is_not_retried() {
 async fn bad_output_is_not_retried() {
     let (dir, path) = fake_yt_dlp(&logged("printf 'not json'"));
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT).await;
+    let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None).await;
     assert!(matches!(result, Err(YoutubeError::Json(_))), "{result:?}");
     assert_eq!(runs(&dir).len(), 1);
 }
@@ -295,7 +303,7 @@ fn playlist_script() -> String {
 async fn phrase_gives_only_the_first_result() {
     let (_dir, path) = fake_yt_dlp(&playlist_script());
     let query = QueryType::Phrase("daft punk".to_owned());
-    let found = resolve(&path, &config(), &query, SearchKind::Track, LIMIT)
+    let found = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
     assert_eq!(found.tracks, [track("5NV6Rdv1a3I", "first")]);
@@ -314,7 +322,7 @@ async fn phrase_skips_a_channel_found_first() {
     );
     let (dir, path) = fake_yt_dlp(&logged(&format!("cat <<'JSON'\n{json}\nJSON")));
     let query = QueryType::Phrase("hubert.".to_owned());
-    let found = resolve(&path, &config(), &query, SearchKind::Track, LIMIT)
+    let found = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
     assert_eq!(found.tracks, [track("B76FVReTlQI", "zielona noc")]);
@@ -334,6 +342,7 @@ async fn playlist_link_gives_every_video() {
         &QueryType::Link(url),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -365,6 +374,7 @@ async fn playlist_link_asks_only_for_the_limit() {
         &QueryType::Link(url),
         SearchKind::Track,
         limit,
+        None,
     )
     .await
     .unwrap();
@@ -381,6 +391,7 @@ async fn video_link_and_phrase_ask_for_no_limit() {
         &QueryType::Link(url),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -391,6 +402,7 @@ async fn video_link_and_phrase_ask_for_no_limit() {
         &QueryType::Phrase("x".to_owned()),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await
     .unwrap();
@@ -405,7 +417,7 @@ async fn video_link_and_phrase_ask_for_no_limit() {
 async fn lookup_skips_unavailable_videos() {
     let (dir, path) = fake_yt_dlp(&logged(&playlist_script()));
     let query = QueryType::Phrase("x".to_owned());
-    resolve(&path, &config(), &query, SearchKind::Track, LIMIT)
+    resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
     assert!(runs(&dir)[0].contains("--compat-options no-youtube-unavailable-videos"));
@@ -417,7 +429,7 @@ const AGE_GATE: &str = "echo 'ERROR: [youtube] Tq92D6wQ1mg: Sign in to confirm y
 async fn age_restricted_lookup_is_not_retried() {
     let (dir, path) = fake_yt_dlp(&logged(AGE_GATE));
     let query = QueryType::Phrase("x".to_owned());
-    let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT).await;
+    let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None).await;
     assert!(
         matches!(result, Err(YoutubeError::AgeRestricted)),
         "{result:?}"
@@ -496,6 +508,7 @@ async fn real_age_restricted_video_is_recognised() {
         &QueryType::Link(url),
         SearchKind::Track,
         LIMIT,
+        None,
     )
     .await;
     assert!(
@@ -545,7 +558,7 @@ esac"#
 
 async fn search(path: &Path, phrase: &str, kind: SearchKind) -> Result<Found, YoutubeError> {
     let query = QueryType::Phrase(phrase.to_owned());
-    resolve(path, &config(), &query, kind, LIMIT).await
+    resolve(path, &config(), &query, kind, LIMIT, None).await
 }
 
 #[tokio::test]
@@ -642,6 +655,7 @@ async fn a_link_ignores_the_search_kind() {
         &QueryType::Link(url),
         SearchKind::Album,
         LIMIT,
+        None,
     )
     .await
     .unwrap();

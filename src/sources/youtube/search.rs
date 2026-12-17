@@ -143,7 +143,14 @@ async fn search_results(
     clients: Clients,
 ) -> Result<Vec<SearchResult>, YoutubeError> {
     let search = search_url(phrase, kind);
-    let json = lookup(yt_dlp, config, search.as_str(), Some(count), clients).await?;
+    let json = lookup(
+        yt_dlp,
+        config,
+        search.as_str(),
+        Some(1..=count.get()),
+        clients,
+    )
+    .await?;
     let results: SearchResults = serde_json::from_slice(&json).map_err(YoutubeError::Json)?;
     Ok(results.entries)
 }

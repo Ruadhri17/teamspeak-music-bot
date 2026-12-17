@@ -3,6 +3,7 @@ mod link;
 mod live;
 mod lookup;
 mod output;
+mod parts;
 mod prefetched;
 mod proxy;
 mod search;

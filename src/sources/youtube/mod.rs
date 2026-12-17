@@ -15,14 +15,18 @@ mod stream;
 #[cfg(test)]
 mod tests;
 
-use std::{num::NonZeroUsize, path::Path, process::ExitStatus, time::Duration};
+use std::{
+    num::NonZeroUsize, ops::RangeInclusive, path::Path, process::ExitStatus, time::Duration,
+};
 
-use tracing::warn;
+use tracing::{debug, warn};
 
 use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, YtDlp};
 use crate::{
     config::YoutubeConfig,
-    sources::{Choice, Found, Location, QueryType, SearchKind, cookies::CookieCopy},
+    sources::{
+        Choice, Early, Found, Location, Playlist, QueryType, SearchKind, cookies::CookieCopy,
+    },
 };
 use link::{InvalidId, LinkError, YoutubeLink, parse_link};
 use output::{Live, parse, parse_choices};
@@ -64,25 +68,95 @@ pub enum YoutubeError {
 /// How many results a phrase of `!play` reads, the first video wins.
 const TRACK_SEARCH_RESULTS: usize = 5;
 
+/// The videos of a list read in its first part, when the lookup has an `Early`. YouTube
+/// gives a list in pages of 100, the first one takes as long as a shorter list, about
+/// 2 s. A list of 500 took 4 s before anything played.
+const FIRST_PART: NonZeroUsize = NonZeroUsize::new(100).expect("not zero");
+
 /// Finds the track, the album or the playlist, first with `player_clients`, then with the
 /// `yt-dlp` defaults if that fails. A playlist or an album gives at most
 /// `max_playlist_len` tracks. `kind` matters only for a phrase, a link says what it is.
+/// With `early`, a longer list goes to it in two parts, the first page as soon as it is
+/// read, see `read_rest`.
 pub async fn resolve(
     yt_dlp: &Path,
     config: &YoutubeConfig,
     query: &QueryType,
     kind: SearchKind,
     max_playlist_len: NonZeroUsize,
+    early: Option<Early<'_>>,
 ) -> Result<Found, YoutubeError> {
-    let lookup = |clients| resolve_with(yt_dlp, config, query, kind, max_playlist_len, clients);
-    match lookup(Clients::Preferred).await {
+    let first_len = match early {
+        Some(_) => max_playlist_len.min(FIRST_PART),
+        None => max_playlist_len,
+    };
+    let first = |clients| first_part(yt_dlp, config, query, kind, first_len, clients);
+    let (part, clients) = match first(Clients::Preferred).await {
         Err(err) if worth_retry(&err, config) => {
             warn!(
                 "yt-dlp lookup with the preferred clients failed ({err}), retrying with its defaults"
             );
-            lookup(Clients::Default).await
+            (first(Clients::Default).await?, Clients::Default)
+        }
+        result => (result?, Clients::Preferred),
+    };
+    let Part { found, list } = part;
+    // Without its size a list goes on, a rest with nothing to play ends it quietly.
+    if let Some(early) = early
+        && let Some(target) = list
+        && first_len < max_playlist_len
+        && let Some(playlist) = &found.playlist
+        && playlist.total.is_none_or(|total| total > first_len.get())
+    {
+        let playlist = playlist.clone();
+        early(found);
+        let rest = first_len.get() + 1..=max_playlist_len.get();
+        return read_rest(yt_dlp, config, &target, rest, clients, playlist).await;
+    }
+    Ok(found)
+}
+
+/// The videos of the list `target` in `items`, after its first part went out. A failure
+/// is tried once more, a passing one would cut the list short, then it ends the list:
+/// the bot tells it with the part that went out. A timeout is not, a run of the same
+/// size would take as long. A part with nothing to play ends it quietly.
+async fn read_rest(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    target: &str,
+    items: RangeInclusive<usize>,
+    clients: Clients,
+    playlist: Playlist,
+) -> Result<Found, YoutubeError> {
+    let read = async || {
+        let json = lookup(yt_dlp, config, target, Some(items.clone()), clients).await?;
+        parse(&json, live(config))
+    };
+    let result = match read().await {
+        Err(err @ YoutubeError::Failed { .. }) => {
+            warn!("reading the rest of {target} failed ({err}), trying again");
+            read().await
         }
         result => result,
+    };
+    match result {
+        Err(
+            err @ (YoutubeError::NoResults
+            | YoutubeError::Upcoming
+            | YoutubeError::LiveThroughProxy),
+        ) => {
+            // Past the end of a list whose size came too big, or only streams left out.
+            debug!("the rest of {target} has nothing to play: {err}");
+            Ok(Found {
+                tracks: Vec::new(),
+                playlist: Some(playlist),
+            })
+        }
+        Err(err) => {
+            warn!("reading the rest of {target} failed ({err}), the list ends there");
+            Err(err)
+        }
+        found => found,
     }
 }
 
@@ -154,6 +228,27 @@ pub async fn resolve_with(
     max_playlist_len: NonZeroUsize,
     clients: Clients,
 ) -> Result<Found, YoutubeError> {
+    let part = first_part(yt_dlp, config, query, kind, max_playlist_len, clients).await?;
+    Ok(part.found)
+}
+
+/// What `first_part` found.
+struct Part {
+    found: Found,
+    /// The list it read the start of, `None` for a video or a phrase of tracks.
+    list: Option<String>,
+}
+
+/// A lookup with the given clients: the video, or the first `max_playlist_len` videos of
+/// a list.
+async fn first_part(
+    yt_dlp: &Path,
+    config: &YoutubeConfig,
+    query: &QueryType,
+    kind: SearchKind,
+    max_playlist_len: NonZeroUsize,
+    clients: Clients,
+) -> Result<Part, YoutubeError> {
     let (target, limit) = match (query, kind) {
         (QueryType::Link(url), _) => match parse_link(url)? {
             YoutubeLink::Video(video_id) => (video_id.url(), None),
@@ -172,10 +267,12 @@ pub async fn resolve_with(
             (found, Some(max_playlist_len))
         }
     };
-    let json = lookup(yt_dlp, config, &target, limit, clients).await?;
+    let items = limit.map(|limit| 1..=limit.get());
+    let json = lookup(yt_dlp, config, &target, items, clients).await?;
     let mut found = parse(&json, live(config))?;
     // Only a list has a limit, and it keeps its playlist even with one video.
-    if limit.is_none() {
+    let list = limit.map(|_| target);
+    if list.is_none() {
         found.playlist = None;
         found.tracks.truncate(1);
         // A link without a limit is one video, the only lookup that gives its formats.
@@ -183,7 +280,7 @@ pub async fn resolve_with(
             keep_formats(&mut found, &json, config, clients);
         }
     }
-    Ok(found)
+    Ok(Part { found, list })
 }
 
 /// Keeps the JSON of a video with its track, its stream starts from it, see `Prefetched`.
@@ -200,15 +297,16 @@ fn keep_formats(found: &mut Found, json: &[u8], config: &YoutubeConfig, clients:
     }
 }
 
-/// One `yt-dlp` run that prints JSON about `target`, a playlist cut to `limit` entries.
+/// One `yt-dlp` run that prints JSON about `target`, a playlist cut to its entries in
+/// `items`, counting from 1.
 async fn lookup(
     yt_dlp: &Path,
     config: &YoutubeConfig,
     target: &str,
-    limit: Option<NonZeroUsize>,
+    items: Option<RangeInclusive<usize>>,
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
-    let run = lookup_command(yt_dlp, config, limit, clients);
+    let run = lookup_command(yt_dlp, config, items, clients);
     Ok(run.output(&[target], LOOKUP, recognised).await?)
 }
 
@@ -223,7 +321,7 @@ async fn lookup_each(
     limit: NonZeroUsize,
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
-    let run = lookup_command(yt_dlp, config, Some(limit), clients);
+    let run = lookup_command(yt_dlp, config, Some(1..=limit.get()), clients);
     let len = u32::try_from(targets.len()).unwrap_or(u32::MAX);
     let limits = Limits {
         total: LOOKUP_TIMEOUT.saturating_add(PLAYLIST_TIME.saturating_mul(len)),
@@ -256,7 +354,7 @@ fn has_playlist(lines: &[u8]) -> bool {
 fn lookup_command(
     yt_dlp: &Path,
     config: &YoutubeConfig,
-    limit: Option<NonZeroUsize>,
+    items: Option<RangeInclusive<usize>>,
     clients: Clients,
 ) -> YtDlp {
     let mut run = yt_dlp_command(yt_dlp, config, clients);
@@ -264,10 +362,10 @@ fn lookup_command(
     run.command
         .args(["--flat-playlist", "--dump-single-json"])
         .args(["--compat-options", "no-youtube-unavailable-videos"]);
-    if let Some(limit) = limit {
+    if let Some(items) = items {
         run.command
             .arg("--playlist-items")
-            .arg(format!("1:{limit}"));
+            .arg(format!("{}:{}", items.start(), items.end()));
     }
     run
 }

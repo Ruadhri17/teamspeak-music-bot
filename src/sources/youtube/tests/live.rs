@@ -167,7 +167,7 @@ async fn an_upcoming_video_is_not_retried() {
             "echo 'ERROR: [youtube] jfKfPfyJRdk: {reason}' >&2; exit 1"
         )));
         let query = QueryType::Phrase("x".to_owned());
-        let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT).await;
+        let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None).await;
         assert!(matches!(result, Err(YoutubeError::Upcoming)), "{result:?}");
         assert_eq!(runs(&dir).len(), 1, "{reason}");
     }

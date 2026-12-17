@@ -301,11 +301,16 @@ pub async fn resolve(
     let sources = &config.sources;
     let yt_dlp = &config.paths.yt_dlp_path;
     match source.unwrap_or(sources.default) {
-        SourceKind::Youtube => {
-            youtube::resolve(yt_dlp, &sources.youtube, query, kind, max_playlist_len)
-                .await
-                .map_err(|err| told(&err))
-        }
+        SourceKind::Youtube => youtube::resolve(
+            yt_dlp,
+            &sources.youtube,
+            query,
+            kind,
+            max_playlist_len,
+            early,
+        )
+        .await
+        .map_err(|err| told(&err)),
         SourceKind::Soundcloud => soundcloud::resolve(yt_dlp, query, kind, max_playlist_len, early)
             .await
             .map_err(|err| told(&err)),

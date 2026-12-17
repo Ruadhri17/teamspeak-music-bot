@@ -11,7 +11,11 @@ use tokio::{
 };
 use tracing::{Instrument, warn};
 
-use super::{Bot, dispatch::clock, lookups::songs};
+use super::{
+    Bot,
+    dispatch::clock,
+    lookups::{part_sender, songs},
+};
 use crate::{
     chat,
     config::SourceKind,
@@ -203,10 +207,12 @@ impl Bot {
         let pick = choice.pick.clone();
         let config = self.config();
         let slots = Arc::clone(&self.lookup_slots);
+        let sender = self.early_sender.clone();
         self.start_lookup(
             async move {
                 let _slot = slots.acquire_owned().await.expect("never closed");
-                sources::pick(&config, &pick).await
+                let early = part_sender(sender);
+                sources::pick(&config, &pick, Some(&early)).await
             },
             reply_to,
             Some(picked),

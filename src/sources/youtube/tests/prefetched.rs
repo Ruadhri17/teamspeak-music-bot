@@ -32,7 +32,7 @@ async fn prefetched_of(
     config: &YoutubeConfig,
     query: &QueryType,
 ) -> Option<Prefetched> {
-    let found = resolve(yt_dlp, config, query, SearchKind::Track, LIMIT)
+    let found = resolve(yt_dlp, config, query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
     let Location::Youtube { prefetched, .. } = found.tracks.into_iter().next().unwrap().location

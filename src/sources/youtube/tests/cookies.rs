@@ -81,7 +81,7 @@ async fn without_player_clients_the_first_lookup_has_cookies() {
         ..with_cookies(&cookies)
     };
     let query = QueryType::Phrase("get lucky".to_owned());
-    resolve(&path, &config, &query, SearchKind::Track, LIMIT)
+    resolve(&path, &config, &query, SearchKind::Track, LIMIT, None)
         .await
         .unwrap();
     assert!(runs(&dir)[0].contains("--cookies"));
@@ -197,9 +197,16 @@ fn cookies_only_in_the_second(dir: &TempDir) {
 #[tokio::test]
 async fn an_age_gated_lookup_is_retried_with_the_cookies() {
     let (dir, path, config) = age_gated_without_cookies(&video_script());
-    resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT)
-        .await
-        .unwrap();
+    resolve(
+        &path,
+        &config,
+        &video_link(),
+        SearchKind::Track,
+        LIMIT,
+        None,
+    )
+    .await
+    .unwrap();
     cookies_only_in_the_second(&dir);
 }
 
@@ -215,7 +222,15 @@ async fn an_age_gated_search_is_retried_with_the_cookies() {
 #[tokio::test]
 async fn a_lookup_age_gated_also_with_the_cookies_is_not_retried_again() {
     let (dir, path, config) = age_gated_without_cookies(AGE_GATE);
-    let result = resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT).await;
+    let result = resolve(
+        &path,
+        &config,
+        &video_link(),
+        SearchKind::Track,
+        LIMIT,
+        None,
+    )
+    .await;
     assert!(
         matches!(result, Err(YoutubeError::AgeRestricted)),
         "{result:?}"
@@ -291,7 +306,15 @@ fn age_gated_with_cookies_first() -> (TempDir, PathBuf, YoutubeConfig) {
 #[tokio::test]
 async fn without_player_clients_an_age_gated_lookup_runs_once() {
     let (dir, path, config) = age_gated_with_cookies_first();
-    let result = resolve(&path, &config, &video_link(), SearchKind::Track, LIMIT).await;
+    let result = resolve(
+        &path,
+        &config,
+        &video_link(),
+        SearchKind::Track,
+        LIMIT,
+        None,
+    )
+    .await;
     assert!(
         matches!(result, Err(YoutubeError::AgeRestricted)),
         "{result:?}"
