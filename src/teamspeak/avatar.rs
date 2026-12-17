@@ -64,7 +64,10 @@ pub struct Avatar {
 
 impl Avatar {
     pub fn new(image: Vec<u8>) -> Self {
-        let hash = format!("{:x}", Md5::digest(&image));
+        let hash = Md5::digest(&image)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         Self { image, hash }
     }
 }
