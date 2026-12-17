@@ -124,6 +124,9 @@ fn start(
             }
             retry.running = chosen;
             let mut run = yt_dlp_command(&yt_dlp, &config, chosen);
+            if uses_player_clients(&config, chosen) {
+                run.starts_quickly();
+            }
             if attempt == 1
                 && let Some(json) = &prefetched
             {

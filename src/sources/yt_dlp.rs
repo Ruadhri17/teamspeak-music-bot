@@ -68,30 +68,53 @@ const STREAM_SOCKET_TIMEOUT: &str = "20";
 const FFMPEG_INPUT_TIMEOUT: &str = "ffmpeg_i:-rw_timeout 20000000";
 /// How long one attempt may take to send its first byte. The socket timeout covers one
 /// request, not the whole run: `yt-dlp` retries on its own and can wait for minutes.
-/// Opening takes up to about 20 s on a small VPS, so this leaves room.
-const START_TIMEOUT: Duration = Duration::from_secs(60);
+const START_TIMEOUTS: StartTimeouts = StartTimeouts {
+    // The YouTube defaults with the cookies took about 32 s on a small VPS.
+    usual: Duration::from_secs(60),
+    // The preferred clients start in 3 to 8 s there, through a proxy too.
+    quick: Duration::from_secs(20),
+};
+const _: () = assert!(START_TIMEOUTS.quick.as_secs() < START_TIMEOUTS.usual.as_secs());
+
+/// The start timeouts of a stream, see `YtDlp::starts_quickly`.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StartTimeouts {
+    pub(super) usual: Duration,
+    pub(super) quick: Duration,
+}
 
 #[cfg(test)]
 thread_local! {
-    /// The start timeout of the streams opened on this thread, and the silence of its
+    /// The start timeouts of the streams opened on this thread, and the silence of its
     /// lookups, see `silence`. Short, so the tests of a stalled run are quick. The tests
     /// that run the real `yt-dlp` need the real ones, see `use_real_timeouts`.
-    static TEST_START_TIMEOUT: Cell<Duration> = const { Cell::new(Duration::from_millis(500)) };
+    static TEST_START_TIMEOUTS: Cell<StartTimeouts> = const {
+        Cell::new(StartTimeouts {
+            usual: Duration::from_millis(500),
+            quick: Duration::from_millis(500),
+        })
+    };
     static TEST_SILENCE: Cell<Duration> = const { Cell::new(Duration::from_millis(500)) };
 }
 
 /// Runs started on this thread from now on wait as long as the bot.
 #[cfg(test)]
 pub(crate) fn use_real_timeouts() {
-    TEST_START_TIMEOUT.set(START_TIMEOUT);
+    TEST_START_TIMEOUTS.set(START_TIMEOUTS);
     TEST_SILENCE.set(LOOKUP_TIMEOUT);
 }
 
-fn start_timeout() -> Duration {
+/// Streams opened on this thread from now on start within `timeouts`.
+#[cfg(test)]
+pub(super) fn use_start_timeouts(timeouts: StartTimeouts) {
+    TEST_START_TIMEOUTS.set(timeouts);
+}
+
+fn start_timeouts() -> StartTimeouts {
     #[cfg(test)]
-    return TEST_START_TIMEOUT.get();
+    return TEST_START_TIMEOUTS.get();
     #[cfg(not(test))]
-    START_TIMEOUT
+    START_TIMEOUTS
 }
 
 /// How long a lookup that prints as it goes may print nothing before it has stalled.
@@ -116,6 +139,8 @@ pub(super) struct YtDlp {
     proxy: Option<Proxy>,
     /// A stream that starts from this JSON instead of its URL, see `load_info`.
     info: Option<Arc<str>>,
+    /// See `starts_quickly`.
+    quick: bool,
 }
 
 /// Why a run gave no output. Never shown on the chat as it is, each source turns it into
@@ -178,6 +203,7 @@ impl YtDlp {
             cookies: None,
             proxy: None,
             info: None,
+            quick: false,
         }
     }
 
@@ -201,6 +227,13 @@ impl YtDlp {
     /// arguments of the process or to the disk.
     pub(super) fn load_info(&mut self, json: Arc<str>) {
         self.info = Some(json);
+    }
+
+    /// A stream that is cut sooner when it sends nothing, see `START_TIMEOUTS`. Set for
+    /// the attempts with the preferred clients, which start fast, so a hang there is not
+    /// waited out.
+    pub(super) fn starts_quickly(&mut self) {
+        self.quick = true;
     }
 
     /// Runs it to the end on `targets` and returns what it printed. The process is
@@ -232,6 +265,7 @@ impl YtDlp {
             cookies: _cookies,
             proxy,
             info: _,
+            quick: _,
         } = self;
         command
             .arg("--")
@@ -290,7 +324,7 @@ impl YtDlp {
         self,
         url: &str,
         format: &str,
-        start_timeout: Duration,
+        timeouts: StartTimeouts,
         stop: &Stopper,
     ) -> io::Result<Running> {
         let YtDlp {
@@ -298,6 +332,7 @@ impl YtDlp {
             cookies,
             proxy,
             info,
+            quick,
         } = self;
         // Mode `0700`, the audio of the bot is no one else's: `tempfile` follows the umask.
         let workdir = tempfile::Builder::new()
@@ -341,6 +376,11 @@ impl YtDlp {
             });
         }
         stop.watch(&child, Signal::TERM);
+        let start_timeout = if quick {
+            timeouts.quick
+        } else {
+            timeouts.usual
+        };
         let first_byte = watch_start(&child, start_timeout);
 
         // Both are `Some`, they were set to `piped` above.
@@ -398,8 +438,8 @@ pub(super) type Known = Box<dyn Fn(u32, &str) -> Option<io::Error> + Send>;
 
 impl StreamSpec {
     /// Attempt `attempt` of the stream, counting from 1.
-    fn spawn(&self, attempt: u32, start_timeout: Duration, stop: &Stopper) -> io::Result<Running> {
-        (self.prepare)(attempt).spawn_stream(&self.url, self.format, start_timeout, stop)
+    fn spawn(&self, attempt: u32, timeouts: StartTimeouts, stop: &Stopper) -> io::Result<Running> {
+        (self.prepare)(attempt).spawn_stream(&self.url, self.format, timeouts, stop)
     }
 }
 
@@ -408,11 +448,11 @@ impl StreamSpec {
 /// while no audio has come. `stop` ends the processes at once and prevents retries.
 pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Result<AudioInput> {
     // Taken here, not on the thread that reads: a retry starts there.
-    let start_timeout = start_timeout();
-    let running = spec.spawn(1, start_timeout, &stop)?;
+    let timeouts = start_timeouts();
+    let running = spec.spawn(1, timeouts, &stop)?;
     Ok(AudioInput::Stream(Box::new(ChildReader {
         spec,
-        start_timeout,
+        timeouts,
         attempt: 1,
         attempts,
         started: false,
@@ -427,7 +467,7 @@ pub(super) fn stream(spec: StreamSpec, attempts: u32, stop: Stopper) -> io::Resu
 /// would send it from the beginning again, so a later failure stays an error.
 struct ChildReader {
     spec: StreamSpec,
-    start_timeout: Duration,
+    timeouts: StartTimeouts,
     /// Counts from 1.
     attempt: u32,
     /// Attempts allowed in total, 1 means no retry.
@@ -468,9 +508,7 @@ impl Read for ChildReader {
                         self.attempt, self.attempts
                     );
                     // The old process has exited, replacing it reaps it in `Drop`.
-                    self.running = self
-                        .spec
-                        .spawn(self.attempt, self.start_timeout, &self.stop)?;
+                    self.running = self.spec.spawn(self.attempt, self.timeouts, &self.stop)?;
                 }
                 Err(failure) => return Err(failure.into()),
             }
