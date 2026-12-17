@@ -4,10 +4,12 @@
 //! - `link`: what a link points to, a video or a playlist
 //! - `search`: albums and playlists found by a phrase, for `!play` and `!search`
 //! - `output`: the JSON of `yt-dlp` read into tracks
+//! - `prefetched`: the JSON of a video kept from its lookup, its stream starts from it
 //! - `stream`: the audio of a video
 
 mod link;
 mod output;
+mod prefetched;
 mod search;
 mod stream;
 #[cfg(test)]
@@ -20,13 +22,14 @@ use tracing::warn;
 use super::yt_dlp::{self, LOOKUP, LOOKUP_TIMEOUT, Limits, RunError, YtDlp};
 use crate::{
     config::YoutubeConfig,
-    sources::{Choice, Found, QueryType, SearchKind, cookies::CookieCopy},
+    sources::{Choice, Found, Location, QueryType, SearchKind, cookies::CookieCopy},
 };
 use link::{InvalidId, LinkError, YoutubeLink, parse_link};
 use output::{Live, parse, parse_choices};
 use search::{ListSearch, search_albums, search_list, search_playlists};
 
 pub use link::{HOSTS, PlaylistId, VideoId};
+pub use prefetched::Prefetched;
 pub use stream::{open, open_with};
 
 /// Messages go to the chat, so they never contain `yt-dlp` output or paths.
@@ -175,8 +178,26 @@ pub async fn resolve_with(
     if limit.is_none() {
         found.playlist = None;
         found.tracks.truncate(1);
+        // A link without a limit is one video, the only lookup that gives its formats.
+        if matches!(query, QueryType::Link(_)) {
+            keep_formats(&mut found, &json, config, clients);
+        }
     }
     Ok(found)
+}
+
+/// Keeps the JSON of a video with its track, its stream starts from it, see `Prefetched`.
+/// Only from the preferred clients: the first attempt of the stream runs like them,
+/// without the cookies the links of the `yt-dlp` defaults may need. Not for a live
+/// stream, its formats are lists of parts that change as it goes.
+fn keep_formats(found: &mut Found, json: &[u8], config: &YoutubeConfig, clients: Clients) {
+    if uses_player_clients(config, clients)
+        && let Some(track) = found.tracks.first_mut()
+        && track.duration.is_some()
+        && let Location::Youtube { prefetched, .. } = &mut track.location
+    {
+        *prefetched = Prefetched::new(json);
+    }
 }
 
 /// One `yt-dlp` run that prints JSON about `target`, a playlist cut to `limit` entries.

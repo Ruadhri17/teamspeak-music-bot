@@ -154,7 +154,10 @@ impl Entry {
         let id: VideoId = id.parse()?;
         let picture = Some(id.picture());
         Ok(TrackRef {
-            location: Location::Youtube(id),
+            location: Location::Youtube {
+                id,
+                prefetched: None,
+            },
             title,
             artist,
             // A live stream has no end, whatever `yt-dlp` says.

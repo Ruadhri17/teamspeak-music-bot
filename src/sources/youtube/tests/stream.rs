@@ -76,6 +76,7 @@ fn missing_yt_dlp_cannot_be_opened() {
         Path::new("/nonexistent/yt-dlp"),
         &config(),
         &id,
+        None,
         &Stopper::new(),
     );
     assert!(matches!(result, Err(YoutubeError::Spawn(_))));
@@ -157,7 +158,7 @@ fn real_open_streams_audio() {
 
 fn open_once(yt_dlp: &Path, clients: Clients) -> Box<dyn Read + Send> {
     let id = "5NV6Rdv1a3I".parse().unwrap();
-    match open_with(yt_dlp, &config(), &id, clients, &Stopper::new()).unwrap() {
+    match open_with(yt_dlp, &config(), &id, clients, None, &Stopper::new()).unwrap() {
         AudioInput::Stream(reader) => reader,
         AudioInput::File(_) => panic!("expected a stream"),
     }
@@ -195,7 +196,7 @@ exec sleep 30"#,
     );
     let stop = Stopper::new();
     let id = "5NV6Rdv1a3I".parse().unwrap();
-    let AudioInput::Stream(mut reader) = open(&yt_dlp, &config(), &id, &stop).unwrap() else {
+    let AudioInput::Stream(mut reader) = open(&yt_dlp, &config(), &id, None, &stop).unwrap() else {
         panic!("expected a stream");
     };
     let reading = std::thread::spawn(move || {

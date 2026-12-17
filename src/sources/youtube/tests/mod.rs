@@ -3,6 +3,7 @@ mod link;
 mod live;
 mod lookup;
 mod output;
+mod prefetched;
 mod proxy;
 mod search;
 mod stream;
@@ -44,7 +45,10 @@ fn track(id: &str, title: &str) -> TrackRef {
     let id: VideoId = id.parse().unwrap();
     TrackRef {
         picture: Some(id.picture()),
-        location: Location::Youtube(id),
+        location: Location::Youtube {
+            id,
+            prefetched: None,
+        },
         title: title.to_owned(),
         artist: None,
         duration: None,
@@ -78,7 +82,7 @@ fn open_stream(yt_dlp: &Path) -> Box<dyn Read + Send> {
 
 fn open_config(yt_dlp: &Path, config: &YoutubeConfig) -> Box<dyn Read + Send> {
     let id = "5NV6Rdv1a3I".parse().unwrap();
-    match open(yt_dlp, config, &id, &Stopper::new()).unwrap() {
+    match open(yt_dlp, config, &id, None, &Stopper::new()).unwrap() {
         AudioInput::Stream(reader) => reader,
         AudioInput::File(_) => panic!("expected a stream"),
     }

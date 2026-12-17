@@ -30,7 +30,7 @@ async fn real_search_finds_a_video() {
     .unwrap()
     .tracks;
     assert_eq!(tracks.len(), 1);
-    assert!(matches!(tracks[0].location, Location::Youtube(_)));
+    assert!(matches!(tracks[0].location, Location::Youtube { .. }));
     assert!(!tracks[0].title.is_empty());
     assert!(tracks[0].duration.is_some());
 }
@@ -66,10 +66,10 @@ async fn real_link_gives_its_video() {
     .unwrap()
     .tracks;
     assert_eq!(tracks.len(), 1);
-    assert_eq!(
-        tracks[0].location,
-        Location::Youtube("5NV6Rdv1a3I".parse().unwrap())
-    );
+    let Location::Youtube { id, .. } = &tracks[0].location else {
+        panic!("expected a video, got {:?}", tracks[0].location);
+    };
+    assert_eq!(*id, "5NV6Rdv1a3I".parse().unwrap());
     assert!(tracks[0].duration.is_some());
 }
 

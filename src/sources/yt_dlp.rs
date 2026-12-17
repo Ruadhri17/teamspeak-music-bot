@@ -8,11 +8,14 @@
 use std::cell::Cell;
 use std::{
     fs::Permissions,
-    io::{self, Read},
+    io::{self, Read, Write},
     os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, ChildStdout, ExitStatus, Stdio},
-    sync::mpsc::{self as sync_mpsc, RecvTimeoutError},
+    sync::{
+        Arc,
+        mpsc::{self as sync_mpsc, RecvTimeoutError},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -111,6 +114,8 @@ pub(super) struct YtDlp {
     pub(super) cookies: Option<CookieCopy>,
     /// Its URL and password are taken out of the error output before it is logged.
     proxy: Option<Proxy>,
+    /// A stream that starts from this JSON instead of its URL, see `load_info`.
+    info: Option<Arc<str>>,
 }
 
 /// Why a run gave no output. Never shown on the chat as it is, each source turns it into
@@ -172,6 +177,7 @@ impl YtDlp {
             command,
             cookies: None,
             proxy: None,
+            info: None,
         }
     }
 
@@ -188,6 +194,13 @@ impl YtDlp {
         // ffmpeg. It still hands live streams to ffmpeg, see `Proxy::reaches_ffmpeg`.
         self.command.args(["--downloader", "native"]);
         self.proxy = Some(proxy.clone());
+    }
+
+    /// A stream that starts from `json`, what a lookup printed about the track, instead of
+    /// asking for its URL again. Through stdin: its links are signed, they never go to the
+    /// arguments of the process or to the disk.
+    pub(super) fn load_info(&mut self, json: Arc<str>) {
+        self.info = Some(json);
     }
 
     /// Runs it to the end on `targets` and returns what it printed. The process is
@@ -218,6 +231,7 @@ impl YtDlp {
             mut command,
             cookies: _cookies,
             proxy,
+            info: _,
         } = self;
         command
             .arg("--")
@@ -283,33 +297,49 @@ impl YtDlp {
             mut command,
             cookies,
             proxy,
+            info,
         } = self;
         // Mode `0700`, the audio of the bot is no one else's: `tempfile` follows the umask.
         let workdir = tempfile::Builder::new()
             .prefix("tsmusic-yt-dlp-")
             .permissions(Permissions::from_mode(0o700))
             .tempdir()?;
+        command.current_dir(workdir.path()).args([
+            "--no-playlist",
+            "--quiet",
+            "--no-progress",
+            "--socket-timeout",
+            STREAM_SOCKET_TIMEOUT,
+            "--downloader-args",
+            FFMPEG_INPUT_TIMEOUT,
+            "--format",
+            format,
+            "--output",
+            "-",
+        ]);
+        if info.is_some() {
+            command
+                .args(["--load-info-json", "-"])
+                .stdin(Stdio::piped());
+        } else {
+            command.arg("--").arg(url).stdin(Stdio::null());
+        }
         let mut child = command
-            .current_dir(workdir.path())
-            .args([
-                "--no-playlist",
-                "--quiet",
-                "--no-progress",
-                "--socket-timeout",
-                STREAM_SOCKET_TIMEOUT,
-                "--downloader-args",
-                FFMPEG_INPUT_TIMEOUT,
-                "--format",
-                format,
-                "--output",
-                "-",
-            ])
-            .arg("--")
-            .arg(url)
-            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
+        if let Some(json) = info {
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            // On a thread, the JSON is larger than the pipe. A failed write ends `yt-dlp`
+            // with an error of its own, which is logged and retried like any other.
+            let span = Span::current();
+            thread::spawn(move || {
+                let _span = span.enter();
+                if let Err(err) = stdin.write_all(json.as_bytes()) {
+                    debug!("the JSON of the lookup did not reach yt-dlp: {err}");
+                }
+            });
+        }
         stop.watch(&child, Signal::TERM);
         let first_byte = watch_start(&child, start_timeout);
 

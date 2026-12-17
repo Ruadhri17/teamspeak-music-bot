@@ -28,7 +28,7 @@ use crate::{
     secrets::{CREDENTIAL_NAME, Proxy, Secrets, SecretsError},
     sources::{
         Location, QueryType, SearchKind, parse_query,
-        youtube::{self, Clients, VideoId},
+        youtube::{self, Clients, Prefetched, VideoId},
     },
 };
 
@@ -368,7 +368,7 @@ async fn check_path(
         .into_iter()
         .next()
         .expect("parse_output never returns an empty list");
-    let Location::Youtube(id) = track.location else {
+    let Location::Youtube { id, prefetched } = track.location else {
         anyhow::bail!("the lookup did not give a YouTube video");
     };
     println!(
@@ -380,8 +380,29 @@ async fn check_path(
 
     let limit = (!full).then_some(SAMPLE_LENGTH);
     // The decoder and the yt-dlp stream block, so they get their own thread.
+    if let Some(prefetched) = prefetched {
+        let (paths, youtube, id) = (paths.clone(), youtube.clone(), id.clone());
+        let from_lookup = tokio::task::spawn_blocking(move || {
+            decode(
+                &paths,
+                &youtube,
+                &id,
+                clients,
+                Some(&prefetched),
+                Some(SAMPLE_LENGTH),
+            )
+        })
+        .await?;
+        match from_lookup {
+            Ok(decoded) => println!(
+                "  stream  from the lookup, first audio after {:.1}s",
+                decoded.first_audio.as_secs_f64()
+            ),
+            Err(err) => println!("  stream  from the lookup FAILED  {err:#}"),
+        }
+    }
     let decoded =
-        tokio::task::spawn_blocking(move || decode(&paths, &youtube, &id, clients, limit))
+        tokio::task::spawn_blocking(move || decode(&paths, &youtube, &id, clients, None, limit))
             .await??;
     println!(
         "  stream  first audio after {:.1}s, decoded {:.1}s of audio in {:.1}s",
@@ -398,7 +419,8 @@ struct Decoded {
     took: Duration,
 }
 
-/// Streams the video through the same `Decoder` the bot uses, up to `limit` of audio.
+/// Streams the video through the same `Decoder` the bot uses, up to `limit` of audio,
+/// from `prefetched` when given, like the bot after a lookup.
 /// Ends `yt-dlp` and waits for it before returning: the program exits right after, which
 /// would leave the process and its copy of the cookies behind.
 fn decode(
@@ -406,11 +428,12 @@ fn decode(
     youtube: &YoutubeConfig,
     id: &VideoId,
     clients: Clients,
+    prefetched: Option<&Prefetched>,
     limit: Option<Duration>,
 ) -> anyhow::Result<Decoded> {
     let start = Instant::now();
     let stop = Stopper::new();
-    let input = youtube::open_with(&paths.yt_dlp_path, youtube, id, clients, &stop)?;
+    let input = youtube::open_with(&paths.yt_dlp_path, youtube, id, clients, prefetched, &stop)?;
     let mut decoder = Decoder::spawn(&paths.ffmpeg_path, input)?;
     let decoded = read(&mut decoder, start, limit);
     stop.stop();

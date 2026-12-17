@@ -123,7 +123,12 @@ pub enum Location {
     /// which is limited to `Local`.
     File(PathBuf),
 
-    Youtube(VideoId),
+    Youtube {
+        id: VideoId,
+        /// What its lookup found, the stream starts from it. `None` when the lookup gave no
+        /// formats to start from, see `youtube::Prefetched`.
+        prefetched: Option<youtube::Prefetched>,
+    },
     Soundcloud {
         /// What plays, it stays the same when the track is renamed.
         id: TrackId,
@@ -140,7 +145,7 @@ impl Location {
         match self {
             Location::Local(_) => "local file",
             Location::File(_) => "file",
-            Location::Youtube(_) => "YouTube",
+            Location::Youtube { .. } => "YouTube",
             Location::Soundcloud { .. } => "SoundCloud",
             Location::Twitch(_) => "Twitch",
             Location::Radio(_) => "radio",
@@ -162,7 +167,7 @@ impl Location {
     /// the stream of a station.
     pub fn page(&self) -> Option<String> {
         match self {
-            Location::Youtube(id) => Some(id.url()),
+            Location::Youtube { id, .. } => Some(id.url()),
             Location::Soundcloud { page, .. } => page.as_ref().map(|page| page.as_str().to_owned()),
             Location::Twitch(target) => Some(target.url()),
             Location::Radio(station) => station.page().map(str::to_owned),
@@ -348,8 +353,9 @@ pub fn open(config: &Config, location: &Location, stop: &Stopper) -> Result<Open
     let yt_dlp = &config.paths.yt_dlp_path;
     let input = match location {
         Location::Local(path) => local::open(music_dir(sources)?, path).map_err(|err| told(&err)),
-        Location::Youtube(id) => {
-            youtube::open(yt_dlp, &sources.youtube, id, stop).map_err(|err| told(&err))
+        Location::Youtube { id, prefetched } => {
+            youtube::open(yt_dlp, &sources.youtube, id, prefetched.as_ref(), stop)
+                .map_err(|err| told(&err))
         }
         Location::Soundcloud { id, .. } => {
             soundcloud::open(yt_dlp, *id, stop).map_err(|err| told(&err))

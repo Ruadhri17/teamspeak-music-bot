@@ -359,18 +359,23 @@ async fn find_sound(config: &Config, slots: &Semaphore, url: Url) -> Result<Trac
     if found.playlist.is_some() {
         warn!("an event sound is a playlist, only its first track plays");
     }
-    let track = found
+    let mut track = found
         .tracks
         .into_iter()
         .next()
         .ok_or_else(|| "the link has no track".to_string())?;
     // A YouTube video without a length is a live stream, or one whose length yt-dlp did not
     // find. Neither is sure to end, and the rest of the event waits for the end.
-    if matches!(track.location, Location::Youtube(_)) && track.duration.is_none() {
+    if matches!(track.location, Location::Youtube { .. }) && track.duration.is_none() {
         return Err(
             "a YouTube video without a length may be a live stream, it cannot be an event sound"
                 .to_string(),
         );
+    }
+    // The lookup is used for an hour, a sound stays for as long as the bot runs. Most of
+    // its plays would come later, so its JSON would mostly hold memory.
+    if let Location::Youtube { prefetched, .. } = &mut track.location {
+        *prefetched = None;
     }
     Ok(track)
 }

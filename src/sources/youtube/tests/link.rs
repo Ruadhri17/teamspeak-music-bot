@@ -50,7 +50,10 @@ fn url_points_to_the_watch_page() {
 
 #[test]
 fn the_page_of_a_video_is_its_watch_page() {
-    let location = Location::Youtube(parse("5NV6Rdv1a3I").unwrap());
+    let location = Location::Youtube {
+        id: parse("5NV6Rdv1a3I").unwrap(),
+        prefetched: None,
+    };
     assert_eq!(
         location.page().as_deref(),
         Some("https://www.youtube.com/watch?v=5NV6Rdv1a3I")
