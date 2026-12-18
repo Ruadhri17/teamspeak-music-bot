@@ -239,7 +239,7 @@ fn the_hash_set_last_counts_until_the_server_tells_it_back() {
     state.set_song(Some(Arc::new(avatar(b"song"))));
     let (id, _) = upload(&mut state, &own, now);
     let song = state.upload_ended(id).unwrap();
-    state.shown(&song.hash);
+    state.shown(&song.hash, MessageHandle(1));
     state.set_song(None);
     assert_eq!(
         state.next_step(&own, now),
@@ -252,7 +252,7 @@ fn the_server_telling_back_the_hash_ends_its_wait() {
     let mut state = AvatarState::default();
     let now = Instant::now();
     let own = ready(&mut state, b"own");
-    state.shown(&own);
+    state.shown(&own, MessageHandle(2));
     assert_eq!(state.next_step(&own, now), None);
     assert_eq!(
         state.next_step("", now),
@@ -263,7 +263,7 @@ fn the_server_telling_back_the_hash_ends_its_wait() {
 #[test]
 fn a_cleared_avatar_counts_until_the_server_tells_it_back() {
     let mut state = AvatarState::default();
-    state.cleared();
+    state.cleared(MessageHandle(9));
     assert_eq!(state.next_step("abc", Instant::now()), None);
 }
 
@@ -326,7 +326,7 @@ fn a_shown_upload_is_not_uploaded_again() {
     let (id, _) = upload(&mut state, "", now);
     let ended = state.upload_ended(id).unwrap();
     assert!(state.is_wanted(&ended));
-    state.shown(&ended.hash);
+    state.shown(&ended.hash, MessageHandle(3));
     assert_eq!(state.next_step(&hash, now), None);
 }
 
@@ -491,4 +491,86 @@ async fn an_image_of_more_than_50_megapixels_is_not_decoded() {
     let path = drawn(&dir, "color=c=black:s=8000x6000");
     let made = make_avatar(Path::new("ffmpeg"), std::fs::read(path).unwrap()).await;
     assert!(made.is_ok(), "{made:?}");
+}
+
+#[test]
+fn a_refused_hash_is_undone_and_tried_again_by_the_next_step() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    let (id, _) = upload(&mut state, "old", now);
+    let ended = state.upload_ended(id).unwrap();
+    state.shown(&ended.hash, MessageHandle(40));
+    assert_eq!(state.next_step("old", now), None);
+    assert_eq!(state.refused(MessageHandle(41)), None);
+    assert_eq!(state.next_step("old", now), None);
+    assert_eq!(state.refused(MessageHandle(40)), None);
+    assert_eq!(
+        state.next_step("old", now),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+    assert_eq!(own, ended.hash);
+}
+
+#[test]
+fn a_refused_hash_the_server_already_had_is_uploaded_again() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    let (id, _) = upload(&mut state, "old", now);
+    let ended = state.upload_ended(id).unwrap();
+    state.shown(&ended.hash, MessageHandle(42));
+    state.refused(MessageHandle(42));
+    assert_eq!(
+        state.next_step(&own, now),
+        Some(Step::Upload(Arc::new(avatar(b"own"))))
+    );
+}
+
+#[test]
+fn a_refused_clear_is_undone() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    state.cleared(MessageHandle(43));
+    assert_eq!(state.next_step("abc", now), None);
+    assert_eq!(state.refused(MessageHandle(43)), None);
+    assert_eq!(state.next_step("abc", now), Some(Step::Clear));
+}
+
+#[test]
+fn a_refused_clear_keeps_the_avatar_the_server_has() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    state.cleared(MessageHandle(44));
+    assert_eq!(state.refused(MessageHandle(44)), None);
+    assert_eq!(state.next_step(&own, now), None);
+}
+
+#[test]
+fn after_a_lost_connection_a_refusal_with_the_number_of_an_old_hash_ends_the_upload() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    state.shown(&own, MessageHandle(5));
+    state.connection_lost();
+    let Some(Step::Upload(avatar)) = state.next_step("", now) else {
+        panic!("no upload");
+    };
+    let id = state.new_id();
+    state.uploading(id, MessageHandle(5), avatar, now);
+    assert!(state.refused(MessageHandle(5)).is_some());
+}
+
+#[test]
+fn a_refused_hash_leaves_the_next_upload_running() {
+    let mut state = AvatarState::default();
+    let now = Instant::now();
+    let own = ready(&mut state, b"own");
+    state.shown(&own, MessageHandle(6));
+    state.set_song(Some(Arc::new(avatar(b"song"))));
+    let (id, command) = upload(&mut state, "old", now);
+    assert_eq!(state.refused(MessageHandle(6)), None);
+    assert!(state.to_send(id).is_some());
+    assert!(state.refused(command).is_some());
 }

@@ -115,6 +115,14 @@ pub enum AvatarDone {
 }
 
 /// The client's part of the avatar: what it wants, the upload in progress and the tasks.
+/// A hash the client set, empty when it cleared the avatar.
+#[derive(Debug)]
+struct LastSet {
+    hash: String,
+    /// The command that set it, its refusal undoes it, see `refused`.
+    command: MessageHandle,
+}
+
 #[derive(Debug)]
 pub struct AvatarState {
     /// From `teamspeak.avatar`.
@@ -123,7 +131,7 @@ pub struct AvatarState {
     song: Option<Arc<Avatar>>,
     /// The hash the client set last. The server tells it back a moment later, until then
     /// the book still has the one before, see `next_step`.
-    last_set: Option<String>,
+    last_set: Option<LastSet>,
     /// One at a time: all go to the same file on the server, a second one could finish
     /// first and leave the older image under the newer hash.
     upload: Option<Upload>,
@@ -245,10 +253,8 @@ impl AvatarState {
             self.upload = None;
             self.overwritten = true;
         }
-        if self.last_set.as_deref() == Some(on_server) {
-            self.last_set = None;
-        }
-        let on_server = self.last_set.as_deref().unwrap_or(on_server);
+        self.last_set.take_if(|set| set.hash == on_server);
+        let on_server = self.last_set.as_ref().map_or(on_server, |set| &set.hash);
         match self.target() {
             Wanted::Keep => None,
             Wanted::Nothing if on_server.is_empty() => None,
@@ -296,21 +302,37 @@ impl AvatarState {
     }
 
     /// The server refused `command`. When it was the one that started the upload, that
-    /// upload ended and its avatar is returned.
+    /// upload ended and its avatar is returned. When it set or cleared the hash, the server
+    /// keeps the one it had, and after a refused hash its file holds an image of another.
+    /// The next song, reload or reconnect tries again, not at once: a missing permission
+    /// would repeat it endlessly.
     pub fn refused(&mut self, command: MessageHandle) -> Option<Arc<Avatar>> {
+        if let Some(set) = self.last_set.take_if(|set| set.command == command) {
+            if !set.hash.is_empty() {
+                self.overwritten = true;
+            }
+            return None;
+        }
         let upload = self.upload.take_if(|upload| upload.command == command)?;
         Some(upload.avatar)
     }
 
-    /// The hash of the uploaded avatar was set, the server's file and hash agree.
-    pub fn shown(&mut self, hash: &str) {
+    /// `command` set the hash of the uploaded avatar, the server's file and hash agree
+    /// unless it is refused.
+    pub fn shown(&mut self, hash: &str, command: MessageHandle) {
         self.overwritten = false;
-        self.last_set = Some(hash.to_owned());
+        self.last_set = Some(LastSet {
+            hash: hash.to_owned(),
+            command,
+        });
     }
 
-    /// The avatar was cleared.
-    pub fn cleared(&mut self) {
-        self.last_set = Some(String::new());
+    /// `command` cleared the avatar.
+    pub fn cleared(&mut self, command: MessageHandle) {
+        self.last_set = Some(LastSet {
+            hash: String::new(),
+            command,
+        });
     }
 
     /// Whether `avatar` is still the one wanted.
@@ -318,7 +340,8 @@ impl AvatarState {
         matches!(self.target(), Wanted::Ready(wanted) if wanted.hash == avatar.hash)
     }
 
-    /// The upload of the old connection is gone with it, maybe halfway.
+    /// The upload of the old connection is gone with it, maybe halfway. The new one numbers
+    /// its commands from the start again, so a refusal could match the old `last_set`.
     pub fn connection_lost(&mut self) {
         if self.upload.take().is_some() {
             self.overwritten = true;
@@ -364,7 +387,7 @@ impl Client {
                     .send_with_result(&mut self.connection);
                 match sent {
                     Ok(handle) => {
-                        self.avatar.cleared();
+                        self.avatar.cleared(handle);
                         self.track(Some(Sent::new(handle, "clearing the avatar")));
                     }
                     Err(err) => warn!("could not clear the avatar: {err}"),
@@ -504,7 +527,7 @@ impl Client {
                 } else {
                     info!("avatar uploaded");
                 }
-                self.avatar.shown(&avatar.hash);
+                self.avatar.shown(&avatar.hash, handle);
                 self.track(Some(Sent::new(handle, "setting the avatar")));
             }
             Err(err) => warn!("could not set the avatar: {err}"),
