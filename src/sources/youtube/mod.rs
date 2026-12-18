@@ -57,6 +57,11 @@ pub enum YoutubeError {
     /// Needs a signed-in account with a confirmed age, no client helps without one.
     #[error("this video is age-restricted")]
     AgeRestricted,
+    /// YouTube takes the address of the server for a bot, see `is_bot_check`.
+    #[error(
+        "YouTube asks to sign in to confirm this is not a bot, the admin can set or renew cookies_file, or use a proxy"
+    )]
+    BotCheck,
     /// `yt-dlp` hands live streams to ffmpeg, which takes only an `http://` proxy.
     #[error("live streams cannot play through the proxy")]
     LiveThroughProxy,
@@ -117,7 +122,8 @@ pub async fn resolve(
 }
 
 /// The videos of the list `target` in `items`, after its first part went out. A failure
-/// is tried once more, a passing one would cut the list short, then it ends the list:
+/// is tried once more, after a bot check with the `yt-dlp` defaults like `resolve`, a
+/// passing one would cut the list short, then it ends the list:
 /// the bot tells it with the part that went out. A timeout is not, a run of the same
 /// size would take as long. A part with nothing to play ends it quietly.
 async fn read_rest(
@@ -128,14 +134,19 @@ async fn read_rest(
     clients: Clients,
     playlist: Playlist,
 ) -> Result<Found, YoutubeError> {
-    let read = async || {
+    let read = async |clients| {
         let json = lookup(yt_dlp, config, target, Some(items.clone()), clients).await?;
         parse(&json, live(config))
     };
-    let result = match read().await {
+    let result = match read(clients).await {
         Err(err @ YoutubeError::Failed { .. }) => {
             warn!("reading the rest of {target} failed ({err}), trying again");
-            read().await
+            read(clients).await
+        }
+        Err(err @ YoutubeError::BotCheck)
+            if clients == Clients::Preferred && worth_retry(&err, config) =>
+        {
+            read(Clients::Default).await
         }
         result => result,
     };
@@ -193,7 +204,7 @@ pub async fn search(
 /// `yt-dlp` defaults. An age check is passed only with the cookies, see `cookies_left_out`.
 fn worth_retry(err: &YoutubeError, config: &YoutubeConfig) -> bool {
     match err {
-        YoutubeError::Failed { .. } => !config.player_clients.is_empty(),
+        YoutubeError::Failed { .. } | YoutubeError::BotCheck => !config.player_clients.is_empty(),
         YoutubeError::AgeRestricted => cookies_left_out(config, Clients::Preferred),
         _ => false,
     }
@@ -307,7 +318,19 @@ async fn lookup(
     clients: Clients,
 ) -> Result<Vec<u8>, YoutubeError> {
     let run = lookup_command(yt_dlp, config, items, clients);
-    Ok(run.output(&[target], LOOKUP, recognised).await?)
+    let result = run.output(&[target], LOOKUP, recognised).await;
+    // Only the admin can help, and the chat may be the only one to hear it otherwise.
+    if let Err(RunError::Known(YoutubeError::BotCheck)) = &result {
+        let with = if uses_player_clients(config, clients) {
+            "the preferred clients"
+        } else if config.cookies_file.is_some() {
+            "the yt-dlp defaults and the cookies"
+        } else {
+            "the yt-dlp defaults"
+        };
+        warn!("YouTube asked a lookup with {with} to sign in to confirm it is not a bot");
+    }
+    Ok(result?)
 }
 
 /// `lookup` of several playlists in one run, the JSON of each on its own line, in the
@@ -385,6 +408,8 @@ impl From<RunError<Self>> for YoutubeError {
 fn recognised(stderr: &str) -> Option<YoutubeError> {
     if is_age_restricted(stderr) {
         Some(YoutubeError::AgeRestricted)
+    } else if is_bot_check(stderr) {
+        Some(YoutubeError::BotCheck)
     } else if is_upcoming(stderr) {
         Some(YoutubeError::Upcoming)
     } else {
@@ -416,7 +441,12 @@ fn is_age_restricted(stderr: &str) -> bool {
 /// A check only a signed-in account passes: an age gate, or YouTube taking the address
 /// for a bot. The preferred clients run without the cookies, another run of them would not help.
 fn needs_account(stderr: &str) -> bool {
-    is_age_restricted(stderr) || stderr.to_ascii_lowercase().contains("not a bot")
+    is_age_restricted(stderr) || is_bot_check(stderr)
+}
+
+/// YouTube asks to `Sign in to confirm you're not a bot`, mostly from the address of a data center.
+fn is_bot_check(stderr: &str) -> bool {
+    stderr.to_ascii_lowercase().contains("not a bot")
 }
 
 /// Which YouTube clients a `yt-dlp` run may use.

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{config, open_stream};
+use super::{BOT_CHECK, config, open_stream};
 use crate::{
     audio::AudioInput,
     process::Stopper,
@@ -86,9 +86,6 @@ fn missing_yt_dlp_cannot_be_opened() {
 const FORBIDDEN: &str =
     "echo 'ERROR: unable to download video data: HTTP Error 403: Forbidden' >&2; exit 1";
 
-const BOT_CHECK: &str =
-    "echo \"ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot\" >&2; exit 1";
-
 fn preferred(run: &str) -> bool {
     run.contains("--extractor-args youtube:player_client=visionos")
 }
@@ -135,6 +132,24 @@ fn a_bot_check_is_retried_with_the_default_clients_at_once() {
     assert_eq!(runs.len(), 2);
     assert!(preferred(&runs[0]));
     assert!(!runs[1].contains("--extractor-args"));
+}
+
+#[test]
+fn a_bot_check_on_the_last_attempt_tells_the_chat_what_helps() {
+    let (dir, path) = fake_yt_dlp(&logged(BOT_CHECK));
+    let err = open_stream(&path).read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(err.to_string(), YoutubeError::BotCheck.to_string());
+    assert_eq!(runs(&dir).len(), 3);
+}
+
+#[test]
+fn a_bot_check_before_another_failure_is_not_told() {
+    let (dir, path) = fake_yt_dlp(&logged(&format!(
+        r#"[ "$run" -ge 3 ] || {{ {BOT_CHECK}; }}; {FORBIDDEN}"#
+    )));
+    let err = open_stream(&path).read_to_end(&mut Vec::new()).unwrap_err();
+    assert!(err.to_string().contains("yt-dlp exited"), "{err}");
+    assert_eq!(runs(&dir).len(), 3);
 }
 
 #[test]

@@ -9,8 +9,8 @@ use std::{
 use tracing::{debug, info};
 
 use super::{
-    Clients, Prefetched, YoutubeError, cookies_left_out, is_age_restricted, link::VideoId,
-    needs_account, uses_player_clients, yt_dlp_command,
+    Clients, Prefetched, YoutubeError, cookies_left_out, is_age_restricted, is_bot_check,
+    link::VideoId, needs_account, uses_player_clients, yt_dlp_command,
 };
 use crate::{
     audio::AudioInput,
@@ -141,8 +141,13 @@ fn start(
             let cookies_next = attempt < attempts
                 && retry.running == Clients::Preferred
                 && preferred_without_cookies;
-            (is_age_restricted(stderr) && !cookies_next)
-                .then(|| io::Error::other(YoutubeError::AgeRestricted))
+            if is_age_restricted(stderr) && !cookies_next {
+                Some(io::Error::other(YoutubeError::AgeRestricted))
+            } else if is_bot_check(stderr) && attempt == attempts {
+                Some(io::Error::other(YoutubeError::BotCheck))
+            } else {
+                None
+            }
         }),
     };
     yt_dlp::stream(spec, attempts, stop.clone()).map_err(YoutubeError::Spawn)

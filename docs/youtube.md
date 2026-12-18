@@ -2,7 +2,7 @@
 
 For the administrator of the server the bot runs on.
 
-YouTube often blocks the addresses of data centers, so a bot on a VPS may fail where it works at home. The log then shows `yt-dlp lookup failed` with `Sign in to confirm you're not a bot`, and `tsmusic yt-check` fails on every path. Two things help:
+YouTube often blocks the addresses of data centers, so a bot on a VPS may fail where it works at home. The chat then says `YouTube asks to sign in to confirm this is not a bot`, and `tsmusic yt-check` fails on every path. Two things help:
 
 - [A proxy](#a-proxy) gives yt-dlp another address, e.g. through a VPN. The bot then plays without an account and with its fast default client.
 - [Cookies](#cookies) of a YouTube account, which are also the only way to play age-restricted videos.
@@ -93,4 +93,4 @@ When the file is missing, readable by other users or owned by another user, the 
 
 ### When the cookies stop working
 
-The log shows `Sign in to confirm you're not a bot` again, or yt-dlp says the cookies are no longer valid. Export new ones from a new private window and replace the file.
+The chat says `YouTube asks to sign in to confirm this is not a bot` again, or yt-dlp says the cookies are no longer valid. Export new ones from a new private window and replace the file.
