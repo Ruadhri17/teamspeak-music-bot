@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The bot for the system tests, built by `just system-test` from a binary built on the host
 # first, so Rust is not compiled in Docker. The base must have a glibc no older than the one
 # the binary was linked with, trixie like the dev container. Not published.

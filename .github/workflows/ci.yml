@@ -84,6 +84,19 @@ jobs:
           tool: just@1.40.0,cargo-nextest@0.9.152
           fallback: none
 
+      # Docker Hub answers the anonymous pulls of a busy runner address with 429. Google's
+      # mirror serves the public images it has, Docker pulls the rest from Docker Hub.
+      - name: Pull images through mirror.gcr.io
+        run: |
+          set -o pipefail
+          config=/etc/docker/daemon.json
+          sudo test -s "$config" || echo '{}' | sudo tee "$config" >/dev/null
+          sudo jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$config" \
+            | sudo tee "$config.new" >/dev/null
+          sudo mv "$config.new" "$config"
+          sudo systemctl restart docker
+          docker info --format '{{.RegistryConfig.Mirrors}}' | grep -q mirror.gcr.io
+
       - run: just system-test
 
   msrv:

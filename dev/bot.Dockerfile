@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # The bot for dev/docker-compose.yml, for local tests and `just bench`. Not published.
 # Built from the repository root: docker build -f dev/bot.Dockerfile .
 

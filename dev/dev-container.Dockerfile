@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # A server with systemd to try main, a branch, a commit or a pull request on by hand, next
 # to the local TeamSpeak servers: `just dev-container [ref]`. Not published.
 # The sources come from the ref (the justfile unpacks them), this file from the checkout.

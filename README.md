@@ -48,7 +48,7 @@ The script downloads the latest release, checks its SHA-256 sum and starts `tsmu
 
 1. Fork the repository and create a branch.
 2. Run `just deps` once to install the build and test tools.
-3. Make the change, with tests where it makes sense, and run `just check` (format, lints, tests, cargo-deny). `just system-test` runs the bot against real TeamSpeak 3 and 6 servers and needs Docker.
+3. Make the change, with tests where it makes sense, and run `just check` (format, lints, tests, cargo-deny). `just system-test` runs the bot against real TeamSpeak 3 and 6 servers and needs Docker 23 or newer.
 4. Open a pull request to `main` and follow its template.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:` ...). AI tools are fine as long as you understand and have tested the change.
