@@ -60,6 +60,8 @@ Give the bot a server group, one for all bots. A bot in a group of its own is no
 | `b_group_is_permanent` on the group | The bot keeps the group when it reconnects. |
 | `i_client_max_avatar_filesize`, and the file transfer port (TCP 30033 by default) open to the bot | The bot uploads its avatar (`teamspeak.avatar` and the pictures of songs). A copy of Guest on a fresh server has enough. |
 
+When the server refuses the bot something, the log gives the number of the missing permission, and the name of the ones the bot needs on TeamSpeak 3.13 and 6, e.g. `missing permission 229 (b_client_modify_own_description in TeamSpeak 3.13.8)`.
+
 ## Changing the settings
 
 [Configuring the bot](config.md) explains every setting. After editing `config.toml`, run `sudo systemctl reload tsmusic`, and after editing `secrets.toml`, `sudo systemctl restart tsmusic`.

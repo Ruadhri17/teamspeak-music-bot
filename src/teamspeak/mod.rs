@@ -19,6 +19,7 @@ mod event;
 mod frames;
 mod home;
 mod metrics;
+mod missing_permission;
 mod request;
 #[cfg(test)]
 mod tests;
@@ -51,6 +52,7 @@ use avatar::AvatarState;
 use frames::{Frames, Streams};
 use home::ChannelInfo;
 use metrics::AudioMetrics;
+use missing_permission::{Missing, Numbering};
 use request::WaitingSummons;
 
 use crate::{
@@ -470,7 +472,16 @@ impl Client {
         let label = sent.as_ref().map_or("a command", |sent| sent.label);
         match err.missing_permission {
             Some(permission) => {
-                warn!("the server refused {label}: {err}, missing permission {permission:?}")
+                let numbering = self
+                    .connection
+                    .get_state()
+                    .ok()
+                    .and_then(|state| Numbering::of(&state.server.version));
+                let missing = Missing::new(permission.0, numbering);
+                warn!(
+                    "the server refused {label}: {err}, missing permission {missing}, \
+                     check the server groups of the bot"
+                )
             }
             None => warn!("the server refused {label}: {err}"),
         }
