@@ -5,5 +5,6 @@ mod event;
 mod frames;
 mod home;
 mod metrics;
+mod missing_permission;
 mod relayed;
 mod retry;
