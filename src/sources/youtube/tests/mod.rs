@@ -27,6 +27,9 @@ use crate::{
     },
 };
 
+const BOT_CHECK: &str =
+    "echo \"ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot\" >&2; exit 1";
+
 const LIMIT: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 
 fn config() -> YoutubeConfig {

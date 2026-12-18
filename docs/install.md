@@ -123,7 +123,7 @@ A fresh installation from main: `curl ... | TSMUSIC_CHANNEL=main sh`.
 
 ## Troubleshooting
 
-- `tsmusic yt-check` fails with `Sign in to confirm you're not a bot`: YouTube blocks the server. Use a proxy or the cookies of a YouTube account, see [YouTube on a server](youtube.md).
+- `tsmusic yt-check` fails with `YouTube asks to sign in to confirm this is not a bot`: YouTube blocks the server. Use a proxy or the cookies of a YouTube account, see [YouTube on a server](youtube.md).
 - The bot cannot reach the TeamSpeak server, e.g. after a reboot that starts the bot first: it keeps trying, with waits growing from 10 seconds to 2 minutes. When the server restarts or the connection drops, the bot reconnects on its own, about every 10 seconds. It never gives up on a server it cannot reach.
 - The server removes or refuses the bot (a kick, a ban, a wrong password): the bot tries again after 10 seconds, up to 5 times in 5 minutes, then stays off. When every bot stays off, the service stops and systemd does not start it again. `journalctl -u tsmusic` shows why; fix the cause and run `sudo systemctl restart tsmusic`. With more bots, see [When a bot stops](fleet.md#when-a-bot-stops).
 

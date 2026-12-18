@@ -3,8 +3,8 @@ use std::{io::Read, num::NonZeroUsize, path::Path};
 use url::Url;
 
 use super::{
-    CHANNEL, LIMIT, VIDEO_JSON, config, entry, lasting, open_config, open_stream, printing,
-    search_json, track, video_script,
+    BOT_CHECK, CHANNEL, LIMIT, VIDEO_JSON, config, entry, lasting, open_config, open_stream,
+    printing, search_json, track, video_script,
 };
 use crate::{
     config::YoutubeConfig,
@@ -487,6 +487,38 @@ async fn other_failures_stay_failed() {
     assert!(
         matches!(result, Err(YoutubeError::Failed { .. })),
         "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_bot_checked_lookup_is_retried_with_the_defaults_and_told() {
+    let (dir, path) = fake_yt_dlp(&logged(BOT_CHECK));
+    let query = QueryType::Phrase("x".to_owned());
+    let result = resolve(&path, &config(), &query, SearchKind::Track, LIMIT, None).await;
+    assert!(matches!(result, Err(YoutubeError::BotCheck)), "{result:?}");
+    let runs = runs(&dir);
+    assert_eq!(runs.len(), 2);
+    assert!(runs[0].contains("--extractor-args") && !runs[1].contains("--extractor-args"));
+}
+
+#[tokio::test]
+async fn without_player_clients_a_bot_checked_lookup_runs_once() {
+    let (dir, path) = fake_yt_dlp(&logged(BOT_CHECK));
+    let config = YoutubeConfig {
+        player_clients: Vec::new(),
+        ..config()
+    };
+    let query = QueryType::Phrase("x".to_owned());
+    let result = resolve(&path, &config, &query, SearchKind::Track, LIMIT, None).await;
+    assert!(matches!(result, Err(YoutubeError::BotCheck)), "{result:?}");
+    assert_eq!(runs(&dir).len(), 1);
+}
+
+#[test]
+fn bot_check_message_names_what_helps_and_is_safe_for_the_chat() {
+    assert_eq!(
+        YoutubeError::BotCheck.to_string(),
+        "YouTube asks to sign in to confirm this is not a bot, the admin can set or renew cookies_file, or use a proxy"
     );
 }
 

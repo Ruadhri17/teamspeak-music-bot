@@ -7,7 +7,7 @@ use std::{
 
 use url::Url;
 
-use super::{LIMIT, config, printing};
+use super::{BOT_CHECK, LIMIT, config, printing};
 use crate::{
     audio::AudioInput,
     config::YoutubeConfig,
@@ -15,7 +15,7 @@ use crate::{
     sources::{
         Location, QueryType, SearchKind,
         tests::{fake_yt_dlp, logged, runs},
-        youtube::{Prefetched, open, resolve},
+        youtube::{Prefetched, YoutubeError, open, resolve},
     },
 };
 
@@ -295,4 +295,19 @@ async fn a_video_without_formats_keeps_none() {
         r#"{"_type": "video", "id": "5NV6Rdv1a3I", "title": "Get Lucky", "duration": 249, "formats": []}"#,
     ));
     assert!(prefetched_of(&path, &config(), &link()).await.is_none());
+}
+
+#[tokio::test]
+async fn a_bot_check_after_a_start_from_the_lookup_is_told_on_the_fourth_attempt() {
+    let prefetched = prefetched().await;
+    let (dir, path) = fake_yt_dlp(&logged(&format!("{STREAM}; {BOT_CHECK}")));
+    let id = "5NV6Rdv1a3I".parse().unwrap();
+    let AudioInput::Stream(mut reader) =
+        open(&path, &config(), &id, Some(&prefetched), &Stopper::new()).unwrap()
+    else {
+        panic!("expected a stream");
+    };
+    let err = reader.read_to_end(&mut Vec::new()).unwrap_err();
+    assert_eq!(err.to_string(), YoutubeError::BotCheck.to_string());
+    assert_eq!(runs(&dir).len(), 4);
 }

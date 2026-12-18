@@ -3,7 +3,7 @@ use std::{num::NonZeroUsize, path::Path, sync::Mutex};
 use tempfile::TempDir;
 use url::Url;
 
-use super::config;
+use super::{BOT_CHECK, config};
 use crate::{
     config::YoutubeConfig,
     sources::{
@@ -230,4 +230,35 @@ async fn a_limit_below_one_page_reads_only_the_limit() {
     assert!(parts.is_empty());
     assert_eq!(titles(&result.unwrap()), ["one"]);
     assert_eq!(items(&dir), ["1:7"]);
+}
+
+#[tokio::test]
+async fn a_bot_check_on_the_rest_is_read_again_with_the_defaults() {
+    let (dir, path) = list(
+        r#", "playlist_count": 150"#,
+        &format!(
+            r#"case "$*" in *--extractor-args*) {BOT_CHECK} ;; esac; {}"#,
+            second()
+        ),
+    );
+    let (parts, result) = in_parts(&path, &config(), MAX).await;
+    assert_eq!(parts.len(), 1);
+    assert_eq!(titles(&result.unwrap()), ["two"]);
+    let runs = runs(&dir);
+    assert_eq!(items(&dir), ["1:100", "101:500", "101:500"]);
+    assert!(runs[1].contains("--extractor-args"));
+    assert!(!runs[2].contains("--extractor-args"));
+}
+
+#[tokio::test]
+async fn a_bot_check_on_the_rest_with_the_defaults_ends_the_list_and_is_told() {
+    let (dir, path) = list(r#", "playlist_count": 150"#, BOT_CHECK);
+    let config = YoutubeConfig {
+        player_clients: Vec::new(),
+        ..config()
+    };
+    let (parts, result) = in_parts(&path, &config, MAX).await;
+    assert_eq!(parts.len(), 1);
+    assert!(matches!(result, Err(YoutubeError::BotCheck)), "{result:?}");
+    assert_eq!(items(&dir), ["1:100", "101:500"]);
 }
